@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: forge-node:latest
+    image: kindspirittechnology/forge-node:latest
     container_name: forge-node
     restart: unless-stopped
     working_dir: /home/FORGE-NODE
