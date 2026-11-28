@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Forge Node — .fn Script Studio</title>
   <link rel="icon" type="image/png" href="Forge Node Studio Icon.png" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=3" />
   <script src="/theme.js"></script>
 </head>
 <body>
@@ -176,7 +176,7 @@
         <div class="form-row hidden" id="qvArrayPickerRow">
           <label>Add Variable to Array (Local or Global from Other Nodes)</label>
           <div style="display:flex;gap:6px;">
-            <select id="qvArrayVarSelect" class="select select-sm input-mono" style="flex:1;"></select>
+            <select id="qvArrayVarSelect" class="select select-sm input-mono" style="flex:1;min-width:0;"></select>
             <button type="button" class="btn btn-xs btn-primary" id="btnQvAddArrayVar">＋ Add to Array</button>
           </div>
         </div>
@@ -244,7 +244,7 @@
   <!-- Toast Notification -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="parser.js?v=3"></script>
-  <script src="app.js?v=4"></script>
+  <script src="parser.js?v=4"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

@@ -25,3 +25,8 @@ In all of cases argument index is index of the node that is affected. name is ac
 17. **readSensors**(index) *reads all of sensors from the node-index*
 18. **readVariables**(index) *reads all of variables from the node-index*
 19. **readHeader**(index) *reads header from the node-index*
+20. **readMeta**(index) *reads `<meta>` section from the node-index*
+21. **readList**(index) *reads `<list>` section of tracked variables from a TELEMETRY node-index*
+22. **setTelemetryEpoh**(index, epoh) *sets the reading `epoh` in seconds on a TELEMETRY node*
+23. **addTelemetryVariable**(index, varRef) *adds an existing variable reference (`$<nodeIdx>$<varName>`) to a TELEMETRY node's `<list>`*
+24. **removeTelemetryVariable**(index, varRef) *removes a variable reference (`$<nodeIdx>$<varName>`) from a TELEMETRY node's `<list>`*

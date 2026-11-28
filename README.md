@@ -4,6 +4,7 @@
 
 ## News
 - since November 22. Forge Node is ready for testing.
+- since November 29. Telemetry nodes as major architecture improvement are introduced into the system.
 
 ## Video tutorials
 - [Introduction and fast setup](https://youtu.be/HvorUbc178w)

@@ -312,9 +312,10 @@ public class InstanceConfigController {
 
 		if (!useRemoteMqtt) {
 			try {
-				String localDefault = hasFullConfig
-						? saved.getOrDefault("mqtt.localDefaultConfig", "")
-						: mqttBridgeController.getDefaultLocalMqttConfigName();
+				String activeDefault = mqttBridgeController.getDefaultLocalMqttConfigName();
+				String localDefault = (activeDefault != null && !activeDefault.isBlank())
+						? activeDefault.trim()
+						: (hasFullConfig ? saved.getOrDefault("mqtt.localDefaultConfig", "").trim() : "");
 				Map<String, String> localDetails = new LinkedHashMap<>();
 				if (hasFullConfig) {
 					localDetails.put("address", saved.getOrDefault("mqtt.local.address", "0.0.0.0"));

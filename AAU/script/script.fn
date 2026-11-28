@@ -14,3 +14,12 @@
     </programs>
 
 }
+
+12("Temperature control", "tempControl", [TELEMETRY]){
+    <meta>
+        epoh=3
+    </meta>
+    <list>
+        $1$c1
+    </list>
+}

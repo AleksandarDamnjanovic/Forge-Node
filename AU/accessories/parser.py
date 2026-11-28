@@ -63,6 +63,43 @@ def parseCommand(text):
                 if s[i] != "":
                     val = int(s[i])
                     message = f"{message}{val})"
+
+        # 📖 only node index needed as argument
+        elif(s[0]=="read-meta"):
+            message = "readMeta("
+            for i in range(1, s.__len__()):
+                if s[i] != "":
+                    val = int(s[i])
+                    message = f"{message}{val})"
+
+        # 📖 only node index needed as argument (for TELEMETRY nodes)
+        elif(s[0]=="read-list"):
+            message = "readList("
+            for i in range(1, s.__len__()):
+                if s[i] != "":
+                    val = int(s[i])
+                    message = f"{message}{val})"
+
+        # 📖 two arguments needed; telemetry node index and new epoh in seconds
+        elif(s[0]=="set-telemetry-epoh"):
+            args = [x for x in s[1:] if x != ""]
+            index = int(args[0])
+            epoh = int(args[1])
+            message = f"setTelemetryEpoh({index}, {epoh})"
+
+        # 📖 two arguments needed; telemetry node index and variable reference ($<nodeIdx>$<varName>)
+        elif(s[0]=="add-telemetry-variable"):
+            args = [x for x in s[1:] if x != ""]
+            index = int(args[0])
+            varRef = args[1]
+            message = f"addTelemetryVariable({index}, {varRef})"
+
+        # 📖 two arguments needed; telemetry node index and variable reference ($<nodeIdx>$<varName>)
+        elif(s[0]=="remove-telemetry-variable"):
+            args = [x for x in s[1:] if x != ""]
+            index = int(args[0])
+            varRef = args[1]
+            message = f"removeTelemetryVariable({index}, {varRef})"
         
         # 📖 no arguments needed; function returns number of nodes in the script/system
         elif(s[0]=="read-node-count"):

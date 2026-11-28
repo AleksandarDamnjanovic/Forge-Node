@@ -1304,13 +1304,14 @@
         btnSaveLocalToContainer.style.opacity = "1";
         btnSaveLocalToContainer.style.cursor = "pointer";
 
-        if (localMqttConfigApplied) {
+        if (localMqttConfigApplied || isLocalMqttRunning) {
           btnStartLocalMqttServer.classList.remove("hidden");
           btnStopLocalMqttServer.classList.remove("hidden");
 
-          btnStartLocalMqttServer.disabled = isLocalMqttRunning;
-          btnStartLocalMqttServer.style.opacity = isLocalMqttRunning ? "0.5" : "1";
-          btnStartLocalMqttServer.style.cursor = isLocalMqttRunning ? "not-allowed" : "pointer";
+          const canStart = localMqttConfigApplied && !isLocalMqttRunning;
+          btnStartLocalMqttServer.disabled = !canStart;
+          btnStartLocalMqttServer.style.opacity = !canStart ? "0.5" : "1";
+          btnStartLocalMqttServer.style.cursor = !canStart ? "not-allowed" : "pointer";
 
           btnStopLocalMqttServer.disabled = !isLocalMqttRunning;
           btnStopLocalMqttServer.style.opacity = !isLocalMqttRunning ? "0.5" : "1";
@@ -1456,7 +1457,7 @@
     });
 
     btnStopLocalMqttServer.addEventListener("click", async () => {
-      if (!localMqttConfigExists || !isLocalMqttRunning) return;
+      if (!isLocalMqttRunning) return;
       btnStopLocalMqttServer.disabled = true;
       btnStopLocalMqttServer.textContent = "Stopping…";
       try {
@@ -1466,7 +1467,8 @@
           throw new Error(data.error || "Failed to stop local Mosquitto server");
         }
         isLocalMqttRunning = Boolean(data.localMqttRunning);
-        showToast("Local Mosquitto server stopped");
+        localMqttConfigApplied = data.localConfigApplied !== undefined ? Boolean(data.localConfigApplied) : false;
+        showToast("Local Mosquitto server stopped, disabled, and configuration removed");
       } catch (err) {
         showToast(err.message);
       } finally {

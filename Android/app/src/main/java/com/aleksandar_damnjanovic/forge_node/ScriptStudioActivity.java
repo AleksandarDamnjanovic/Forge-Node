@@ -56,7 +56,8 @@ public class ScriptStudioActivity extends BaseForgeActivity {
             "      main.studio-layout { display: flex !important; flex-direction: column !important; height: 100vh !important; width: 100vw !important; overflow: hidden !important; }" +
             "      section.editor-workspace { flex: 1 !important; width: 100% !important; max-width: 100% !important; overflow-y: auto !important; padding: 10px !important; }" +
             "      .header-grid, .meta-grid { grid-template-columns: 1fr !important; }" +
-            "      .node-toolbar { flex-wrap: wrap !important; gap: 8px !important; }" +
+            "      .node-toolbar, .card-header { flex-wrap: wrap !important; gap: 8px !important; }" +
+            "      #selTelemetryAddVar { min-width: 0 !important; max-width: 100% !important; flex: 1 !important; }" +
             "      .section-tabs { overflow-x: auto !important; max-width: 100% !important; }" +
             "      #fnMobileNodeBar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; }" +
             "      #fnMobileNodeSelect { flex: 1; }" +

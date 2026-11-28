@@ -76,3 +76,16 @@ List of available AU commands:
     1. node index
 19. **read-header** reads header from the node
     1. node index
+20. **read-meta** reads `<meta>` section from the node
+    1. node index
+21. **read-list** reads `<list>` section of tracked variables from a `TELEMETRY` node
+    1. node index
+22. **set-telemetry-epoh** sets reading `epoh` (in seconds) on a `TELEMETRY` node
+    1. telemetry node index
+    2. epoh in seconds
+23. **add-telemetry-variable** adds an existing variable reference (`$<nodeIdx>$<varName>`) to a `TELEMETRY` node's `<list>`
+    1. telemetry node index
+    2. variable reference (e.g. `$2$eff1`)
+24. **remove-telemetry-variable** removes a variable reference (`$<nodeIdx>$<varName>`) from a `TELEMETRY` node's `<list>`
+    1. telemetry node index
+    2. variable reference (e.g. `$2$eff1`)

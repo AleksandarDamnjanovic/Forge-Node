@@ -56,7 +56,7 @@ def writeNode(index, text):
     NODES = content.split("}")
     newContent = ""
     for i in range(0, NODES.__len__()):
-        if not (NODES[i].__contains__("MASTER")) and not (NODES[i].__contains__("SLAVE")) and not (NODES[i].__contains__("SHUNT")) and not (NODES[i].__contains__("BRIDGE")):
+        if not (NODES[i].__contains__("MASTER")) and not (NODES[i].__contains__("SLAVE")) and not (NODES[i].__contains__("SHUNT")) and not (NODES[i].__contains__("BRIDGE")) and not (NODES[i].__contains__("TELEMETRY")):
             continue
         und = int(re.search("[0-9]+", NODES[i])[0])
         if und == int(index):
@@ -311,4 +311,55 @@ def writeVar(index, varName, varValue):
     if str(val) == str(varValue):
         return "UPDATED"
     else:
+        return "ERROR"
+
+# 📎 updates epoh on a TELEMETRY node
+def setTelemetryEpoh(index, epoh):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None or n.getType() != "TELEMETRY":
+            return "ERROR"
+        epVal = int(epoh)
+        if epVal <= 0:
+            return "ERROR"
+        n.setTelemetryEpoh(epVal)
+        return "UPDATED"
+    except Exception as e:
+        logit(f"Error in setTelemetryEpoh on node {index}: {e}", 2)
+        return "ERROR"
+
+# 📎 adds a variable reference ($<nodeIdx>$<varName>) to a TELEMETRY node's <list>
+def addTelemetryVariable(index, varRef):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None or n.getType() != "TELEMETRY":
+            return "ERROR"
+        varRef = str(varRef).strip()
+        m = re.match(r"^\$([0-9]+)\$([a-zA-Z0-9_]+)$", varRef)
+        if not m:
+            return "ERROR"
+        targetIdx = int(m.group(1))
+        targetVar = f"${m.group(2)}"
+        targetNode = support.factory.getNodeByIndex(targetIdx)
+        if targetNode == None or targetNode.getVariable(targetVar) == None:
+            return "ERROR"
+        if n.addTelemetryVariable(varRef):
+            return "UPDATED"
+        return "ERROR"
+    except Exception as e:
+        logit(f"Error in addTelemetryVariable on node {index}: {e}", 2)
+        return "ERROR"
+
+# 📎 removes a variable reference ($<nodeIdx>$<varName>) from a TELEMETRY node's <list>
+def removeTelemetryVariable(index, varRef):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None or n.getType() != "TELEMETRY":
+            return "ERROR"
+        varRef = str(varRef).strip()
+        if n.removeTelemetryVariable(varRef):
+            return "UPDATED"
+        return "ERROR"
+    except Exception as e:
+        logit(f"Error in removeTelemetryVariable on node {index}: {e}", 2)
         return "ERROR"

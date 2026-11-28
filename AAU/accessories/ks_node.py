@@ -6,7 +6,8 @@ from accessories.ks_logger import logit
 
 class node:
     def __init__(self, nodeIndex, nodeName, unitTopic, variables, sensors, elementLists, elementTriggers,  
-                elementSwitches, valConditions, serials, funNames, timeLimits, unitType, slaveOf, masterOf: list):
+                elementSwitches, valConditions, serials, funNames, timeLimits, unitType, slaveOf, masterOf: list,
+                telemetryEpoh = None, telemetryList = None):
         self.__nodeIdex = nodeIndex
         self.__nodeName = nodeName
         self.__unitTopic = unitTopic
@@ -22,6 +23,8 @@ class node:
         self.__unitType = unitType
         self.__slaveOf = slaveOf
         self.__masterOf = masterOf
+        self.__telemetryEpoh = telemetryEpoh if telemetryEpoh is not None else 1
+        self.__telemetryList = telemetryList if telemetryList is not None else list()
         self.__presence = False
         self.__presenceTimeStamp = 0
         self.resetEpoh()
@@ -64,6 +67,34 @@ class node:
     
     def getSlaveOf(self):
         return self.__slaveOf
+
+    def getTelemetryEpoh(self):
+        return self.__telemetryEpoh
+
+    def setTelemetryEpoh(self, epoh):
+        self.__telemetryEpoh = int(epoh)
+
+    def getTelemetryList(self):
+        return self.__telemetryList
+
+    def setTelemetryList(self, telemetryList: list):
+        self.__telemetryList = telemetryList
+
+    def addTelemetryVariable(self, varRef):
+        if varRef not in self.__telemetryList:
+            support.lock.acquire()
+            self.__telemetryList.append(varRef)
+            support.lock.release()
+            return True
+        return False
+
+    def removeTelemetryVariable(self, varRef):
+        if varRef in self.__telemetryList:
+            support.lock.acquire()
+            self.__telemetryList.remove(varRef)
+            support.lock.release()
+            return True
+        return False
 
     def getNodeEpoh(self):
         return self.__nodeEpoh
@@ -367,6 +398,8 @@ class node:
    # 📎 processes messages for entire node
     def processNode(self):
         self.resetEpoh()
+        if self.__unitType == "TELEMETRY":
+            return
 
         for v in self.__vars:
             if v.getType() == "fun":

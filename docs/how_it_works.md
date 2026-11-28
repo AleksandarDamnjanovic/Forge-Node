@@ -12,3 +12,5 @@ There are multiple types of nodes, although at the moment only one type is imple
 - **BRIDGE**; is same as shunt just on the side of remote group. It receives message from the shunt, splits all of instructions by the index and reform messages for slaves connected to it. While shunt acts as a master, bridge acts as a slave. Responses from those slaves are again grouped together and as a single message sent back to the shunt that passes that message from entire remote group to the AAU.
 
 - **SLAVE**; slave is just an node in the remote group that has no direct access to the AAU but communicates with it through BRIDGE-SHUNT channel.
+
+- **TELEMETRY**; a read-only node that periodically polls AAU every `epoh` seconds on its own MQTT topic using `TL_<nodeIndex>_<varName>` tokens and receives `RD_<nodeIndex>_<value>` responses for the variables listed in its `<list>` block.

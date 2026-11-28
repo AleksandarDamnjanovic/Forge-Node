@@ -1,0 +1,25 @@
+1("Test Node", "1f", [MASTER]){
+
+    <variables>
+        global int $c1 = 0
+    </variables>
+
+    <sensors>
+    </sensors>
+
+    <elements>
+    </elements>
+
+    <programs>
+    </programs>
+
+}
+
+12("Temperature control", "tempControl", [TELEMETRY]){
+    <meta>
+        epoh=3
+    </meta>
+    <list>
+        $1$c1
+    </list>
+}

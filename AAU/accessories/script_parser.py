@@ -39,7 +39,7 @@ def parseNodes(factory, __nodes, __globalVars):
     for unit in x:
 
         try:
-            if not (unit.__contains__("MASTER")) and not (unit.__contains__("SLAVE")) and not (unit.__contains__("SHUNT")) and not (unit.__contains__("BRIDGE")):
+            if not (unit.__contains__("MASTER")) and not (unit.__contains__("SLAVE")) and not (unit.__contains__("SHUNT")) and not (unit.__contains__("BRIDGE")) and not (unit.__contains__("TELEMETRY")):
                 continue 
             start = unit.index(")")
             nameIndexType = unit[0:start]
@@ -48,11 +48,13 @@ def parseNodes(factory, __nodes, __globalVars):
             unitName = unitNameTopic[0].replace("\"", "")
             unitTopic = unitNameTopic[1].replace("\"", "")
             nameIndexType = nameIndexType[nameIndexType.index(unitName)+ len(unitName):len(nameIndexType)]
-            unitType = re.search("(MASTER)|(SLAVE)|(SHUNT)|(BRIDGE)", nameIndexType)[0]
+            unitType = re.search("(MASTER)|(SLAVE)|(SHUNT)|(BRIDGE)|(TELEMETRY)", nameIndexType)[0]
             slaveOf = None
             masterOf = list()
+            telemetryEpoh = 1
+            telemetryList = list()
 
-            if unitType == "SHUNT" or unitType == "BRIDGE" or unitType == "SLAVE" or str(unit).__contains__("<meta>"):
+            if unitType == "SHUNT" or unitType == "BRIDGE" or unitType == "SLAVE" or unitType == "TELEMETRY" or str(unit).__contains__("<meta>"):
                 if str(unit).__contains__("<meta>") and str(unit).__contains__("</meta>"):
                     b = str(unit).index("<meta>")
                     e = str(unit).index("</meta>")
@@ -71,11 +73,40 @@ def parseNodes(factory, __nodes, __globalVars):
                                     val = int(t)
                                     if val not in masterOf:
                                         masterOf.append(val)
+                            elif m.startswith("epoh"):
+                                text = re.findall("[0-9]+", m)
+                                if len(text) > 0:
+                                    telemetryEpoh = int(text[0])
 
         except Exception as e:
             logit("Script parsing error!!! Headers or meta, not formed properly!!!", 1)
             logit("AAU terminated!!!", 1)
             quit()
+
+        if unitType == "TELEMETRY":
+            try:
+                if str(unit).__contains__("<list>") and str(unit).__contains__("</list>"):
+                    b = str(unit).index("<list>")
+                    e = str(unit).index("</list>")
+                    rawList = unit[b+6:e]
+                    for line in rawList.splitlines():
+                        line = line.strip()
+                        if line != "":
+                            for tok in line.split():
+                                tok = tok.strip()
+                                if tok != "":
+                                    telemetryList.append(tok)
+                else:
+                    raise Exception("Missing <list> section in TELEMETRY node")
+            except Exception as e:
+                logit(f"Script parsing error!!! Telemetry <list> not formed properly in node {unitIndex}!!!", 1)
+                logit("AAU terminated!!!", 1)
+                quit()
+
+            __nodes.append(node(unitIndex, unitName, unitTopic, list(), list(), list(), list(),
+                                list(), list(), list(), list(), list(), unitType, slaveOf, masterOf,
+                                telemetryEpoh, telemetryList))
+            continue
 
         try:
             b = str(unit).index("<variables>")

@@ -373,10 +373,6 @@ body {
   transform: translateY(0);
 }
 
-.node-dashboard-btn.pulse-update {
-  animation: pulseHighlight 0.7s ease;
-}
-
 .node-btn-header {
   display: flex;
   align-items: flex-start;
@@ -666,6 +662,12 @@ body {
   border: 1px solid rgba(219, 109, 40, 0.35);
 }
 
+.role-TELEMETRY {
+  background: rgba(210, 153, 34, 0.18);
+  color: #e3b341;
+  border: 1px solid rgba(210, 153, 34, 0.42);
+}
+
 .node-item-meta {
   display: flex;
   align-items: center;
@@ -696,12 +698,39 @@ body {
   background: var(--bg-app);
   border: 1px solid var(--border);
   color: var(--text-muted);
+  pointer-events: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .msg-count-pill.has-msgs {
   background: rgba(63, 185, 80, 0.15);
   border-color: rgba(63, 185, 80, 0.4);
   color: var(--success);
+}
+
+.msg-count-pill.pulse-update {
+  animation: pulseMsgCountHighlight 0.7s ease;
+}
+
+@keyframes pulseMsgCountHighlight {
+  0% {
+    border-color: var(--success);
+    background-color: var(--success);
+    color: #ffffff;
+    box-shadow: 0 0 10px rgba(63, 185, 80, 0.65);
+  }
+  40% {
+    border-color: var(--success);
+    background-color: rgba(63, 185, 80, 0.45);
+    color: #ffffff;
+    box-shadow: 0 0 8px rgba(63, 185, 80, 0.45);
+  }
+  100% {
+    border-color: rgba(63, 185, 80, 0.4);
+    background-color: rgba(63, 185, 80, 0.15);
+    color: var(--success);
+    box-shadow: 0 0 0 rgba(63, 185, 80, 0);
+  }
 }
 
 /* Topology / Subscription Mini-Panel */

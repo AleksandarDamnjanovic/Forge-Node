@@ -80,12 +80,21 @@ if [ "$SERVICE" = "mosquitto" ] || [ "$SERVICE" = "mosquitto.service" ]; then
             exit 0
             ;;
         stop)
-            pkill -x mosquitto >/dev/null 2>&1 || true
+            pkill -x mosquitto >/dev/null 2>&1 || pkill -f "/usr/sbin/mosquitto" >/dev/null 2>&1 || true
+            for i in $(seq 1 25); do
+                if ! pgrep -x mosquitto >/dev/null 2>&1; then
+                    break
+                fi
+                sleep 0.1
+            done
+            if pgrep -x mosquitto >/dev/null 2>&1; then
+                pkill -9 -x mosquitto >/dev/null 2>&1 || pkill -9 -f "/usr/sbin/mosquitto" >/dev/null 2>&1 || true
+                sleep 0.1
+            fi
             exit 0
             ;;
         restart)
-            pkill -x mosquitto >/dev/null 2>&1 || true
-            sleep 0.5
+            "$0" stop mosquitto
             /usr/sbin/mosquitto -c /etc/mosquitto/mosquitto.conf -d
             exit 0
             ;;

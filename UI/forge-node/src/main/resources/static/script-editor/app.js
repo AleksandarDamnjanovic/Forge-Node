@@ -148,6 +148,10 @@ function renderSidebarNodes() {
 
     const item = document.createElement("div");
     item.className = "node-item" + (idx === appState.selectedNodeIdx ? " active" : "");
+    const metaRight =
+      node.type === "TELEMETRY"
+        ? `epoh: ${escapeHtml(node.meta?.epoh ?? 3)}s · ${(node.telemetryList || []).length} tracked`
+        : `${node.variables.length}v · ${node.sensors.length}s · ${node.elements.length}e · ${node.programs.length}p`;
     item.innerHTML = `
       <div class="node-item-top">
         <div class="node-id-name">
@@ -158,7 +162,7 @@ function renderSidebarNodes() {
       </div>
       <div class="node-item-meta">
         <span>topic: "${escapeHtml(node.topic)}"</span>
-        <span>${node.variables.length}v · ${node.sensors.length}s · ${node.elements.length}e · ${node.programs.length}p</span>
+        <span>${metaRight}</span>
       </div>
     `;
     item.addEventListener("click", () => {
@@ -187,7 +191,10 @@ function renderTopology() {
       n.meta.slaves && n.meta.slaves.length > 0
         ? `↓ slaves: [${n.meta.slaves.map((s) => "#" + s).join(", ")}]`
         : "";
-    const links = [masterPart, slavesPart].filter(Boolean).join("  |  ") || "Standalone / Direct AAU";
+    const links =
+      n.type === "TELEMETRY"
+        ? `epoh=${n.meta?.epoh ?? 3}s  |  reads ${(n.telemetryList || []).length} variable(s) from AAU`
+        : [masterPart, slavesPart].filter(Boolean).join("  |  ") || "Standalone / Direct AAU";
 
     row.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;">
@@ -243,7 +250,8 @@ function renderWorkspace() {
     </datalist>
   `;
 
-  const showSection = (sec) => appState.activeSectionTab === "all" || appState.activeSectionTab === sec;
+  const isTelemetry = node.type === "TELEMETRY";
+  const showSection = (sec) => !isTelemetry && (appState.activeSectionTab === "all" || appState.activeSectionTab === sec);
 
   elEditorWorkspace.innerHTML = `
     ${datalistHtml}
@@ -251,15 +259,21 @@ function renderWorkspace() {
     <!-- Node Toolbar -->
     <div class="node-toolbar">
       <div class="section-tabs">
+        ${
+          isTelemetry
+            ? `<button class="section-tab active" data-sec="all">Telemetry Configuration (&lt;meta&gt; &amp; &lt;list&gt;)</button>`
+            : `
         <button class="section-tab ${appState.activeSectionTab === "all" ? "active" : ""}" data-sec="all">All Sections</button>
         <button class="section-tab ${appState.activeSectionTab === "variables" ? "active" : ""}" data-sec="variables">Variables (${node.variables.length})</button>
         <button class="section-tab ${appState.activeSectionTab === "sensors" ? "active" : ""}" data-sec="sensors">Sensors (${node.sensors.length})</button>
         <button class="section-tab ${appState.activeSectionTab === "elements" ? "active" : ""}" data-sec="elements">Elements (${node.elements.length})</button>
         <button class="section-tab ${appState.activeSectionTab === "programs" ? "active" : ""}" data-sec="programs">Programs (${node.programs.length})</button>
+        `
+        }
       </div>
 
       <div style="display:flex;gap:8px;">
-        <button class="btn btn-sm btn-secondary" id="btnQuickAddVarModal">＋ Quick Variable</button>
+        ${isTelemetry ? "" : `<button class="btn btn-sm btn-secondary" id="btnQuickAddVarModal">＋ Quick Variable</button>`}
         <button class="btn btn-sm btn-secondary" id="btnDuplicateNode">⧉ Duplicate Node</button>
         <button class="btn btn-sm btn-danger" id="btnDeleteNode">🗑 Delete Node</button>
       </div>
@@ -295,10 +309,28 @@ function renderWorkspace() {
               <option value="SHUNT" ${node.type === "SHUNT" ? "selected" : ""}>SHUNT</option>
               <option value="BRIDGE" ${node.type === "BRIDGE" ? "selected" : ""}>BRIDGE</option>
               <option value="SLAVE" ${node.type === "SLAVE" ? "selected" : ""}>SLAVE</option>
+              <option value="TELEMETRY" ${node.type === "TELEMETRY" ? "selected" : ""}>TELEMETRY</option>
             </select>
           </div>
         </div>
 
+        ${
+          isTelemetry
+            ? `
+        <div class="meta-grid">
+          <div class="field-group">
+            <label class="field-label">Reading Interval <code>epoh</code> <span>(seconds between readings)</span></label>
+            <input type="number" min="1" class="input input-mono input-sm" id="inpMetaEpoh" value="${escapeHtml(node.meta?.epoh ?? 3)}" placeholder="3" />
+          </div>
+          <div class="field-group" style="justify-content:center;">
+            <label class="field-label">Telemetry Polling Behavior</label>
+            <div style="font-size:12px;color:var(--text-muted);line-height:1.45;">
+              Serialized as <code>&lt;meta&gt;epoh=${escapeHtml(node.meta?.epoh ?? 3)}&lt;/meta&gt;</code>. Every <strong>${escapeHtml(node.meta?.epoh ?? 3)}s</strong>, the telemetry node sends <code>TL_&lt;nodeIdx&gt;_&lt;varName&gt;</code> on topic <code>"${escapeHtml(node.topic)}"</code> and AAU responds with <code>RD_&lt;nodeIdx&gt;_&lt;value&gt;</code>.
+            </div>
+          </div>
+        </div>
+        `
+            : `
         <div class="meta-grid">
           <div class="field-group">
             <label class="field-label">Master Node ID <span>(optional)</span></label>
@@ -321,8 +353,12 @@ function renderWorkspace() {
             </div>
           </div>
         </div>
+        `
+        }
       </div>
     </div>
+
+    ${isTelemetry ? renderTelemetryListCardHtml(node) : ""}
 
     <!-- VARIABLES SECTION -->
     ${showSection("variables") ? renderVariablesCardHtml(node) : ""}
@@ -338,6 +374,149 @@ function renderWorkspace() {
   `;
 
   bindWorkspaceEvents(node);
+}
+
+function collectAllReadableTelemetryVariables(telemetryNode) {
+  const result = [];
+  for (const other of appState.model.nodes) {
+    if (other.index === telemetryNode.index || other.type === "TELEMETRY") continue;
+    for (const v of other.variables || []) {
+      const cleanVar = v.name.startsWith("$") ? v.name : `$${v.name}`;
+      const ref = `$${other.index}${cleanVar}`;
+      result.push({
+        ref,
+        nodeIndex: other.index,
+        nodeName: other.name,
+        nodeTopic: other.topic,
+        varName: cleanVar,
+        rawVarName: cleanVar.replace(/^\$/, ""),
+        type: v.type,
+        isGlobal: Boolean(v.isGlobal),
+        value: v.value,
+      });
+    }
+  }
+  return result;
+}
+
+function buildTelemetryVarOptionsHtml(telemetryNode, selectedRef = null) {
+  const groups = [];
+  let foundSelected = false;
+
+  for (const other of appState.model.nodes) {
+    if (other.index === telemetryNode.index || other.type === "TELEMETRY") continue;
+    const vars = other.variables || [];
+    if (vars.length === 0) continue;
+    const opts = vars
+      .map((v) => {
+        const cleanVar = v.name.startsWith("$") ? v.name : `$${v.name}`;
+        const ref = `$${other.index}${cleanVar}`;
+        const isSel = selectedRef === ref;
+        if (isSel) foundSelected = true;
+        return `<option value="${escapeHtml(ref)}" ${isSel ? "selected" : ""}>${escapeHtml(ref)} — ${v.isGlobal ? "global " : "local "}${escapeHtml(v.type)} (init: ${escapeHtml(v.value)})</option>`;
+      })
+      .join("");
+    groups.push(
+      `<optgroup label="Node #${escapeHtml(other.index)} — ${escapeHtml(other.name)} (${escapeHtml(other.topic)})">${opts}</optgroup>`
+    );
+  }
+
+  if (selectedRef && !foundSelected) {
+    groups.unshift(
+      `<optgroup label="Unresolved Reference"><option value="${escapeHtml(selectedRef)}" selected>${escapeHtml(selectedRef)} (not found in existing nodes)</option></optgroup>`
+    );
+  }
+
+  return groups.join("");
+}
+
+function renderTelemetryListCardHtml(node) {
+  if (!Array.isArray(node.telemetryList)) {
+    node.telemetryList = [];
+  }
+  const readableVars = collectAllReadableTelemetryVariables(node);
+  const readableMap = new Map(readableVars.map((item) => [item.ref, item]));
+  const pickerOptionsHtml = buildTelemetryVarOptionsHtml(node, null);
+
+  const rowsHtml = node.telemetryList
+    .map((ref, idx) => {
+      const info = readableMap.get(ref);
+      const parsed = String(ref ?? "").match(/^\$([0-9]+)\$([a-zA-Z0-9_]+)$/);
+      const targetNodeIdx = info ? info.nodeIndex : parsed ? parsed[1] : "?";
+      const rawVar = info ? info.rawVarName : parsed ? parsed[2] : "?";
+      const tlToken = `TL_${targetNodeIdx}_${rawVar}`;
+      const rdToken = `RD_${targetNodeIdx}_<val>`;
+      const metaLabel = info
+        ? `Node #${escapeHtml(info.nodeIndex)} (${escapeHtml(info.nodeName)}) · ${info.isGlobal ? "global" : "local"} ${escapeHtml(info.type)}`
+        : `Unresolved variable reference`;
+
+      return `
+        <tr>
+          <td style="width:52px;font-family:var(--font-mono);color:var(--text-muted);">#${idx + 1}</td>
+          <td style="min-width:220px;">
+            <select class="select select-sm input-mono telemetry-var-select" data-idx="${idx}">
+              ${buildTelemetryVarOptionsHtml(node, ref)}
+            </select>
+          </td>
+          <td style="min-width:190px;font-size:12px;color:${info ? "var(--text-main)" : "var(--danger)"};">
+            ${metaLabel}
+          </td>
+          <td style="min-width:210px;font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);">
+            <code>${escapeHtml(tlToken)}</code> → <code>${escapeHtml(rdToken)}</code>
+          </td>
+          <td style="width:44px;text-align:right;">
+            <button class="btn-icon danger telemetry-var-del" data-idx="${idx}" title="Remove from telemetry <list>">✕</button>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  return `
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title-group">
+          <span class="card-tag">&lt;list&gt;</span>
+          <span class="card-title">Telemetry Variable List (${node.telemetryList.length})</span>
+          <span class="card-subtitle">Pick existing variables from other nodes to read from AAU</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          ${
+            readableVars.length === 0
+              ? `<span style="font-size:12px;color:var(--warning);">Define variables on another node first to select them here.</span>`
+              : `
+            <select class="select select-sm input-mono" id="selTelemetryAddVar" style="width:auto;min-width:240px;max-width:360px;">
+              ${pickerOptionsHtml}
+            </select>
+            <button type="button" class="btn btn-xs btn-primary" id="btnAddTelemetryVar">＋ Add Variable to &lt;list&gt;</button>
+          `
+          }
+        </div>
+      </div>
+      <div class="card-body">
+        ${
+          node.telemetryList.length === 0
+            ? `<div class="empty-state">No variables in <code>&lt;list&gt;</code> yet. Choose an existing variable from the dropdown above and click <strong>"＋ Add Variable to &lt;list&gt;"</strong>.</div>`
+            : `
+          <div class="items-table-wrap">
+            <table class="items-table">
+              <thead>
+                <tr>
+                  <th style="width:52px;">Order</th>
+                  <th style="width:280px;">Variable Reference (Existing Only)</th>
+                  <th>Source Node &amp; Type</th>
+                  <th>MQTT Protocol Tokens</th>
+                  <th style="width:44px;"></th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        `
+        }
+      </div>
+    </div>
+  `;
 }
 
 function buildScriptVarOptionsHtml(node, excludeVarName = null) {
@@ -413,7 +592,7 @@ function renderVariablesCardHtml(node) {
           <div class="array-val-cell">
             <input type="text" class="input input-sm input-mono var-val" data-idx="${i}" value="${escapeHtml(v.value)}" placeholder="[$c1, $3$c1] or [0, 1, 2]" />
             <div class="array-picker-bar">
-              <select class="select select-sm input-mono var-arr-picker" data-idx="${i}" style="width:auto;min-width:220px;flex:1;">
+              <select class="select select-sm input-mono var-arr-picker" data-idx="${i}">
                 ${buildScriptVarOptionsHtml(node, v.name)}
               </select>
               <button type="button" class="btn btn-xs btn-primary var-arr-add" data-idx="${i}">＋ Add to Array</button>
@@ -425,10 +604,10 @@ function renderVariablesCardHtml(node) {
 
       return `
       <tr>
-        <td style="width:74px;text-align:center;">
+        <td class="col-var-global">
           <input type="checkbox" class="var-global" data-idx="${i}" ${v.isGlobal && v.type !== "fun" ? "checked" : ""} ${v.type === "fun" ? "disabled title='fun variables cannot be global'" : ""} />
         </td>
-        <td style="width:120px;">
+        <td class="col-var-type">
           <select class="select select-sm input-mono var-type type-select-${escapeHtml(v.type)}" data-idx="${i}">
             <option value="int" ${v.type === "int" ? "selected" : ""}>int</option>
             <option value="float" ${v.type === "float" ? "selected" : ""}>float</option>
@@ -437,13 +616,13 @@ function renderVariablesCardHtml(node) {
             <option value="fun" ${v.type === "fun" ? "selected" : ""}>fun</option>
           </select>
         </td>
-        <td style="width:180px;">
+        <td class="col-var-name">
           <input type="text" class="input input-sm input-mono var-name" data-idx="${i}" value="${escapeHtml(v.name)}" placeholder="$varName" />
         </td>
-        <td>
+        <td class="col-var-val">
           ${valueCellHtml}
         </td>
-        <td style="width:42px;text-align:right;">
+        <td class="col-var-del">
           <button class="btn-icon danger var-del" data-idx="${i}" title="Remove variable">✕</button>
         </td>
       </tr>
@@ -470,18 +649,20 @@ function renderVariablesCardHtml(node) {
           node.variables.length === 0
             ? `<div class="empty-state">No variables defined in this node. Click "＋ Add Variable" to add one.</div>`
             : `
-          <table class="items-table">
-            <thead>
-              <tr>
-                <th style="text-align:center;">Global</th>
-                <th>Type</th>
-                <th>Name (<code>$</code>)</th>
-                <th>Initial Value / Array Elements</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>${rowsHtml}</tbody>
-          </table>
+          <div class="items-table-wrap">
+            <table class="items-table variables-table">
+              <thead>
+                <tr>
+                  <th class="col-var-global">Global</th>
+                  <th class="col-var-type">Type</th>
+                  <th class="col-var-name">Name (<code>$</code>)</th>
+                  <th class="col-var-val">Initial Value / Array Elements</th>
+                  <th class="col-var-del"></th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
         `
         }
       </div>
@@ -494,19 +675,19 @@ function renderSensorsCardHtml(node) {
     .map(
       (s, i) => `
       <tr>
-        <td>
+        <td class="col-sen-name">
           <input type="text" class="input input-sm sen-name" data-idx="${i}" value="${escapeHtml(s.name)}" placeholder="temp" />
         </td>
-        <td style="width:95px;">
+        <td class="col-sen-idx">
           <input type="number" min="0" class="input input-sm input-mono sen-index" data-idx="${i}" value="${escapeHtml(s.index)}" />
         </td>
-        <td>
+        <td class="col-sen-epoch">
           <input type="text" list="nodeVarsWithNullList" class="input input-sm input-mono sen-epoch" data-idx="${i}" value="${escapeHtml(s.epoch)}" placeholder="$e1 or NULL" />
         </td>
-        <td>
+        <td class="col-sen-readings">
           <input type="text" list="nodeVarsList" class="input input-sm input-mono sen-readings" data-idx="${i}" value="${escapeHtml(s.readings)}" placeholder="$res01" />
         </td>
-        <td style="width:42px;text-align:right;">
+        <td class="col-sen-del">
           <button class="btn-icon danger sen-del" data-idx="${i}" title="Delete sensor">✕</button>
         </td>
       </tr>
@@ -535,18 +716,20 @@ function renderSensorsCardHtml(node) {
           node.sensors.length === 0
             ? `<div class="empty-state">No sensors in this node.</div>`
             : `
-          <table class="items-table">
-            <thead>
-              <tr>
-                <th>Sensor Name</th>
-                <th>HW Index</th>
-                <th>Epoch Variable (or <code>NULL</code>)</th>
-                <th>Readings Variable</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>${rowsHtml}</tbody>
-          </table>
+          <div class="items-table-wrap">
+            <table class="items-table sensors-table">
+              <thead>
+                <tr>
+                  <th class="col-sen-name">Sensor Name</th>
+                  <th class="col-sen-idx">HW Index</th>
+                  <th class="col-sen-epoch">Epoch Variable (or <code>NULL</code>)</th>
+                  <th class="col-sen-readings">Readings Variable</th>
+                  <th class="col-sen-del"></th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
         `
         }
       </div>
@@ -834,7 +1017,7 @@ function renderProgramsCardHtml(node) {
                 <span style="font-size:11px;font-weight:700;color:var(--text-muted);margin-right:auto;">
                   AFFECTED VARIABLES (SYNCS 2 <code>valCondition</code> PROGRAMS FOR <code>${escapeHtml(p.functionVar || "$fun")} == 1</code> &amp; <code>== 0</code>)
                 </span>
-                <select class="select select-sm input-mono tl-var-picker" data-pidx="${i}" style="width:auto;min-width:220px;">
+                <select class="select select-sm input-mono tl-var-picker" data-pidx="${i}">
                   <optgroup label="Node #${escapeHtml(node.index)} Variables (Local &amp; Global)">
                     ${localVarOpts || `<option value="$c1">$c1</option>`}
                   </optgroup>
@@ -970,9 +1153,73 @@ function bindWorkspaceEvents(node) {
     selNodeType.addEventListener("change", (e) => {
       node.type = e.target.value;
       if (node.type !== "MASTER") node.hasMetaBlock = true;
+      if (node.type === "TELEMETRY") {
+        if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3 };
+        if (!node.meta.epoh || node.meta.epoh <= 0) node.meta.epoh = 3;
+        if (!Array.isArray(node.telemetryList)) node.telemetryList = [];
+        if (node.telemetryList.length === 0) {
+          const available = collectAllReadableTelemetryVariables(node);
+          if (available.length > 0) {
+            node.telemetryList.push(available[0].ref);
+          }
+        }
+      }
       markDirtyAndSync();
     });
   }
+
+  const inpMetaEpoh = document.getElementById("inpMetaEpoh");
+  if (inpMetaEpoh) {
+    inpMetaEpoh.addEventListener("input", (e) => {
+      const val = parseInt(e.target.value, 10);
+      if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3 };
+      node.meta.epoh = !isNaN(val) && val > 0 ? val : 1;
+      node.hasMetaBlock = true;
+      syncWithoutFullWorkspaceRerender();
+    });
+  }
+
+  const btnAddTelemetryVar = document.getElementById("btnAddTelemetryVar");
+  if (btnAddTelemetryVar) {
+    btnAddTelemetryVar.addEventListener("click", () => {
+      const picker = document.getElementById("selTelemetryAddVar");
+      if (!picker || !picker.value) return;
+      if (!Array.isArray(node.telemetryList)) node.telemetryList = [];
+      if (node.telemetryList.includes(picker.value)) {
+        showToast(`${picker.value} is already in <list>`);
+        return;
+      }
+      node.telemetryList.push(picker.value);
+      markDirtyAndSync();
+      showToast(`Added ${picker.value} to telemetry <list>`);
+    });
+  }
+
+  document.querySelectorAll(".telemetry-var-select").forEach((sel) => {
+    sel.addEventListener("change", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      const newVal = e.target.value;
+      if (!Array.isArray(node.telemetryList)) node.telemetryList = [];
+      const dupIdx = node.telemetryList.indexOf(newVal);
+      if (dupIdx !== -1 && dupIdx !== idx) {
+        showToast(`${newVal} is already in <list>`);
+        renderWorkspace();
+        return;
+      }
+      node.telemetryList[idx] = newVal;
+      markDirtyAndSync();
+    });
+  });
+
+  document.querySelectorAll(".telemetry-var-del").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      const idx = parseInt(e.currentTarget.dataset.idx, 10);
+      if (Array.isArray(node.telemetryList)) {
+        node.telemetryList.splice(idx, 1);
+        markDirtyAndSync();
+      }
+    });
+  });
 
   const inpMetaMaster = document.getElementById("inpMetaMaster");
   if (inpMetaMaster) {

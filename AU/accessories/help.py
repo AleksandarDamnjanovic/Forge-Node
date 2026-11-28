@@ -81,6 +81,21 @@ FUNCTIONS
 \tread-header index
 \t\treads header from the node-index
 
+\tread-meta index
+\t\treads <meta> section from the node-index (including epoh for TELEMETRY nodes)
+
+\tread-list index
+\t\treads <list> section of tracked variables from a TELEMETRY node
+
+\tset-telemetry-epoh index epoh
+\t\tsets reading epoh (in seconds) on a TELEMETRY node
+
+\tadd-telemetry-variable index varRef
+\t\tadds an existing variable reference (e.g. $2$eff1) to a TELEMETRY node's <list>
+
+\tremove-telemetry-variable index varRef
+\t\tremoves a variable reference (e.g. $2$eff1) from a TELEMETRY node's <list>
+
 Example:
 \t add-serial-program 2 mySerialProgram $lst $eph $lstind None
 \t read-programs 3

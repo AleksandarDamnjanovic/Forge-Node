@@ -374,6 +374,12 @@ body {
   border: 1px solid rgba(219, 109, 40, 0.35);
 }
 
+.role-TELEMETRY {
+  background: rgba(210, 153, 34, 0.18);
+  color: #e3b341;
+  border: 1px solid rgba(210, 153, 34, 0.42);
+}
+
 .node-item-meta {
   display: flex;
   align-items: center;
@@ -602,9 +608,23 @@ body {
 }
 
 /* Tables & Item Rows */
+.items-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
 .items-table {
   width: 100%;
   border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.variables-table {
+  min-width: 580px;
+}
+
+.sensors-table {
+  min-width: 540px;
 }
 
 .items-table th {
@@ -614,6 +634,7 @@ body {
   font-weight: 600;
   padding: 8px 8px;
   border-bottom: 1px solid var(--border);
+  white-space: nowrap;
 }
 
 .items-table td {
@@ -624,6 +645,67 @@ body {
 
 .items-table tr:last-child td {
   border-bottom: none;
+}
+
+.col-var-global {
+  width: 62px;
+  min-width: 62px;
+  text-align: center !important;
+}
+
+.col-var-type {
+  width: 124px;
+  min-width: 124px;
+}
+
+.col-var-name {
+  width: 195px;
+  min-width: 185px;
+}
+
+.col-var-val {
+  width: auto;
+  min-width: 180px;
+}
+
+.col-var-del {
+  width: 40px;
+  min-width: 40px;
+  text-align: right !important;
+}
+
+.var-type {
+  min-width: 110px;
+}
+
+.var-name {
+  min-width: 170px;
+}
+
+.col-sen-name {
+  width: 26%;
+  min-width: 130px;
+}
+
+.col-sen-idx {
+  width: 92px;
+  min-width: 86px;
+}
+
+.col-sen-epoch {
+  width: 32%;
+  min-width: 140px;
+}
+
+.col-sen-readings {
+  width: 32%;
+  min-width: 140px;
+}
+
+.col-sen-del {
+  width: 40px;
+  min-width: 40px;
+  text-align: right !important;
 }
 
 /* Variable Type Pill */
@@ -641,6 +723,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  width: 100%;
 }
 
 .array-picker-bar {
@@ -648,12 +732,24 @@ body {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+.var-arr-picker {
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 160px;
+  max-width: 100%;
+  text-overflow: ellipsis;
 }
 
 .array-chips-wrap {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .array-chip {
@@ -749,7 +845,7 @@ body {
 /* ValCondition Statement Builder */
 .cond-res-split {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 12px;
 }
 
@@ -761,6 +857,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .stmt-box-header {
@@ -774,7 +871,7 @@ body {
 
 .stmt-row {
   display: grid;
-  grid-template-columns: 1fr 64px 1fr 26px;
+  grid-template-columns: minmax(90px, 1fr) 70px minmax(90px, 1fr) 26px;
   gap: 5px;
   align-items: center;
 }
@@ -786,6 +883,15 @@ body {
   gap: 8px;
   padding-bottom: 6px;
   border-bottom: 1px dashed var(--border);
+  min-width: 0;
+}
+
+.tl-var-picker {
+  width: 100%;
+  min-width: 160px;
+  max-width: 340px;
+  flex: 1 1 200px;
+  text-overflow: ellipsis;
 }
 
 .timelim-target-header {

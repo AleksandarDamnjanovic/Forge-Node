@@ -474,7 +474,8 @@ function parseWorkingFn(scriptText) {
       !unit.includes("MASTER") &&
       !unit.includes("SLAVE") &&
       !unit.includes("SHUNT") &&
-      !unit.includes("BRIDGE")
+      !unit.includes("BRIDGE") &&
+      !unit.includes("TELEMETRY")
     ) {
       continue;
     }
@@ -490,8 +491,51 @@ function parseWorkingFn(scriptText) {
     const nodeName = quoted[0] ? quoted[0].slice(1, -1) : `Node ${nodeIndex}`;
     const mqttTopic = quoted[1] ? quoted[1].slice(1, -1) : `topic_${nodeIndex}`;
 
-    const roleMatch = headerRaw.match(/(MASTER|SLAVE|SHUNT|BRIDGE)/);
+    const roleMatch = headerRaw.match(/(MASTER|SLAVE|SHUNT|BRIDGE|TELEMETRY)/);
     const nodeRole = roleMatch ? roleMatch[1] : "MASTER";
+
+    let telemetryEpoh = 3;
+    const metaBlock = extractTag(unit, "meta");
+    if (metaBlock) {
+      for (const rawLine of metaBlock.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (line.startsWith("epoh")) {
+          const nums = line.match(/[0-9]+/g);
+          if (nums && nums.length > 0) {
+            telemetryEpoh = parseInt(nums[0], 10) || 3;
+          }
+        }
+      }
+    }
+
+    const listBlock = extractTag(unit, "list");
+    const telemetryVars = [];
+    if (nodeRole === "TELEMETRY" && listBlock) {
+      const refs = listBlock
+        .split(/\r?\n/)
+        .flatMap((l) => l.trim().split(/\s+/))
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const ref of refs) {
+        const m = ref.match(/^\$([0-9]+)\$([a-zA-Z0-9_]+)$/);
+        if (m) {
+          const targetIdx = parseInt(m[1], 10);
+          const rawVar = m[2];
+          telemetryVars.push({
+            ref,
+            targetNodeIndex: targetIdx,
+            targetNodeName: `Node #${targetIdx}`,
+            varName: `$${rawVar}`,
+            rawVarName: rawVar,
+            type: "var",
+            isGlobal: false,
+            initialValue: "—",
+            liveValue: "—",
+            updatedAt: null,
+          });
+        }
+      }
+    }
 
     const varsBlock = extractTag(unit, "variables");
     const variables = [];
@@ -578,12 +622,37 @@ function parseWorkingFn(scriptText) {
       name: nodeName,
       topic: mqttTopic,
       type: nodeRole,
+      epoh: telemetryEpoh,
+      telemetryVars,
+      lastTelemetryRequestOrder: null,
       headerText: `${nodeIndex}("${nodeName}", "${mqttTopic}", [${nodeRole}])`,
       variables,
       varMap,
       sensors,
       elements,
     });
+  }
+
+  // Hydrate TELEMETRY node variable metadata from referenced nodes
+  const nodeByIdx = {};
+  for (const n of nodes) {
+    nodeByIdx[n.index] = n;
+  }
+  for (const n of nodes) {
+    if (n.type !== "TELEMETRY" || !Array.isArray(n.telemetryVars)) continue;
+    for (const tv of n.telemetryVars) {
+      const target = nodeByIdx[tv.targetNodeIndex];
+      if (target) {
+        tv.targetNodeName = target.name;
+        const srcVar = target.varMap ? target.varMap[tv.varName] : null;
+        if (srcVar) {
+          tv.type = srcVar.type;
+          tv.isGlobal = Boolean(srcVar.isGlobal);
+          tv.initialValue = srcVar.initialValue;
+          tv.liveValue = srcVar.liveValue;
+        }
+      }
+    }
   }
 
   return nodes;
@@ -1002,8 +1071,77 @@ function processIncomingMqttMessage(topic, payload, direction = "in") {
   }
 
   const tokens = cleanPayload.split(/\s+/).filter(Boolean);
+  let rdPos = 0;
+  const tlOrder = [];
 
   for (const tok of tokens) {
+    if (tok.startsWith("TL_")) {
+      const firstU = tok.indexOf("_");
+      const secondU = tok.indexOf("_", firstU + 1);
+      if (secondU !== -1) {
+        const reqNodeIdx = parseInt(tok.slice(firstU + 1, secondU), 10);
+        const reqVarRaw = tok.slice(secondU + 1).replace(/^\$/, "");
+        if (!isNaN(reqNodeIdx) && reqVarRaw) {
+          tlOrder.push({ targetNodeIndex: reqNodeIdx, rawVarName: reqVarRaw });
+          decodedSummaries.push(`Telemetry Request → Node #${reqNodeIdx} $${reqVarRaw}`);
+        }
+      }
+      continue;
+    }
+
+    if (tok.startsWith("RD_")) {
+      const firstU = tok.indexOf("_");
+      const secondU = tok.indexOf("_", firstU + 1);
+      if (secondU !== -1) {
+        const respNodeIdx = parseInt(tok.slice(firstU + 1, secondU), 10);
+        const respVal = tok.slice(secondU + 1);
+        let matchedTv = null;
+        if (targetNode && targetNode.type === "TELEMETRY" && Array.isArray(targetNode.telemetryVars)) {
+          const reqOrder = targetNode.lastTelemetryRequestOrder;
+          if (
+            Array.isArray(reqOrder) &&
+            rdPos < reqOrder.length &&
+            reqOrder[rdPos].targetNodeIndex === respNodeIdx
+          ) {
+            const expectedVar = reqOrder[rdPos].rawVarName;
+            matchedTv = targetNode.telemetryVars.find(
+              (tv) => tv.targetNodeIndex === respNodeIdx && tv.rawVarName === expectedVar
+            );
+          }
+          if (!matchedTv) {
+            if (
+              rdPos < targetNode.telemetryVars.length &&
+              targetNode.telemetryVars[rdPos].targetNodeIndex === respNodeIdx
+            ) {
+              matchedTv = targetNode.telemetryVars[rdPos];
+            } else {
+              for (let i = rdPos; i < targetNode.telemetryVars.length; i++) {
+                if (targetNode.telemetryVars[i].targetNodeIndex === respNodeIdx) {
+                  matchedTv = targetNode.telemetryVars[i];
+                  rdPos = i;
+                  break;
+                }
+              }
+            }
+          }
+          rdPos++;
+          if (matchedTv) {
+            matchedTv.liveValue = respVal;
+            matchedTv.updatedAt = nowStr;
+            const srcNode = state.nodes.find((n) => n.index === respNodeIdx);
+            if (srcNode && srcNode.varMap && srcNode.varMap[matchedTv.varName]) {
+              srcNode.varMap[matchedTv.varName].liveValue = respVal;
+              srcNode.varMap[matchedTv.varName].updatedAt = nowStr;
+            }
+          }
+        }
+        decodedSummaries.push(
+          `Telemetry Reading ← Node #${respNodeIdx}${matchedTv ? " " + matchedTv.varName : ""} = ${respVal}`
+        );
+      }
+      continue;
+    }
+
     const parts = tok.split("_").filter(Boolean);
     if (parts.length >= 3 && ["I", "Ci", "Cr", "Cq"].includes(parts[0])) {
       const cmd = parts[0];
@@ -1071,6 +1209,10 @@ function processIncomingMqttMessage(topic, payload, direction = "in") {
     }
   }
 
+  if (tlOrder.length > 0 && targetNode && targetNode.type === "TELEMETRY") {
+    targetNode.lastTelemetryRequestOrder = tlOrder;
+  }
+
   const msgRecord = {
     id: Date.now() + Math.random(),
     timestamp: nowStr,
@@ -1092,7 +1234,7 @@ function processIncomingMqttMessage(topic, payload, direction = "in") {
   renderWorkspace(topic);
   renderStreamFilterOptions();
   renderStreamList();
-  renderHeaderMapTab();
+  renderHeaderMapTab(topic);
 }
 
 async function connectToBroker(fromAutoConfig = false) {
@@ -1278,11 +1420,82 @@ function renderWorkspace(pulseTopic = null) {
       renderAllTopicsOverview(ws, pulseTopic);
       return;
     }
-    renderSingleNodeMonitor(ws, node);
+    renderSingleNodeMonitor(ws, node, pulseTopic);
   }
 }
 
+function buildNodeLiveChipsHtml(n) {
+  if (n.type === "TELEMETRY") {
+    return (n.telemetryVars || [])
+      .slice(0, 4)
+      .map(
+        (tv) =>
+          `<span class="node-live-chip">${escapeHtml(tv.ref)}: <strong>${escapeHtml(tv.liveValue)}</strong></span>`
+      )
+      .join("");
+  }
+  const sensorChips = n.sensors
+    .slice(0, 3)
+    .map(
+      (s) =>
+        `<span class="node-live-chip">${escapeHtml(s.name)}: <strong>${escapeHtml(s.liveValue)}</strong></span>`
+    )
+    .join("");
+  const elementChips = n.elements
+    .slice(0, 2)
+    .map((el) => {
+      const isSwitch = el.elType === "switch";
+      const disp = isSwitch ? (el.liveValue === "1" ? "ON" : "OFF") : el.liveValue;
+      return `<span class="node-live-chip">${escapeHtml(el.name)}: <strong>${escapeHtml(disp)}</strong></span>`;
+    })
+    .join("");
+  return sensorChips + elementChips;
+}
+
+function triggerPillPulse(pillEl) {
+  if (!pillEl) return;
+  pillEl.classList.remove("pulse-update");
+  void pillEl.offsetWidth;
+  pillEl.classList.add("pulse-update");
+}
+
 function renderAllTopicsOverview(ws, pulseTopic = null) {
+  const existingGrid = ws.querySelector(".nodes-dashboard-grid");
+  if (
+    pulseTopic !== null &&
+    existingGrid &&
+    existingGrid.querySelectorAll(".node-dashboard-btn").length === state.nodes.length
+  ) {
+    const pktValEl = ws.querySelector("#overviewReceivedPacketsVal");
+    if (pktValEl) pktValEl.textContent = String(state.messages.length);
+
+    state.nodes.forEach((n, idx) => {
+      const btn = existingGrid.querySelector(`.node-dashboard-btn[data-node-idx="${idx}"]`);
+      if (!btn) return;
+      const st = state.topicStats[n.topic] || { count: 0, lastTimestamp: "—" };
+      const msgPill = btn.querySelector(".msg-count-pill");
+      if (msgPill) {
+        msgPill.textContent = `${st.count} msg${st.count === 1 ? "" : "s"}`;
+        msgPill.classList.toggle("has-msgs", st.count > 0);
+        if (pulseTopic === n.topic) {
+          triggerPillPulse(msgPill);
+        }
+      }
+      const livePillsWrap = btn.querySelector(".node-btn-live-pills");
+      if (livePillsWrap) {
+        const nextChipsHtml = buildNodeLiveChipsHtml(n);
+        if (livePillsWrap.innerHTML !== nextChipsHtml) {
+          livePillsWrap.innerHTML = nextChipsHtml;
+        }
+      }
+      const updatedEl = btn.querySelector(".node-btn-updated-time");
+      if (updatedEl) {
+        updatedEl.textContent = `⏱ Updated: ${st.lastTimestamp}`;
+      }
+    });
+    return;
+  }
+
   const caCertShort = state.conn.caCertFileName
     ? `${state.conn.caCertFileName} (uploaded)`
     : state.conn.caCertPath.split("/").pop() || "ca.crt";
@@ -1338,7 +1551,7 @@ function renderAllTopicsOverview(ws, pulseTopic = null) {
               <span class="telemetry-name">Received Packets</span>
               <span class="subcard-badge badge-list">Real-Time</span>
             </div>
-            <div class="telemetry-value">${state.messages.length}</div>
+            <div class="telemetry-value" id="overviewReceivedPacketsVal">${state.messages.length}</div>
             <div class="telemetry-meta">
               <span>${escapeHtml(
                 state.conn.activeTransport ||
@@ -1364,24 +1577,10 @@ function renderAllTopicsOverview(ws, pulseTopic = null) {
             .map((n, idx) => {
               const st = state.topicStats[n.topic] || { count: 0, lastTimestamp: "—" };
               const isPulse = pulseTopic && pulseTopic === n.topic;
-              const sensorChips = n.sensors
-                .slice(0, 3)
-                .map(
-                  (s) =>
-                    `<span class="node-live-chip">${escapeHtml(s.name)}: <strong>${escapeHtml(s.liveValue)}</strong></span>`
-                )
-                .join("");
-              const elementChips = n.elements
-                .slice(0, 2)
-                .map((el) => {
-                  const isSwitch = el.elType === "switch";
-                  const disp = isSwitch ? (el.liveValue === "1" ? "ON" : "OFF") : el.liveValue;
-                  return `<span class="node-live-chip">${escapeHtml(el.name)}: <strong>${escapeHtml(disp)}</strong></span>`;
-                })
-                .join("");
+              const chipsHtml = buildNodeLiveChipsHtml(n);
 
               return `
-                <button type="button" class="node-dashboard-btn ${isPulse ? "pulse-update" : ""}" onclick="selectNodeIndex(${idx})">
+                <button type="button" class="node-dashboard-btn" data-node-idx="${idx}" onclick="selectNodeIndex(${idx})">
                   <div class="node-btn-header">
                     <div class="node-btn-title-wrap">
                       <div class="node-btn-id-row">
@@ -1390,13 +1589,32 @@ function renderAllTopicsOverview(ws, pulseTopic = null) {
                       </div>
                       <div class="node-btn-name">${escapeHtml(n.name)}</div>
                     </div>
-                    <span class="msg-count-pill ${st.count > 0 ? "has-msgs" : ""}">${st.count} msg${st.count === 1 ? "" : "s"}</span>
+                    <span class="msg-count-pill ${st.count > 0 ? "has-msgs" : ""} ${isPulse ? "pulse-update" : ""}">${st.count} msg${st.count === 1 ? "" : "s"}</span>
                   </div>
 
                   <div class="node-btn-topic-row">
                     <span class="topic-pill">📡 ${escapeHtml(n.topic)}</span>
                   </div>
 
+                  ${
+                    n.type === "TELEMETRY"
+                      ? `
+                  <div class="node-btn-metrics">
+                    <div class="node-btn-metric">
+                      <span class="node-btn-metric-val" style="color:#e3b341;">${escapeHtml(n.epoh || 3)}s</span>
+                      <span class="node-btn-metric-lbl">Epoh</span>
+                    </div>
+                    <div class="node-btn-metric">
+                      <span class="node-btn-metric-val" style="color:var(--cyan);">${(n.telemetryVars || []).length}</span>
+                      <span class="node-btn-metric-lbl">Tracked Vars</span>
+                    </div>
+                    <div class="node-btn-metric">
+                      <span class="node-btn-metric-val" style="color:var(--purple);">${new Set((n.telemetryVars || []).map((v) => v.targetNodeIndex)).size}</span>
+                      <span class="node-btn-metric-lbl">Source Nodes</span>
+                    </div>
+                  </div>
+                  `
+                      : `
                   <div class="node-btn-metrics">
                     <div class="node-btn-metric">
                       <span class="node-btn-metric-val" style="color:var(--cyan);">${n.sensors.length}</span>
@@ -1411,15 +1629,17 @@ function renderAllTopicsOverview(ws, pulseTopic = null) {
                       <span class="node-btn-metric-lbl">Variables</span>
                     </div>
                   </div>
+                  `
+                  }
 
                   ${
-                    sensorChips || elementChips
-                      ? `<div class="node-btn-live-pills">${sensorChips}${elementChips}</div>`
+                    chipsHtml
+                      ? `<div class="node-btn-live-pills">${chipsHtml}</div>`
                       : ""
                   }
 
                   <div class="node-btn-footer">
-                    <span>⏱ Updated: ${escapeHtml(st.lastTimestamp)}</span>
+                    <span class="node-btn-updated-time">⏱ Updated: ${escapeHtml(st.lastTimestamp)}</span>
                     <span style="color:var(--primary);font-weight:600;">Open Node →</span>
                   </div>
                 </button>
@@ -1432,8 +1652,112 @@ function renderAllTopicsOverview(ws, pulseTopic = null) {
   `;
 }
 
-function renderSingleNodeMonitor(ws, node) {
+function renderSingleNodeMonitor(ws, node, pulseTopic = null) {
   const st = state.topicStats[node.topic] || { count: 0, lastTimestamp: "—" };
+  const isPulse = pulseTopic && pulseTopic === node.topic;
+
+  if (node.type === "TELEMETRY") {
+    const tVars = node.telemetryVars || [];
+    const reqPayload = tVars.map((tv) => `TL_${tv.targetNodeIndex}_${tv.rawVarName}`).join(" ");
+    ws.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title-group">
+            <button class="btn btn-xs btn-secondary" onclick="selectAllTopicsView()">← All Nodes Dashboard</button>
+            <span class="card-tag">Node #${escapeHtml(node.index)}</span>
+            <span class="card-title">${escapeHtml(node.name)}</span>
+            <span class="topic-pill">📡 Topic: ${escapeHtml(node.topic)}</span>
+            <span class="role-badge role-TELEMETRY">TELEMETRY</span>
+            <span class="node-idx-badge">⏱ epoh = ${escapeHtml(node.epoh || 3)}s</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="msg-count-pill ${st.count > 0 ? "has-msgs" : ""} ${isPulse ? "pulse-update" : ""}">${st.count} MQTT packets</span>
+            <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">Updated: ${escapeHtml(st.lastTimestamp)}</span>
+            <button class="btn btn-xs btn-primary" onclick="pollTelemetryNode(${node.index})" ${tVars.length === 0 ? "disabled" : ""}>
+              📡 Poll Telemetry Now (TL_)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title-group">
+            <span class="card-tag">&lt;list&gt;</span>
+            <span class="card-title">Telemetry Variable Readings (${tVars.length})</span>
+            <span class="card-subtitle">Polls <code>${escapeHtml(reqPayload || "TL_<node>_<var>")}</code> on topic <code>${escapeHtml(node.topic)}</code> every ${escapeHtml(node.epoh || 3)}s · AAU replies with <code>RD_&lt;node&gt;_&lt;value&gt;</code></span>
+          </div>
+        </div>
+        <div class="card-body">
+          ${
+            tVars.length === 0
+              ? `<div class="empty-state">No variables defined in <code>&lt;list&gt;</code> for TELEMETRY Node #${node.index}</div>`
+              : `<div class="telemetry-grid">
+                  ${tVars
+                    .map(
+                      (tv) => `
+                    <div class="telemetry-box">
+                      <div class="telemetry-box-top">
+                        <span class="telemetry-name">${escapeHtml(tv.ref)}</span>
+                        <span class="subcard-badge badge-sensor">Node #${escapeHtml(tv.targetNodeIndex)} · ${escapeHtml(tv.type)}</span>
+                      </div>
+                      <div class="telemetry-value" style="color:var(--success);">${escapeHtml(tv.liveValue)}</div>
+                      <div class="telemetry-meta">
+                        <span>${escapeHtml(tv.targetNodeName)} (<code>${escapeHtml(tv.varName)}</code>)</span>
+                        <span>${tv.updatedAt ? "⏱ " + escapeHtml(tv.updatedAt) : "initial"}</span>
+                      </div>
+                    </div>
+                  `
+                    )
+                    .join("")}
+                </div>`
+          }
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title-group">
+            <span class="card-tag">TELEMETRY STATE</span>
+            <span class="card-title">Held Telemetry Variables (${tVars.length})</span>
+          </div>
+        </div>
+        <div class="card-body" style="padding: 8px 14px;">
+          <table class="items-table">
+            <thead>
+              <tr>
+                <th>Reference (<code>&lt;list&gt;</code>)</th>
+                <th>Source Node</th>
+                <th>Variable</th>
+                <th>Type</th>
+                <th>Request Token</th>
+                <th>Held Value (<code>RD_</code>)</th>
+                <th>Last Updated</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${tVars
+                .map(
+                  (tv) => `
+                <tr>
+                  <td style="font-family:var(--font-mono);font-weight:700;color:var(--primary);">${escapeHtml(tv.ref)}</td>
+                  <td><span class="node-idx-badge">#${escapeHtml(tv.targetNodeIndex)}</span> ${escapeHtml(tv.targetNodeName)}</td>
+                  <td style="font-family:var(--font-mono);">${escapeHtml(tv.varName)}</td>
+                  <td style="font-family:var(--font-mono);">${escapeHtml(tv.type)}</td>
+                  <td style="font-family:var(--font-mono);color:var(--text-muted);"><code>TL_${escapeHtml(tv.targetNodeIndex)}_${escapeHtml(tv.rawVarName)}</code></td>
+                  <td style="font-family:var(--font-mono);font-weight:700;color:var(--success);">${escapeHtml(tv.liveValue)}</td>
+                  <td style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">${escapeHtml(tv.updatedAt || "—")}</td>
+                </tr>
+              `
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+    return;
+  }
 
   ws.innerHTML = `
     <div class="card">
@@ -1446,7 +1770,7 @@ function renderSingleNodeMonitor(ws, node) {
           <span class="role-badge role-${escapeHtml(node.type)}">${escapeHtml(node.type)}</span>
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
-          <span class="msg-count-pill ${st.count > 0 ? "has-msgs" : ""}">${st.count} MQTT packets</span>
+          <span class="msg-count-pill ${st.count > 0 ? "has-msgs" : ""} ${isPulse ? "pulse-update" : ""}">${st.count} MQTT packets</span>
           <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">Updated: ${escapeHtml(st.lastTimestamp)}</span>
           <button class="btn btn-xs btn-primary" onclick="requestNodeSensors(${node.index})">
             🔄 Read Node Variables via Admin
@@ -1677,23 +2001,57 @@ function renderStreamList() {
     .join("");
 }
 
-function renderHeaderMapTab() {
+function renderHeaderMapTab(pulseTopic = null) {
   const topicBadge = document.getElementById("topicCountBadge");
   if (topicBadge) topicBadge.textContent = state.nodes.length;
 
   const container = document.getElementById("headerMapList");
   const adminSt = state.topicStats["admin"] || { count: 0, lastTimestamp: "—" };
 
+  const existingNodeItems = container.querySelectorAll(".diag-item[data-header-node-idx]");
+  if (pulseTopic !== null && existingNodeItems.length === state.nodes.length) {
+    const adminItem = container.querySelector('.diag-item[data-header-topic="admin"]');
+    if (adminItem) {
+      const adminPill = adminItem.querySelector(".msg-count-pill");
+      if (adminPill) {
+        adminPill.textContent = `${adminSt.count} msg${adminSt.count === 1 ? "" : "s"}`;
+        adminPill.classList.toggle("has-msgs", adminSt.count > 0);
+        if (pulseTopic === "admin") {
+          triggerPillPulse(adminPill);
+        }
+      }
+      const adminTime = adminItem.querySelector(".diag-updated-time");
+      if (adminTime) adminTime.textContent = `⏱ ${adminSt.lastTimestamp}`;
+    }
+
+    state.nodes.forEach((n, idx) => {
+      const item = container.querySelector(`.diag-item[data-header-node-idx="${idx}"]`);
+      if (!item) return;
+      const st = state.topicStats[n.topic] || { count: 0, lastTimestamp: "—" };
+      const pill = item.querySelector(".msg-count-pill");
+      if (pill) {
+        pill.textContent = `${st.count} msg${st.count === 1 ? "" : "s"}`;
+        pill.classList.toggle("has-msgs", st.count > 0);
+        if (pulseTopic === n.topic) {
+          triggerPillPulse(pill);
+        }
+      }
+      const timeEl = item.querySelector(".diag-updated-time");
+      if (timeEl) timeEl.textContent = `⏱ ${st.lastTimestamp}`;
+    });
+    return;
+  }
+
   const adminCard = state.conn.subscribeAdmin
     ? `
-      <div class="diag-item" style="border-left: 3px solid var(--purple);">
+      <div class="diag-item" data-header-topic="admin" style="border-left: 3px solid var(--purple);">
         <div style="display:flex;align-items:center;justify-content:space-between;">
           <strong>AAU Control Topic — <code>admin</code></strong>
-          <span class="msg-count-pill ${adminSt.count > 0 ? "has-msgs" : ""}">${adminSt.count} msg${adminSt.count === 1 ? "" : "s"}</span>
+          <span class="msg-count-pill ${adminSt.count > 0 ? "has-msgs" : ""} ${pulseTopic === "admin" ? "pulse-update" : ""}">${adminSt.count} msg${adminSt.count === 1 ? "" : "s"}</span>
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">
           <span>📡 Topic: <code>admin</code></span>
-          <span>⏱ ${escapeHtml(adminSt.lastTimestamp)}</span>
+          <span class="diag-updated-time">⏱ ${escapeHtml(adminSt.lastTimestamp)}</span>
         </div>
       </div>
     `
@@ -1704,18 +2062,19 @@ function renderHeaderMapTab() {
     state.nodes
       .map((n, idx) => {
         const st = state.topicStats[n.topic] || { count: 0, lastTimestamp: "—" };
+        const isPulse = pulseTopic && pulseTopic === n.topic;
         return `
-        <div class="diag-item" style="border-left: 3px solid var(--primary); cursor: pointer;" onclick="selectNodeIndex(${idx})">
+        <div class="diag-item" data-header-node-idx="${idx}" style="border-left: 3px solid var(--primary); cursor: pointer;" onclick="selectNodeIndex(${idx})">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
             <strong>Node #${escapeHtml(n.index)} — ${escapeHtml(n.name)}</strong>
             <div style="display:flex;align-items:center;gap:6px;">
-              <span class="msg-count-pill ${st.count > 0 ? "has-msgs" : ""}">${st.count} msg${st.count === 1 ? "" : "s"}</span>
+              <span class="msg-count-pill ${st.count > 0 ? "has-msgs" : ""} ${isPulse ? "pulse-update" : ""}">${st.count} msg${st.count === 1 ? "" : "s"}</span>
               <span class="role-badge role-${escapeHtml(n.type)}">${escapeHtml(n.type)}</span>
             </div>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">
             <span class="topic-pill">📡 ${escapeHtml(n.topic)}</span>
-            <span>⏱ ${escapeHtml(st.lastTimestamp)}</span>
+            <span class="diag-updated-time">⏱ ${escapeHtml(st.lastTimestamp)}</span>
           </div>
         </div>
       `;
@@ -1816,6 +2175,12 @@ window.sendElementForce = (nodeIndex, forceVar, inputId) => {
 };
 window.requestNodeSensors = (nodeIndex) => {
   publishMessage("admin", `readVariables(${nodeIndex})`);
+};
+window.pollTelemetryNode = (nodeIndex) => {
+  const node = state.nodes.find((n) => n.index === nodeIndex && n.type === "TELEMETRY");
+  if (!node || !Array.isArray(node.telemetryVars) || node.telemetryVars.length === 0) return;
+  const reqPayload = node.telemetryVars.map((tv) => `TL_${tv.targetNodeIndex}_${tv.rawVarName}`).join(" ");
+  publishMessage(node.topic, reqPayload);
 };
 
 function bindEvents() {

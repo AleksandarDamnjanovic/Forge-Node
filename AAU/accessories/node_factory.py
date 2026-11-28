@@ -112,17 +112,31 @@ class nodeFactory:
             if n.getNodeIndex() == index:
                 return f"{n.getNodeIndex()}(\"{n.getNodeName()}\", \"{n.getTopic()}\", [{n.getType()}]"
 
-    # 📎 returns textual - script representation of <meta> section for SHUNT, BRIDGE, or SLAVE nodes
+    # 📎 returns textual - script representation of <meta> section for SHUNT, BRIDGE, SLAVE, or TELEMETRY nodes
     def readMeta(self, index):
         for n in self.__nodes:
             if n.getNodeIndex() != index:
                 continue
             varText = ""
+            if n.getType() == "TELEMETRY":
+                varText = f"{varText}\t\tepoh={n.getTelemetryEpoh()}\n"
+                return varText
             if n.getSlaveOf() != None:
                 varText = f"{varText}\t\tmaster = {n.getSlaveOf()}\n"
             if n.getMasterOf() != None and len(n.getMasterOf()) > 0:
                 slavesStr = ", ".join(str(s) for s in n.getMasterOf())
                 varText = f"{varText}\t\tslaves = [{slavesStr}]\n"
+            return varText
+        return ""
+
+    # 📎 returns textual - script representation of <list> section for TELEMETRY nodes
+    def readList(self, index):
+        for n in self.__nodes:
+            if n.getNodeIndex() != index:
+                continue
+            varText = ""
+            for item in n.getTelemetryList():
+                varText = f"{varText}\t\t{item}\n"
             return varText
         return ""
 
@@ -215,6 +229,13 @@ class nodeFactory:
                 n = nodeObj.getNodeIndex()
                 text= self.readHeader(n)
                 text = text + "){\n"
+                if nodeObj.getType() == "TELEMETRY":
+                    metaText = self.readMeta(n)
+                    listText = self.readList(n)
+                    text = f"{text}\t<meta>\n{metaText}\t</meta>\n\n\t<list>\n{listText}\t</list>\n}}\n"
+                    content = f"{content}{text}\n"
+                    text = ""
+                    continue
                 metaText = self.readMeta(n)
                 if nodeObj.getType() in ("SHUNT", "BRIDGE", "SLAVE") or metaText != "":
                     text = f"{text}\t<meta>\n{metaText}\t</meta>\n\n"
@@ -385,6 +406,45 @@ class nodeFactory:
 
         return valid, demandUpdate
 
+    # 📎 processes telemetry poll requests (TL_<nodeIndex>_<varName>) and returns RD_<nodeIndex>_<value> responses
+    def processTelemetry(self, text, topic=None):
+        if topic is not None:
+            for n in self.__nodes:
+                if n.getTopic() == topic and n.getType() == "TELEMETRY":
+                    n.setPresence(True)
+                    n.setPresenceTimeStamp(round(time.time()))
+                    break
+
+        tokens = [t.strip() for t in str(text).split(" ") if t.strip() != ""]
+        responses = list()
+        for tok in tokens:
+            if not tok.startswith("TL_"):
+                continue
+            parts = tok.split("_", 2)
+            if len(parts) < 3:
+                continue
+            try:
+                targetIdx = int(parts[1])
+            except Exception:
+                continue
+            rawVarName = parts[2].strip()
+            if rawVarName == "":
+                continue
+            varName = rawVarName if rawVarName.startswith("$") else f"${rawVarName}"
+            targetNode = self.getNodeByIndex(targetIdx)
+            val = None
+            if targetNode is not None:
+                val = targetNode.getVariableValueByName(varName)
+            if val is None:
+                valStr = "NULL"
+            elif isinstance(val, list):
+                valStr = "[" + ",".join(str(x).replace("\"", "") for x in val) + "]"
+            else:
+                valStr = str(val).replace("\"", "")
+            responses.append(f"RD_{targetIdx}_{valStr}")
+
+        return " ".join(responses)
+
     # 📎 lists throught epoh of all nodes and takes the shorter epoh among them
     def calculateFactoryEpoh(self):
         self.restartEpoh()
@@ -452,7 +512,7 @@ class nodeFactory:
         self.__packedMessages.clear()
         for n in self.getNodes():
 
-            if n.getType() == "BRIDGE" or n.getType() == "SLAVE":
+            if n.getType() == "BRIDGE" or n.getType() == "SLAVE" or n.getType() == "TELEMETRY":
                 continue
             
             ind = n.getNodeIndex()

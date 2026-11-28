@@ -516,7 +516,8 @@ function parseFnScript(text) {
       !unit.includes("MASTER") &&
       !unit.includes("SLAVE") &&
       !unit.includes("SHUNT") &&
-      !unit.includes("BRIDGE")
+      !unit.includes("BRIDGE") &&
+      !unit.includes("TELEMETRY")
     ) {
       continue;
     }
@@ -532,12 +533,13 @@ function parseFnScript(text) {
     const unitName = quoted[0] ? quoted[0].slice(1, -1) : `Node ${unitIndex}`;
     const unitTopic = quoted[1] ? quoted[1].slice(1, -1) : `${unitIndex}f`;
 
-    const typeMatch = headerPart.match(/(MASTER|SLAVE|SHUNT|BRIDGE)/);
+    const typeMatch = headerPart.match(/(MASTER|SLAVE|SHUNT|BRIDGE|TELEMETRY)/);
     const unitType = typeMatch ? typeMatch[1] : "MASTER";
 
     const metaRaw = extractTagContent(unit, "meta");
     let master = null;
     let slaves = [];
+    let epoh = 3;
     const hasMetaBlock = metaRaw !== null;
 
     if (metaRaw !== null) {
@@ -552,9 +554,19 @@ function parseFnScript(text) {
         } else if (mLine.startsWith("slaves")) {
           const nums = mLine.match(/[0-9]+/g);
           if (nums) slaves = nums.map((n) => parseInt(n, 10));
+        } else if (mLine.startsWith("epoh")) {
+          const nums = mLine.match(/[0-9]+/g);
+          if (nums && nums.length > 0) epoh = parseInt(nums[0], 10);
         }
       }
     }
+
+    const listRaw = extractTagContent(unit, "list") || "";
+    const telemetryList = listRaw
+      .split(/\r?\n/)
+      .flatMap((l) => l.trim().split(/\s+/))
+      .map((s) => s.trim())
+      .filter(Boolean);
 
     const varsRaw = extractTagContent(unit, "variables") || "";
     const variables = cleanLines(varsRaw)
@@ -583,7 +595,9 @@ function parseFnScript(text) {
       meta: {
         master,
         slaves,
+        epoh,
       },
+      telemetryList,
       variables,
       sensors,
       elements,
@@ -599,6 +613,27 @@ function serializeFnScript(model) {
 
   for (const node of model.nodes) {
     let out = `${node.index}("${node.name}", "${node.topic}", [${node.type}]){\n\n`;
+
+    if (node.type === "TELEMETRY") {
+      const epVal =
+        node.meta && node.meta.epoh !== undefined && node.meta.epoh !== null && !isNaN(node.meta.epoh) && Number(node.meta.epoh) > 0
+          ? Number(node.meta.epoh)
+          : 3;
+      out += `    <meta>\n`;
+      out += `        epoh=${epVal}\n`;
+      out += `    </meta>\n\n`;
+      out += `    <list>\n`;
+      for (const item of node.telemetryList || []) {
+        const trimmed = String(item ?? "").trim();
+        if (trimmed !== "") {
+          out += `        ${trimmed}\n`;
+        }
+      }
+      out += `    </list>\n\n`;
+      out += `}`;
+      blocks.push(out);
+      continue;
+    }
 
     const needsMeta =
       node.type === "SHUNT" ||
@@ -772,20 +807,39 @@ function validateFnTextSyntax(text) {
     }
     const header = unit.slice(0, openBrace).trim();
     const headerMatch = header.match(
-      /^([0-9]+)\s*\(\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,\s*\[\s*(MASTER|SLAVE|SHUNT|BRIDGE)\s*\]\s*\)$/
+      /^([0-9]+)\s*\(\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,\s*\[\s*(MASTER|SLAVE|SHUNT|BRIDGE|TELEMETRY)\s*\]\s*\)$/
     );
     if (!headerMatch) {
       diagnostics.push({
         severity: "error",
         nodeIndex: "-",
         section: "Header",
-        message: `Malformed node header "${header}". Expected: id("Name", "Topic", [MASTER|SLAVE|SHUNT|BRIDGE])`,
+        message: `Malformed node header "${header}". Expected: id("Name", "Topic", [MASTER|SLAVE|SHUNT|BRIDGE|TELEMETRY])`,
       });
       continue;
     }
     validUnitCount++;
     const nIdx = parseInt(headerMatch[1], 10);
     const role = headerMatch[4];
+    if (role === "TELEMETRY") {
+      if (extractTagContent(unit, "meta") === null) {
+        diagnostics.push({
+          severity: "error",
+          nodeIndex: nIdx,
+          section: "Meta",
+          message: `TELEMETRY node #${nIdx} is missing required <meta>...</meta> block.`,
+        });
+      }
+      if (extractTagContent(unit, "list") === null) {
+        diagnostics.push({
+          severity: "error",
+          nodeIndex: nIdx,
+          section: "List",
+          message: `TELEMETRY node #${nIdx} is missing required <list>...</list> block.`,
+        });
+      }
+      continue;
+    }
     if ((role === "SHUNT" || role === "BRIDGE" || role === "SLAVE") && extractTagContent(unit, "meta") === null) {
       diagnostics.push({
         severity: "error",
@@ -872,6 +926,61 @@ function validateFnModel(model) {
         section: "Header",
         message: `Node machine topic "${node.topic}" cannot be empty or contain spaces.`,
       });
+    }
+
+    if (node.type === "TELEMETRY") {
+      const epVal = Number(node.meta?.epoh);
+      if (!Number.isInteger(epVal) || epVal <= 0) {
+        diagnostics.push({
+          severity: "error",
+          nodeIndex: nIdx,
+          section: "Meta",
+          message: `TELEMETRY node #${nIdx} requires a positive integer "epoh" inside <meta>.`,
+        });
+      }
+      const tList = Array.isArray(node.telemetryList) ? node.telemetryList : [];
+      if (tList.length === 0) {
+        diagnostics.push({
+          severity: "warn",
+          nodeIndex: nIdx,
+          section: "List",
+          message: `TELEMETRY node #${nIdx} has an empty <list>. Select at least one existing variable to read.`,
+        });
+      }
+      for (const ref of tList) {
+        const m = String(ref ?? "").trim().match(/^\$([0-9]+)(\$[a-zA-Z0-9_]+)$/);
+        if (!m) {
+          diagnostics.push({
+            severity: "error",
+            nodeIndex: nIdx,
+            section: "List",
+            message: `Invalid telemetry variable reference "${ref}". Expected format: $<nodeIndex>$<varName> (e.g. $2$eff1).`,
+          });
+          continue;
+        }
+        const targetNodeId = parseInt(m[1], 10);
+        const targetVarName = m[2];
+        const targetNode = nodeMap.get(targetNodeId);
+        if (!targetNode || targetNode.type === "TELEMETRY") {
+          diagnostics.push({
+            severity: "error",
+            nodeIndex: nIdx,
+            section: "List",
+            message: `Telemetry <list> references "${ref}", but Node #${targetNodeId} does not exist (or is a TELEMETRY node).`,
+          });
+        } else {
+          const found = (targetNode.variables || []).find((tv) => tv.name === targetVarName);
+          if (!found) {
+            diagnostics.push({
+              severity: "error",
+              nodeIndex: nIdx,
+              section: "List",
+              message: `Telemetry <list> references "${ref}", but variable "${targetVarName}" does not exist on Node #${targetNodeId}.`,
+            });
+          }
+        }
+      }
+      continue;
     }
 
     if ((node.type === "BRIDGE" || node.type === "SLAVE") && !node.meta.master) {

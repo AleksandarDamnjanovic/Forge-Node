@@ -79,7 +79,22 @@ def on_message(client, data, message):
                 __tokens= text.split("_")
                 __tokens= list(filter(None, __tokens))
 
-                if len(__tokens) == 0 or __tokens[0]=="I" or __tokens[0]== "Q":
+                if len(__tokens) == 0 or __tokens[0]=="I" or __tokens[0]== "Q" or __tokens[0]== "RD":
+                    return
+
+                if any(l.startswith("TL_") for l in __lines):
+                    with support.rerunLock:
+                        reply = support.factory.processTelemetry(text, message.topic)
+                    if reply != "":
+                        targetClient = client
+                        for n in support.nodes:
+                            if n.getTopic() == message.topic:
+                                c = clients.get(n.getNodeIndex())
+                                if c != None:
+                                    targetClient = c
+                                break
+                        if targetClient != None:
+                            targetClient.publish(message.topic, reply)
                     return
 
                 __result = True

@@ -521,7 +521,7 @@ public class MqttBridgeController {
 			return topics;
 		}
 		for (String unit : scriptText.split("}")) {
-			if (!unit.contains("MASTER") && !unit.contains("SLAVE") && !unit.contains("SHUNT") && !unit.contains("BRIDGE")) {
+			if (!unit.contains("MASTER") && !unit.contains("SLAVE") && !unit.contains("SHUNT") && !unit.contains("BRIDGE") && !unit.contains("TELEMETRY")) {
 				continue;
 			}
 			int closeParen = unit.indexOf(')');
@@ -667,6 +667,20 @@ public class MqttBridgeController {
 		Path usersScript = resolveHelperScript("setupMosquitto_users.sh");
 		Path endScript = resolveHelperScript("setupMosquitto_end.sh");
 
+		if (!Files.exists(usersScript)) {
+			List<String> pyArgs = new ArrayList<>();
+			List<String> formattedUsers = new ArrayList<>();
+			parseUsersListEntries(details.getOrDefault("users", ""), pyArgs, formattedUsers);
+			Path createUserListPy = resolveHelperScript("createUserList.py");
+			if (!pyArgs.isEmpty() && Files.exists(createUserListPy)) {
+				List<String> cmd = new ArrayList<>();
+				cmd.add("python3");
+				cmd.add(createUserListPy.toAbsolutePath().toString());
+				cmd.addAll(pyArgs);
+				runCommandWithTimeout(cmd, createUserListPy.getParent());
+			}
+		}
+
 		if (Files.exists(removeOldScript)) {
 			runCommandWithTimeout(List.of("bash", removeOldScript.toAbsolutePath().toString()), rootDir);
 		}
@@ -686,11 +700,77 @@ public class MqttBridgeController {
 		Path rootDir = resolveProjectRoot();
 		runCommandWithTimeout(List.of("systemctl", "enable", "mosquitto"), rootDir);
 		runCommandWithTimeout(List.of("systemctl", "start", "mosquitto"), rootDir);
+		for (int i = 0; i < 15 && !isMosquittoServiceActive(); i++) {
+			try {
+				Thread.sleep(100);
+			} catch (InterruptedException ie) {
+				Thread.currentThread().interrupt();
+				break;
+			}
+		}
 	}
 
 	private synchronized void stopLocalMosquittoServerInternal() throws Exception {
 		Path rootDir = resolveProjectRoot();
-		runCommandWithTimeout(List.of("systemctl", "stop", "mosquitto"), rootDir);
+		Exception stopError = null;
+		try {
+			runCommandWithTimeout(List.of("systemctl", "stop", "mosquitto"), rootDir);
+		} catch (Exception e) {
+			stopError = e;
+		}
+		try {
+			runCommandWithTimeout(List.of("systemctl", "disable", "mosquitto"), rootDir);
+		} catch (Exception ignored) {
+		}
+
+		if (isMosquittoServiceActive()) {
+			try {
+				runCommandWithTimeout(List.of("pkill", "-x", "mosquitto"), rootDir);
+			} catch (Exception ignored) {
+			}
+			for (int i = 0; i < 20 && isMosquittoServiceActive(); i++) {
+				try {
+					Thread.sleep(100);
+				} catch (InterruptedException ie) {
+					Thread.currentThread().interrupt();
+					break;
+				}
+			}
+			if (isMosquittoServiceActive()) {
+				try {
+					runCommandWithTimeout(List.of("pkill", "-9", "-x", "mosquitto"), rootDir);
+					Thread.sleep(100);
+				} catch (Exception ignored) {
+				}
+			}
+		}
+
+		Path removeOldScript = resolveHelperScript("removeOldMosquittoConf.sh");
+		if (Files.exists(removeOldScript)) {
+			try {
+				runCommandWithTimeout(List.of("bash", removeOldScript.toAbsolutePath().toString()), rootDir);
+			} catch (Exception e) {
+				if (stopError == null) {
+					stopError = e;
+				}
+			}
+		}
+		try {
+			Files.deleteIfExists(Paths.get("/etc/mosquitto/users.conf"));
+			Files.deleteIfExists(Paths.get("/etc/mosquitto/certs/broker.crt"));
+			Files.deleteIfExists(Paths.get("/etc/mosquitto/certs/broker.key"));
+			Files.deleteIfExists(Paths.get("/etc/mosquitto/ca_certificates/ca.crt"));
+			Path backupConf = Paths.get("/etc/mosquitto/mosquitto-backup.conf");
+			if (Files.exists(backupConf)) {
+				Files.move(backupConf, Paths.get("/etc/mosquitto/mosquitto.conf"), StandardCopyOption.REPLACE_EXISTING);
+			}
+		} catch (Exception ignored) {
+		}
+		localConfigApplied = false;
+
+		if (isMosquittoServiceActive() && stopError != null) {
+			throw stopError;
+		}
 	}
 
 	@GetMapping(value = "/mqtt/status", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -1744,15 +1824,25 @@ public class MqttBridgeController {
 
 	@PostMapping(value = "/mqtt/local-start", produces = MediaType.APPLICATION_JSON_VALUE)
 	public synchronized ResponseEntity<Map<String, Object>> startLocalMqttServer() {
+		if (!isLocalConfigApplied()) {
+			return ResponseEntity.badRequest().body(Map.of(
+					"ok", false,
+					"localConfigApplied", false,
+					"localMqttRunning", isMosquittoServiceActive(),
+					"error", "Local Mosquitto configuration is not applied. Apply configuration first."
+			));
+		}
 		try {
 			startLocalMosquittoServerInternal();
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
+					"localConfigApplied", isLocalConfigApplied(),
 					"localMqttRunning", isMosquittoServiceActive()
 			));
 		} catch (Exception e) {
 			return ResponseEntity.status(500).body(Map.of(
 					"ok", false,
+					"localConfigApplied", isLocalConfigApplied(),
 					"localMqttRunning", isMosquittoServiceActive(),
 					"error", "Failed to start Mosquitto service: " + e.getMessage()
 			));
@@ -1763,14 +1853,18 @@ public class MqttBridgeController {
 	public synchronized ResponseEntity<Map<String, Object>> stopLocalMqttServer() {
 		try {
 			stopLocalMosquittoServerInternal();
+			boolean running = isMosquittoServiceActive();
+			boolean applied = isLocalConfigApplied();
 			return ResponseEntity.ok(Map.of(
-					"ok", true,
-					"localMqttRunning", isMosquittoServiceActive()
+					"ok", !running,
+					"localMqttRunning", running,
+					"localConfigApplied", applied
 			));
 		} catch (Exception e) {
 			return ResponseEntity.status(500).body(Map.of(
 					"ok", false,
 					"localMqttRunning", isMosquittoServiceActive(),
+					"localConfigApplied", isLocalConfigApplied(),
 					"error", "Failed to stop Mosquitto service: " + e.getMessage()
 			));
 		}
@@ -2678,6 +2772,9 @@ public class MqttBridgeController {
 
 	void restoreAndStartLocalMqtt(String localDefaultName, Map<String, String> localDetails) throws Exception {
 		String cleanDef = sanitizeConfFileName(localDefaultName);
+		if (cleanDef == null) {
+			cleanDef = sanitizeConfFileName(readDefaultLocalMqttConfigName());
+		}
 		boolean appliedConf = false;
 		if (cleanDef != null) {
 			Path dir = resolveLocalMqttConfigsDir();
@@ -2704,6 +2801,10 @@ public class MqttBridgeController {
 			if (!res.getStatusCode().is2xxSuccessful()) {
 				throw new RuntimeException(String.valueOf(res.getBody() != null ? res.getBody().get("error") : "Failed to apply saved local MQTT config"));
 			}
+			appliedConf = true;
+		}
+		if (!appliedConf && isLocalMqttConfigPresent()) {
+			applyLocalConfigFromContent(Files.readString(resolveLocalMqttConfPath(), StandardCharsets.UTF_8));
 		}
 		if (!isLocalMqttConfigPresent()) {
 			throw new RuntimeException("Local MQTT configuration is missing (helpers/mqtt-configuration.conf)");

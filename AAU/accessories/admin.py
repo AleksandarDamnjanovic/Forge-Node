@@ -83,6 +83,73 @@ def processAdmin(text):
                 else:
                     logit(f"index {ind} received by querry, is out of limits", 2)
                     message = "--no result--"
+
+        # 📎 returns entire <meta> section from the node by providing the node index
+        elif text.__contains__("readMeta("):
+            ind = re.findall(r"[0-9]+", text)
+            if ind:
+                ind = int(ind[0])
+                if support.factory.getNodeByIndex(ind) != None:
+                    message = support.factory.readMeta(ind)
+                else:
+                    logit(f"index {ind} received by querry, is out of limits", 2)
+                    message = "--no result--"
+
+        # 📎 returns entire <list> section from a TELEMETRY node by providing the node index
+        elif text.__contains__("readList("):
+            ind = re.findall(r"[0-9]+", text)
+            if ind:
+                ind = int(ind[0])
+                if support.factory.getNodeByIndex(ind) != None:
+                    message = support.factory.readList(ind)
+                else:
+                    logit(f"index {ind} received by querry, is out of limits", 2)
+                    message = "--no result--"
+
+        # 📎 sets epoh on a TELEMETRY node
+        elif text.__contains__("setTelemetryEpoh"):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\-\_\+]+")
+            if tokens.__len__() != 3:
+                logit(f"received message {text} in function setTelemetryEpoh, not properly formated", 2)
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            epoh = tokens[2]
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.setTelemetryEpoh(ind, epoh)
+            else:
+                logit(f"index {ind} received by querry, is out of limits", 2)
+                message = "--no result--"
+
+        # 📎 adds a variable reference ($<nodeIdx>$<varName>) to a TELEMETRY node's <list>
+        elif text.__contains__("addTelemetryVariable"):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\-\_\+]+")
+            if tokens.__len__() != 3:
+                logit(f"received message {text} in function addTelemetryVariable, not properly formated", 2)
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            varRef = tokens[2]
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.addTelemetryVariable(ind, varRef)
+            else:
+                logit(f"index {ind} received by querry, is out of limits", 2)
+                message = "--no result--"
+
+        # 📎 removes a variable reference ($<nodeIdx>$<varName>) from a TELEMETRY node's <list>
+        elif text.__contains__("removeTelemetryVariable"):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\-\_\+]+")
+            if tokens.__len__() != 3:
+                logit(f"received message {text} in function removeTelemetryVariable, not properly formated", 2)
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            varRef = tokens[2]
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.removeTelemetryVariable(ind, varRef)
+            else:
+                logit(f"index {ind} received by querry, is out of limits", 2)
+                message = "--no result--"
         
         # 📎 returns entire <variable> section from the node by providing the node index
         elif text.__contains__("readVariables"):

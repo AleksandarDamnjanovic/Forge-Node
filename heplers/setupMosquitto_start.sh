@@ -10,4 +10,6 @@
 echo "---> Mosquitto setting up initialized..."
 
 echo "---> Backing up original configuration..."
-cp /etc/mosquitto/mosquitto.conf /etc/mosquitto/mosquitto-backup.conf
+if [ ! -f "/etc/mosquitto/mosquitto-backup.conf" ] && [ -f "/etc/mosquitto/mosquitto.conf" ]; then
+    cp /etc/mosquitto/mosquitto.conf /etc/mosquitto/mosquitto-backup.conf
+fi

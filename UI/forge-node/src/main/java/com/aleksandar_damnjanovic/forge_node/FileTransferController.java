@@ -228,7 +228,7 @@ public class FileTransferController {
     }
 
     private static final Pattern FN_HEADER_PATTERN = Pattern.compile(
-            "^\\s*([0-9]+)\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*\"([^\"]*)\"\\s*,\\s*\\[\\s*(MASTER|SLAVE|SHUNT|BRIDGE)\\s*\\]\\s*\\)\\s*$"
+            "^\\s*([0-9]+)\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*\"([^\"]*)\"\\s*,\\s*\\[\\s*(MASTER|SLAVE|SHUNT|BRIDGE|TELEMETRY)\\s*\\]\\s*\\)\\s*$"
     );
 
     private static boolean hasTagPair(String block, String tag) {
@@ -294,6 +294,16 @@ public class FileTransferController {
                 return "Invalid .fn script: duplicate node index " + nodeId;
             }
             String role = m.group(4);
+            if ("TELEMETRY".equals(role)) {
+                if (!hasTagPair(unit, "meta")) {
+                    return "Invalid .fn script: TELEMETRY node #" + nodeId + " is missing <meta>...</meta>";
+                }
+                if (!hasTagPair(unit, "list")) {
+                    return "Invalid .fn script: TELEMETRY node #" + nodeId + " is missing <list>...</list>";
+                }
+                nodeCount++;
+                continue;
+            }
             if (("SHUNT".equals(role) || "BRIDGE".equals(role) || "SLAVE".equals(role))
                     && !hasTagPair(unit, "meta")) {
                 return "Invalid .fn script: " + role + " node #" + nodeId + " is missing <meta>...</meta>";

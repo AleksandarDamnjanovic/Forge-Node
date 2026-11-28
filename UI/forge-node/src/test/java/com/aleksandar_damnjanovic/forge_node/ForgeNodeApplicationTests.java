@@ -151,8 +151,36 @@ class ForgeNodeApplicationTests {
 		java.nio.file.Path auCfgFile = auCfgDir.resolve("au-configuration.conf");
 		String origAuCfg = java.nio.file.Files.exists(auCfgFile)
 				? java.nio.file.Files.readString(auCfgFile) : null;
+		java.nio.file.Path appPropsForAu = auRoot.resolve("UI/forge-node/src/main/resources/application.properties");
+		String origAppPropsForAu = java.nio.file.Files.exists(appPropsForAu)
+				? java.nio.file.Files.readString(appPropsForAu) : null;
+		java.nio.file.Path sharedDir = auRoot.resolve("SHARED");
+		boolean createdTempSharedCerts = false;
+		if (!java.nio.file.Files.isRegularFile(sharedDir.resolve("ca.crt"))) {
+			mockMvc.perform(post("/api/certs/create")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"commonName\":\"127.0.0.1\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true));
+			createdTempSharedCerts = true;
+		}
 		try {
 			java.nio.file.Files.deleteIfExists(auCfgFile);
+			mockMvc.perform(post("/api/au/start")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"port\":10010}"))
+					.andExpect(status().isForbidden())
+					.andExpect(jsonPath("$.ok").value(false));
+
+			mockMvc.perform(post("/api/au/settings")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"exposeAu\":true}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.exposeAu").value(true));
+
 			mockMvc.perform(post("/api/au/start")
 							.cookie(tokenCookie)
 							.contentType(MediaType.APPLICATION_JSON)
@@ -160,6 +188,13 @@ class ForgeNodeApplicationTests {
 					.andExpect(status().isBadRequest())
 					.andExpect(jsonPath("$.ok").value(false))
 					.andExpect(jsonPath("$.auConfigured").value(false));
+
+			mockMvc.perform(post("/api/au/settings")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"exposeAu\":false}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.exposeAu").value(false));
 
 			String absCaAu = auRoot.resolve("SHARED/ca.crt").toAbsolutePath().normalize().toString().replace("\\", "\\\\");
 			String absKeyAu = auRoot.resolve("SHARED/broker.key").toAbsolutePath().normalize().toString().replace("\\", "\\\\");
@@ -178,6 +213,9 @@ class ForgeNodeApplicationTests {
 					.andExpect(jsonPath("$.configured").value(true))
 					.andExpect(jsonPath("$.config.address").value("127.0.0.1"));
 		} finally {
+			if (origAppPropsForAu != null) {
+				java.nio.file.Files.writeString(appPropsForAu, origAppPropsForAu);
+			}
 			if (origAuCfg != null) {
 				java.nio.file.Files.createDirectories(auCfgDir);
 				java.nio.file.Files.writeString(auCfgFile, origAuCfg);
@@ -424,6 +462,14 @@ class ForgeNodeApplicationTests {
 				+ "    </elements>\n\n"
 				+ "    <programs>\n"
 				+ "    </programs>\n\n"
+				+ "}\n\n"
+				+ "12(\"Temperature control\", \"tempControl\", [TELEMETRY]){\n"
+				+ "    <meta>\n"
+				+ "        epoh=3\n"
+				+ "    </meta>\n"
+				+ "    <list>\n"
+				+ "        $1$c1\n"
+				+ "    </list>\n"
 				+ "}";
 		String validScriptJson = validScript
 				.replace("\\", "\\\\")
@@ -688,6 +734,17 @@ class ForgeNodeApplicationTests {
 					.andExpect(status().isOk())
 					.andExpect(jsonPath("$.ok").value(true))
 					.andExpect(jsonPath("$.config.ip").value("127.0.0.1"));
+
+			// Stopping local MQTT server removes applied configuration so start is rejected until configuration is applied again
+			mockMvc.perform(post("/api/mqtt/local-stop").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.localMqttRunning").value(false))
+					.andExpect(jsonPath("$.localConfigApplied").value(false));
+
+			mockMvc.perform(post("/api/mqtt/local-start").cookie(tokenCookie))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.ok").value(false))
+					.andExpect(jsonPath("$.localConfigApplied").value(false));
 		} finally {
 			if (origRemote != null) java.nio.file.Files.writeString(remoteMqttConf, origRemote);
 			if (origLocal != null) java.nio.file.Files.writeString(localMqttConf, origLocal);
@@ -714,6 +771,11 @@ class ForgeNodeApplicationTests {
 						java.nio.file.Files.deleteIfExists(monDir);
 					}
 				}
+			}
+			if (createdTempSharedCerts) {
+				java.nio.file.Files.deleteIfExists(sharedDir.resolve("ca.crt"));
+				java.nio.file.Files.deleteIfExists(sharedDir.resolve("broker.crt"));
+				java.nio.file.Files.deleteIfExists(sharedDir.resolve("broker.key"));
 			}
 		}
 	}
@@ -784,6 +846,26 @@ class ForgeNodeApplicationTests {
 			InstanceConfigController controllerDisabled = new InstanceConfigController(mockBridge, mockAau, mockAuDisabled, "false");
 			controllerDisabled.onApplicationReady();
 			org.mockito.Mockito.verifyNoInteractions(mockAuDisabled);
+
+			// When FN_RUN_ON_PRECONFIGURED=true and local MQTT is used, default local config is applied and server starts
+			java.nio.file.Files.writeString(fullCfgFile,
+					"mqtt.remoteMqtt=false\n"
+							+ "aau.remoteAau=true\n"
+							+ "bridge.port=8765\n");
+			MqttBridgeController mockBridgeLocal = org.mockito.Mockito.mock(MqttBridgeController.class);
+			org.mockito.Mockito.when(mockBridgeLocal.resolveFullConfigDir()).thenReturn(fullCfgFile.getParent());
+			org.mockito.Mockito.when(mockBridgeLocal.getDefaultScriptName()).thenReturn("");
+			org.mockito.Mockito.when(mockBridgeLocal.applyDefaultScriptAsOperational()).thenReturn("");
+			org.mockito.Mockito.when(mockBridgeLocal.isRemoteMqtt()).thenReturn(false);
+			org.mockito.Mockito.when(mockBridgeLocal.getDefaultLocalMqttConfigName()).thenReturn("default-local.conf");
+			org.mockito.Mockito.when(mockBridgeLocal.getActiveBridgePort()).thenReturn(8765);
+
+			InstanceConfigController controllerLocalMqtt = new InstanceConfigController(mockBridgeLocal, mockAau, mockAuDisabled, "true");
+			controllerLocalMqtt.onApplicationReady();
+			org.mockito.Mockito.verify(mockBridgeLocal).restoreAndStartLocalMqtt(
+					org.mockito.Mockito.eq("default-local.conf"),
+					org.mockito.Mockito.anyMap()
+			);
 		} finally {
 			if (origFullCfg != null) {
 				java.nio.file.Files.writeString(fullCfgFile, origFullCfg);
