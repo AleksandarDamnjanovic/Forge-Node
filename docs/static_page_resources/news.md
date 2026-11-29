@@ -1,0 +1,3 @@
+- since November 22. Forge Node is ready for testing.
+- since November 29. Telemetry nodes as major architecture improvement are introduced into the system.
+- since November 30. Telemetry node is replaced by Delegate node that can both read and write into allowed system values.

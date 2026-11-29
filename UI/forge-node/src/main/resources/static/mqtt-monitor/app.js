@@ -237,6 +237,9 @@ const WORKING_FN_SCRIPT = `1("North entrance", "northEntrance", [MASTER]){
         global int     $c4 =           0
 
         string         $f1 =           ""
+        string         $f2 =           ""
+        string         $f3 =           ""
+        string         $f4 =           ""
     </variables>
 
     <sensors>
@@ -246,9 +249,9 @@ const WORKING_FN_SCRIPT = `1("North entrance", "northEntrance", [MASTER]){
 
     <elements>
         switch("IR pannel 1", 0, $c1, $f1)
-        switch("IR pannel 2", 1, $c2, $f1)
-        switch("IR pannel 3", 2, $c3, $f1)
-        switch("IR pannel 4", 3, $c4, $f1)
+        switch("IR pannel 2", 1, $c2, $f2)
+        switch("IR pannel 3", 2, $c3, $f3)
+        switch("IR pannel 4", 3, $c4, $f4)
     </elements>
 
     <programs>
@@ -475,7 +478,7 @@ function parseWorkingFn(scriptText) {
       !unit.includes("SLAVE") &&
       !unit.includes("SHUNT") &&
       !unit.includes("BRIDGE") &&
-      !unit.includes("TELEMETRY")
+      !unit.includes("DELEGATE")
     ) {
       continue;
     }
@@ -491,10 +494,10 @@ function parseWorkingFn(scriptText) {
     const nodeName = quoted[0] ? quoted[0].slice(1, -1) : `Node ${nodeIndex}`;
     const mqttTopic = quoted[1] ? quoted[1].slice(1, -1) : `topic_${nodeIndex}`;
 
-    const roleMatch = headerRaw.match(/(MASTER|SLAVE|SHUNT|BRIDGE|TELEMETRY)/);
+    const roleMatch = headerRaw.match(/(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE)/);
     const nodeRole = roleMatch ? roleMatch[1] : "MASTER";
 
-    let telemetryEpoh = 3;
+    let delegateEpoh = 3;
     const metaBlock = extractTag(unit, "meta");
     if (metaBlock) {
       for (const rawLine of metaBlock.split(/\r?\n/)) {
@@ -502,37 +505,98 @@ function parseWorkingFn(scriptText) {
         if (line.startsWith("epoh")) {
           const nums = line.match(/[0-9]+/g);
           if (nums && nums.length > 0) {
-            telemetryEpoh = parseInt(nums[0], 10) || 3;
+            delegateEpoh = parseInt(nums[0], 10) || 3;
           }
         }
       }
     }
 
-    const listBlock = extractTag(unit, "list");
-    const telemetryVars = [];
-    if (nodeRole === "TELEMETRY" && listBlock) {
-      const refs = listBlock
-        .split(/\r?\n/)
-        .flatMap((l) => l.trim().split(/\s+/))
-        .map((s) => s.trim())
-        .filter(Boolean);
-      for (const ref of refs) {
-        const m = ref.match(/^\$([0-9]+)\$([a-zA-Z0-9_]+)$/);
-        if (m) {
-          const targetIdx = parseInt(m[1], 10);
-          const rawVar = m[2];
-          telemetryVars.push({
-            ref,
-            targetNodeIndex: targetIdx,
-            targetNodeName: `Node #${targetIdx}`,
-            varName: `$${rawVar}`,
-            rawVarName: rawVar,
-            type: "var",
-            isGlobal: false,
-            initialValue: "—",
-            liveValue: "—",
-            updatedAt: null,
-          });
+    const readingBlock = extractTag(unit, "reading");
+    const writingBlock = extractTag(unit, "writing");
+    const readingVars = [];
+    const writingVars = [];
+    const delegateVars = [];
+    const delegateVarByRef = {};
+
+    if (nodeRole === "DELEGATE") {
+      if (readingBlock) {
+        const refs = readingBlock
+          .split(/\r?\n/)
+          .flatMap((l) => l.trim().split(/\s+/))
+          .map((s) => s.trim())
+          .filter(Boolean);
+        for (const ref of refs) {
+          const m = ref.match(/^\$([0-9]+)\$([a-zA-Z0-9_]+)$/);
+          if (m && !delegateVarByRef[ref]) {
+            const targetIdx = parseInt(m[1], 10);
+            const rawVar = m[2];
+            const item = {
+              ref,
+              targetNodeIndex: targetIdx,
+              targetNodeName: `Node #${targetIdx}`,
+              varName: `$${rawVar}`,
+              rawVarName: rawVar,
+              type: "var",
+              declaredType: "",
+              writable: false,
+              inReading: true,
+              isGlobal: false,
+              initialValue: "—",
+              liveValue: "—",
+              updatedAt: null,
+            };
+            readingVars.push(item);
+            delegateVars.push(item);
+            delegateVarByRef[ref] = item;
+          }
+        }
+      }
+      if (writingBlock) {
+        for (const rawLine of writingBlock.split(/\r?\n/)) {
+          const line = rawLine.trim().replace(/\s+/g, " ");
+          if (!line) continue;
+          const parts = line.split(" ");
+          let wType = "string";
+          let ref = "";
+          if (parts.length >= 2) {
+            wType = parts[0].trim();
+            ref = parts[1].trim();
+          } else if (parts.length === 1 && parts[0].startsWith("$")) {
+            ref = parts[0].trim();
+          }
+          const m = ref.match(/^\$([0-9]+)\$([a-zA-Z0-9_]+)$/);
+          if (m) {
+            const targetIdx = parseInt(m[1], 10);
+            const rawVar = m[2];
+            if (delegateVarByRef[ref]) {
+              const existing = delegateVarByRef[ref];
+              existing.writable = true;
+              existing.declaredType = wType;
+              existing.type = wType;
+              if (!writingVars.includes(existing)) {
+                writingVars.push(existing);
+              }
+            } else {
+              const item = {
+                ref,
+                targetNodeIndex: targetIdx,
+                targetNodeName: `Node #${targetIdx}`,
+                varName: `$${rawVar}`,
+                rawVarName: rawVar,
+                type: wType,
+                declaredType: wType,
+                writable: true,
+                inReading: false,
+                isGlobal: false,
+                initialValue: "—",
+                liveValue: "—",
+                updatedAt: null,
+              };
+              writingVars.push(item);
+              delegateVars.push(item);
+              delegateVarByRef[ref] = item;
+            }
+          }
         }
       }
     }
@@ -622,9 +686,11 @@ function parseWorkingFn(scriptText) {
       name: nodeName,
       topic: mqttTopic,
       type: nodeRole,
-      epoh: telemetryEpoh,
-      telemetryVars,
-      lastTelemetryRequestOrder: null,
+      epoh: delegateEpoh,
+      readingVars,
+      writingVars,
+      delegateVars,
+      lastDelegateRequestOrder: null,
       headerText: `${nodeIndex}("${nodeName}", "${mqttTopic}", [${nodeRole}])`,
       variables,
       varMap,
@@ -633,23 +699,23 @@ function parseWorkingFn(scriptText) {
     });
   }
 
-  // Hydrate TELEMETRY node variable metadata from referenced nodes
+  // Hydrate DELEGATE node variable metadata from referenced nodes
   const nodeByIdx = {};
   for (const n of nodes) {
     nodeByIdx[n.index] = n;
   }
   for (const n of nodes) {
-    if (n.type !== "TELEMETRY" || !Array.isArray(n.telemetryVars)) continue;
-    for (const tv of n.telemetryVars) {
-      const target = nodeByIdx[tv.targetNodeIndex];
+    if (n.type !== "DELEGATE" || !Array.isArray(n.delegateVars)) continue;
+    for (const dv of n.delegateVars) {
+      const target = nodeByIdx[dv.targetNodeIndex];
       if (target) {
-        tv.targetNodeName = target.name;
-        const srcVar = target.varMap ? target.varMap[tv.varName] : null;
+        dv.targetNodeName = target.name;
+        const srcVar = target.varMap ? target.varMap[dv.varName] : null;
         if (srcVar) {
-          tv.type = srcVar.type;
-          tv.isGlobal = Boolean(srcVar.isGlobal);
-          tv.initialValue = srcVar.initialValue;
-          tv.liveValue = srcVar.liveValue;
+          dv.type = dv.declaredType || srcVar.type;
+          dv.isGlobal = Boolean(srcVar.isGlobal);
+          dv.initialValue = srcVar.initialValue;
+          dv.liveValue = srcVar.liveValue;
         }
       }
     }
@@ -1083,7 +1149,55 @@ function processIncomingMqttMessage(topic, payload, direction = "in") {
         const reqVarRaw = tok.slice(secondU + 1).replace(/^\$/, "");
         if (!isNaN(reqNodeIdx) && reqVarRaw) {
           tlOrder.push({ targetNodeIndex: reqNodeIdx, rawVarName: reqVarRaw });
-          decodedSummaries.push(`Telemetry Request → Node #${reqNodeIdx} $${reqVarRaw}`);
+          decodedSummaries.push(`Delegate Read Request → Node #${reqNodeIdx} $${reqVarRaw}`);
+        }
+      }
+      continue;
+    }
+
+    if (tok.startsWith("RI_")) {
+      const firstU = tok.indexOf("_");
+      const secondU = tok.indexOf("_", firstU + 1);
+      if (secondU !== -1) {
+        const reqNodeIdx = parseInt(tok.slice(firstU + 1, secondU), 10);
+        const rest = tok.slice(secondU + 1);
+        let matchedDv = null;
+        let writeVal = "";
+        if (targetNode && targetNode.type === "DELEGATE" && Array.isArray(targetNode.writingVars)) {
+          for (const wv of targetNode.writingVars) {
+            if (wv.targetNodeIndex === reqNodeIdx && rest.startsWith(wv.rawVarName + "_")) {
+              matchedDv = wv;
+              writeVal = rest.slice(wv.rawVarName.length + 1);
+              break;
+            }
+          }
+        }
+        if (!matchedDv) {
+          const thirdU = rest.indexOf("_");
+          if (thirdU !== -1) {
+            const rawVar = rest.slice(0, thirdU).replace(/^\$/, "");
+            writeVal = rest.slice(thirdU + 1);
+            if (targetNode && targetNode.type === "DELEGATE" && Array.isArray(targetNode.delegateVars)) {
+              matchedDv = targetNode.delegateVars.find(
+                (dv) => dv.targetNodeIndex === reqNodeIdx && dv.rawVarName === rawVar
+              );
+            }
+            const srcNode = state.nodes.find((n) => n.index === reqNodeIdx);
+            if (srcNode && srcNode.varMap && srcNode.varMap[`$${rawVar}`]) {
+              srcNode.varMap[`$${rawVar}`].liveValue = writeVal;
+              srcNode.varMap[`$${rawVar}`].updatedAt = nowStr;
+            }
+            decodedSummaries.push(`Delegate Write (RI) → Node #${reqNodeIdx} $${rawVar} = ${writeVal}`);
+          }
+        } else {
+          matchedDv.liveValue = writeVal;
+          matchedDv.updatedAt = nowStr;
+          const srcNode = state.nodes.find((n) => n.index === reqNodeIdx);
+          if (srcNode && srcNode.varMap && srcNode.varMap[matchedDv.varName]) {
+            srcNode.varMap[matchedDv.varName].liveValue = writeVal;
+            srcNode.varMap[matchedDv.varName].updatedAt = nowStr;
+          }
+          decodedSummaries.push(`Delegate Write (RI) → Node #${reqNodeIdx} ${matchedDv.varName} = ${writeVal}`);
         }
       }
       continue;
@@ -1095,29 +1209,29 @@ function processIncomingMqttMessage(topic, payload, direction = "in") {
       if (secondU !== -1) {
         const respNodeIdx = parseInt(tok.slice(firstU + 1, secondU), 10);
         const respVal = tok.slice(secondU + 1);
-        let matchedTv = null;
-        if (targetNode && targetNode.type === "TELEMETRY" && Array.isArray(targetNode.telemetryVars)) {
-          const reqOrder = targetNode.lastTelemetryRequestOrder;
+        let matchedDv = null;
+        if (targetNode && targetNode.type === "DELEGATE" && Array.isArray(targetNode.delegateVars)) {
+          const reqOrder = targetNode.lastDelegateRequestOrder;
           if (
             Array.isArray(reqOrder) &&
             rdPos < reqOrder.length &&
             reqOrder[rdPos].targetNodeIndex === respNodeIdx
           ) {
             const expectedVar = reqOrder[rdPos].rawVarName;
-            matchedTv = targetNode.telemetryVars.find(
-              (tv) => tv.targetNodeIndex === respNodeIdx && tv.rawVarName === expectedVar
+            matchedDv = targetNode.delegateVars.find(
+              (dv) => dv.targetNodeIndex === respNodeIdx && dv.rawVarName === expectedVar
             );
           }
-          if (!matchedTv) {
+          if (!matchedDv) {
             if (
-              rdPos < targetNode.telemetryVars.length &&
-              targetNode.telemetryVars[rdPos].targetNodeIndex === respNodeIdx
+              rdPos < targetNode.delegateVars.length &&
+              targetNode.delegateVars[rdPos].targetNodeIndex === respNodeIdx
             ) {
-              matchedTv = targetNode.telemetryVars[rdPos];
+              matchedDv = targetNode.delegateVars[rdPos];
             } else {
-              for (let i = rdPos; i < targetNode.telemetryVars.length; i++) {
-                if (targetNode.telemetryVars[i].targetNodeIndex === respNodeIdx) {
-                  matchedTv = targetNode.telemetryVars[i];
+              for (let i = rdPos; i < targetNode.delegateVars.length; i++) {
+                if (targetNode.delegateVars[i].targetNodeIndex === respNodeIdx) {
+                  matchedDv = targetNode.delegateVars[i];
                   rdPos = i;
                   break;
                 }
@@ -1125,18 +1239,18 @@ function processIncomingMqttMessage(topic, payload, direction = "in") {
             }
           }
           rdPos++;
-          if (matchedTv) {
-            matchedTv.liveValue = respVal;
-            matchedTv.updatedAt = nowStr;
+          if (matchedDv) {
+            matchedDv.liveValue = respVal;
+            matchedDv.updatedAt = nowStr;
             const srcNode = state.nodes.find((n) => n.index === respNodeIdx);
-            if (srcNode && srcNode.varMap && srcNode.varMap[matchedTv.varName]) {
-              srcNode.varMap[matchedTv.varName].liveValue = respVal;
-              srcNode.varMap[matchedTv.varName].updatedAt = nowStr;
+            if (srcNode && srcNode.varMap && srcNode.varMap[matchedDv.varName]) {
+              srcNode.varMap[matchedDv.varName].liveValue = respVal;
+              srcNode.varMap[matchedDv.varName].updatedAt = nowStr;
             }
           }
         }
         decodedSummaries.push(
-          `Telemetry Reading ← Node #${respNodeIdx}${matchedTv ? " " + matchedTv.varName : ""} = ${respVal}`
+          `Delegate Reading ← Node #${respNodeIdx}${matchedDv ? " " + matchedDv.varName : ""} = ${respVal}`
         );
       }
       continue;
@@ -1185,7 +1299,12 @@ function processIncomingMqttMessage(topic, payload, direction = "in") {
           if (sw && val !== "") {
             sw.liveValue = val;
             sw.updatedAt = nowStr;
-            if (nodeObj.varMap[sw.valueVar]) {
+            const forceObj = sw.forceVar ? nodeObj.varMap[sw.forceVar] : null;
+            const forceActive =
+              forceObj &&
+              String(forceObj.liveValue ?? "").trim() !== "" &&
+              String(forceObj.liveValue ?? "").trim().toLowerCase() !== "null";
+            if (!forceActive && nodeObj.varMap[sw.valueVar]) {
               nodeObj.varMap[sw.valueVar].liveValue = val;
               nodeObj.varMap[sw.valueVar].updatedAt = nowStr;
             }
@@ -1198,7 +1317,12 @@ function processIncomingMqttMessage(topic, payload, direction = "in") {
           if (el && val !== "") {
             el.liveValue = val;
             el.updatedAt = nowStr;
-            if (nodeObj.varMap[el.valueVar]) {
+            const forceObj = el.forceVar ? nodeObj.varMap[el.forceVar] : null;
+            const forceActive =
+              forceObj &&
+              String(forceObj.liveValue ?? "").trim() !== "" &&
+              String(forceObj.liveValue ?? "").trim().toLowerCase() !== "null";
+            if (!forceActive && nodeObj.varMap[el.valueVar]) {
               nodeObj.varMap[el.valueVar].liveValue = val;
               nodeObj.varMap[el.valueVar].updatedAt = nowStr;
             }
@@ -1209,8 +1333,8 @@ function processIncomingMqttMessage(topic, payload, direction = "in") {
     }
   }
 
-  if (tlOrder.length > 0 && targetNode && targetNode.type === "TELEMETRY") {
-    targetNode.lastTelemetryRequestOrder = tlOrder;
+  if (tlOrder.length > 0 && targetNode && targetNode.type === "DELEGATE") {
+    targetNode.lastDelegateRequestOrder = tlOrder;
   }
 
   const msgRecord = {
@@ -1425,12 +1549,12 @@ function renderWorkspace(pulseTopic = null) {
 }
 
 function buildNodeLiveChipsHtml(n) {
-  if (n.type === "TELEMETRY") {
-    return (n.telemetryVars || [])
+  if (n.type === "DELEGATE") {
+    return (n.delegateVars || [])
       .slice(0, 4)
       .map(
-        (tv) =>
-          `<span class="node-live-chip">${escapeHtml(tv.ref)}: <strong>${escapeHtml(tv.liveValue)}</strong></span>`
+        (dv) =>
+          `<span class="node-live-chip">${escapeHtml(dv.ref)}${dv.writable ? " ✎" : ""}: <strong>${escapeHtml(dv.liveValue)}</strong></span>`
       )
       .join("");
   }
@@ -1597,7 +1721,7 @@ function renderAllTopicsOverview(ws, pulseTopic = null) {
                   </div>
 
                   ${
-                    n.type === "TELEMETRY"
+                    n.type === "DELEGATE"
                       ? `
                   <div class="node-btn-metrics">
                     <div class="node-btn-metric">
@@ -1605,12 +1729,12 @@ function renderAllTopicsOverview(ws, pulseTopic = null) {
                       <span class="node-btn-metric-lbl">Epoh</span>
                     </div>
                     <div class="node-btn-metric">
-                      <span class="node-btn-metric-val" style="color:var(--cyan);">${(n.telemetryVars || []).length}</span>
-                      <span class="node-btn-metric-lbl">Tracked Vars</span>
+                      <span class="node-btn-metric-val" style="color:var(--cyan);">${(n.readingVars || []).length}</span>
+                      <span class="node-btn-metric-lbl">Reading</span>
                     </div>
                     <div class="node-btn-metric">
-                      <span class="node-btn-metric-val" style="color:var(--purple);">${new Set((n.telemetryVars || []).map((v) => v.targetNodeIndex)).size}</span>
-                      <span class="node-btn-metric-lbl">Source Nodes</span>
+                      <span class="node-btn-metric-val" style="color:var(--purple);">${(n.writingVars || []).length}</span>
+                      <span class="node-btn-metric-lbl">Writing</span>
                     </div>
                   </div>
                   `
@@ -1656,9 +1780,11 @@ function renderSingleNodeMonitor(ws, node, pulseTopic = null) {
   const st = state.topicStats[node.topic] || { count: 0, lastTimestamp: "—" };
   const isPulse = pulseTopic && pulseTopic === node.topic;
 
-  if (node.type === "TELEMETRY") {
-    const tVars = node.telemetryVars || [];
-    const reqPayload = tVars.map((tv) => `TL_${tv.targetNodeIndex}_${tv.rawVarName}`).join(" ");
+  if (node.type === "DELEGATE") {
+    const dVars = node.delegateVars || [];
+    const rVars = node.readingVars || [];
+    const wVars = node.writingVars || [];
+    const reqPayload = dVars.map((dv) => `TL_${dv.targetNodeIndex}_${dv.rawVarName}`).join(" ");
     ws.innerHTML = `
       <div class="card">
         <div class="card-header">
@@ -1667,14 +1793,14 @@ function renderSingleNodeMonitor(ws, node, pulseTopic = null) {
             <span class="card-tag">Node #${escapeHtml(node.index)}</span>
             <span class="card-title">${escapeHtml(node.name)}</span>
             <span class="topic-pill">📡 Topic: ${escapeHtml(node.topic)}</span>
-            <span class="role-badge role-TELEMETRY">TELEMETRY</span>
+            <span class="role-badge role-DELEGATE">DELEGATE</span>
             <span class="node-idx-badge">⏱ epoh = ${escapeHtml(node.epoh || 3)}s</span>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span class="msg-count-pill ${st.count > 0 ? "has-msgs" : ""} ${isPulse ? "pulse-update" : ""}">${st.count} MQTT packets</span>
             <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">Updated: ${escapeHtml(st.lastTimestamp)}</span>
-            <button class="btn btn-xs btn-primary" onclick="pollTelemetryNode(${node.index})" ${tVars.length === 0 ? "disabled" : ""}>
-              📡 Poll Telemetry Now (TL_)
+            <button class="btn btn-xs btn-primary" onclick="pollDelegateNode(${node.index})" ${dVars.length === 0 ? "disabled" : ""}>
+              📡 Poll Delegate Readings Now (TL_)
             </button>
           </div>
         </div>
@@ -1683,28 +1809,28 @@ function renderSingleNodeMonitor(ws, node, pulseTopic = null) {
       <div class="card">
         <div class="card-header">
           <div class="card-title-group">
-            <span class="card-tag">&lt;list&gt;</span>
-            <span class="card-title">Telemetry Variable Readings (${tVars.length})</span>
-            <span class="card-subtitle">Polls <code>${escapeHtml(reqPayload || "TL_<node>_<var>")}</code> on topic <code>${escapeHtml(node.topic)}</code> every ${escapeHtml(node.epoh || 3)}s · AAU replies with <code>RD_&lt;node&gt;_&lt;value&gt;</code></span>
+            <span class="card-tag">&lt;reading&gt;</span>
+            <span class="card-title">Delegate Reading Variables (${rVars.length})</span>
+            <span class="card-subtitle">Polled every ${escapeHtml(node.epoh || 3)}s via <code>TL_&lt;node&gt;_&lt;var&gt;</code> · AAU replies with <code>RD_&lt;node&gt;_&lt;value&gt;</code></span>
           </div>
         </div>
         <div class="card-body">
           ${
-            tVars.length === 0
-              ? `<div class="empty-state">No variables defined in <code>&lt;list&gt;</code> for TELEMETRY Node #${node.index}</div>`
+            rVars.length === 0
+              ? `<div class="empty-state">No variables defined in <code>&lt;reading&gt;</code> for DELEGATE Node #${node.index}</div>`
               : `<div class="telemetry-grid">
-                  ${tVars
+                  ${rVars
                     .map(
-                      (tv) => `
+                      (rv) => `
                     <div class="telemetry-box">
                       <div class="telemetry-box-top">
-                        <span class="telemetry-name">${escapeHtml(tv.ref)}</span>
-                        <span class="subcard-badge badge-sensor">Node #${escapeHtml(tv.targetNodeIndex)} · ${escapeHtml(tv.type)}</span>
+                        <span class="telemetry-name">${escapeHtml(rv.ref)}</span>
+                        <span class="subcard-badge badge-sensor">Node #${escapeHtml(rv.targetNodeIndex)} · ${escapeHtml(rv.type)}</span>
                       </div>
-                      <div class="telemetry-value" style="color:var(--success);">${escapeHtml(tv.liveValue)}</div>
+                      <div class="telemetry-value" style="color:var(--success);">${escapeHtml(rv.liveValue)}</div>
                       <div class="telemetry-meta">
-                        <span>${escapeHtml(tv.targetNodeName)} (<code>${escapeHtml(tv.varName)}</code>)</span>
-                        <span>${tv.updatedAt ? "⏱ " + escapeHtml(tv.updatedAt) : "initial"}</span>
+                        <span>${escapeHtml(rv.targetNodeName)} (<code>${escapeHtml(rv.varName)}</code>)</span>
+                        <span>${rv.updatedAt ? "⏱ " + escapeHtml(rv.updatedAt) : "initial"}</span>
                       </div>
                     </div>
                   `
@@ -1718,35 +1844,82 @@ function renderSingleNodeMonitor(ws, node, pulseTopic = null) {
       <div class="card">
         <div class="card-header">
           <div class="card-title-group">
-            <span class="card-tag">TELEMETRY STATE</span>
-            <span class="card-title">Held Telemetry Variables (${tVars.length})</span>
+            <span class="card-tag">&lt;writing&gt;</span>
+            <span class="card-title">Delegate Writing Controls (${wVars.length})</span>
+            <span class="card-subtitle">Polled every ${escapeHtml(node.epoh || 3)}s via <code>TL_</code> and updated immediately via <code>RI_&lt;node&gt;_&lt;var&gt;_&lt;value&gt;</code> with data type enforcement</span>
+          </div>
+        </div>
+        <div class="card-body">
+          ${
+            wVars.length === 0
+              ? `<div class="empty-state">No writable variables defined in <code>&lt;writing&gt;</code> for DELEGATE Node #${node.index}</div>`
+              : `<div class="telemetry-grid">
+                  ${wVars
+                    .map(
+                      (wv, wIdx) => `
+                    <div class="telemetry-box">
+                      <div class="telemetry-box-top">
+                        <span class="telemetry-name">${escapeHtml(wv.declaredType || wv.type)} <code>${escapeHtml(wv.ref)}</code></span>
+                        <span class="subcard-badge badge-switch">Node #${escapeHtml(wv.targetNodeIndex)} · writable</span>
+                      </div>
+                      <div class="telemetry-value" style="color:var(--purple);">${escapeHtml(wv.liveValue)}</div>
+                      <div class="telemetry-meta" style="flex-direction:column;align-items:stretch;gap:6px;">
+                        <div style="display:flex;justify-content:space-between;font-size:11px;">
+                          <span>${escapeHtml(wv.targetNodeName)} (<code>${escapeHtml(wv.varName)}</code>)</span>
+                          <span>→ <code>RI_${escapeHtml(wv.targetNodeIndex)}_${escapeHtml(wv.rawVarName)}_&lt;val&gt;</code></span>
+                        </div>
+                        <div style="display:flex;gap:6px;align-items:center;">
+                          <input type="text" class="input input-sm input-mono" id="delegateWriteInput_${node.index}_${wIdx}" value="${escapeHtml(wv.liveValue === "—" ? "" : wv.liveValue)}" placeholder="New ${escapeHtml(wv.declaredType || wv.type)} value" style="padding:3px 6px;font-size:11px;" />
+                          <button class="btn btn-xs btn-primary" onclick="sendDelegateWrite(${node.index}, ${wIdx})">
+                            ⚡ Write (RI_)
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  `
+                    )
+                    .join("")}
+                </div>`
+          }
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title-group">
+            <span class="card-tag">DELEGATE STATE</span>
+            <span class="card-title">All Polled Delegate Variables (${dVars.length}) — Poll Payload: <code>${escapeHtml(reqPayload || "TL_<node>_<var>")}</code></span>
           </div>
         </div>
         <div class="card-body" style="padding: 8px 14px;">
           <table class="items-table">
             <thead>
               <tr>
-                <th>Reference (<code>&lt;list&gt;</code>)</th>
+                <th>Reference</th>
+                <th>Permission</th>
                 <th>Source Node</th>
                 <th>Variable</th>
                 <th>Type</th>
-                <th>Request Token</th>
+                <th>Protocol Tokens</th>
                 <th>Held Value (<code>RD_</code>)</th>
                 <th>Last Updated</th>
               </tr>
             </thead>
             <tbody>
-              ${tVars
+              ${dVars
                 .map(
-                  (tv) => `
+                  (dv) => `
                 <tr>
-                  <td style="font-family:var(--font-mono);font-weight:700;color:var(--primary);">${escapeHtml(tv.ref)}</td>
-                  <td><span class="node-idx-badge">#${escapeHtml(tv.targetNodeIndex)}</span> ${escapeHtml(tv.targetNodeName)}</td>
-                  <td style="font-family:var(--font-mono);">${escapeHtml(tv.varName)}</td>
-                  <td style="font-family:var(--font-mono);">${escapeHtml(tv.type)}</td>
-                  <td style="font-family:var(--font-mono);color:var(--text-muted);"><code>TL_${escapeHtml(tv.targetNodeIndex)}_${escapeHtml(tv.rawVarName)}</code></td>
-                  <td style="font-family:var(--font-mono);font-weight:700;color:var(--success);">${escapeHtml(tv.liveValue)}</td>
-                  <td style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">${escapeHtml(tv.updatedAt || "—")}</td>
+                  <td style="font-family:var(--font-mono);font-weight:700;color:var(--primary);">${escapeHtml(dv.ref)}</td>
+                  <td><span class="node-idx-badge">${dv.inReading && dv.writable ? "read + write" : dv.writable ? "write (+read)" : "read-only"}</span></td>
+                  <td><span class="node-idx-badge">#${escapeHtml(dv.targetNodeIndex)}</span> ${escapeHtml(dv.targetNodeName)}</td>
+                  <td style="font-family:var(--font-mono);">${escapeHtml(dv.varName)}</td>
+                  <td style="font-family:var(--font-mono);">${escapeHtml(dv.declaredType || dv.type)}</td>
+                  <td style="font-family:var(--font-mono);color:var(--text-muted);">
+                    <code>TL_${escapeHtml(dv.targetNodeIndex)}_${escapeHtml(dv.rawVarName)}</code>${dv.writable ? ` · <code>RI_${escapeHtml(dv.targetNodeIndex)}_${escapeHtml(dv.rawVarName)}_&lt;val&gt;</code>` : ""}
+                  </td>
+                  <td style="font-family:var(--font-mono);font-weight:700;color:var(--success);">${escapeHtml(dv.liveValue)}</td>
+                  <td style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">${escapeHtml(dv.updatedAt || "—")}</td>
                 </tr>
               `
                 )
@@ -2163,7 +2336,27 @@ window.selectAllTopicsView = () => {
   state.selectedView = "all";
   renderAll();
 };
+function applyOptimisticForceVarUpdate(nodeIndex, forceVar, rawVal) {
+  const nodeObj = state.nodes.find((n) => n.index === nodeIndex);
+  if (!nodeObj || !forceVar || !nodeObj.varMap[forceVar]) return;
+  const nowStr = formatTime(new Date());
+  const cleanVal = String(rawVal ?? "").trim().toLowerCase() === "null" ? "" : String(rawVal ?? "").trim().replace(/^"|"$/g, "");
+  nodeObj.varMap[forceVar].liveValue = cleanVal;
+  nodeObj.varMap[forceVar].updatedAt = nowStr;
+  for (const el of nodeObj.elements) {
+    if (el.forceVar === forceVar) {
+      const cVal = nodeObj.varMap[el.valueVar] ? String(nodeObj.varMap[el.valueVar].liveValue) : "0";
+      el.liveValue = cleanVal !== "" ? cleanVal : cVal;
+      el.updatedAt = nowStr;
+    }
+  }
+  renderWorkspace();
+}
+
 window.toggleSwitchForce = (nodeIndex, forceVar, nextVal) => {
+  if (state.conn.status === "connected") {
+    applyOptimisticForceVarUpdate(nodeIndex, forceVar, nextVal);
+  }
   publishMessage("admin", `writeVar(${nodeIndex}, ${forceVar}, ${nextVal})`);
 };
 window.sendElementForce = (nodeIndex, forceVar, inputId) => {
@@ -2171,16 +2364,41 @@ window.sendElementForce = (nodeIndex, forceVar, inputId) => {
   if (!el) return;
   const val = el.value.trim();
   if (val === "") return;
+  if (state.conn.status === "connected") {
+    applyOptimisticForceVarUpdate(nodeIndex, forceVar, val);
+  }
   publishMessage("admin", `writeVar(${nodeIndex}, ${forceVar}, ${val})`);
 };
 window.requestNodeSensors = (nodeIndex) => {
   publishMessage("admin", `readVariables(${nodeIndex})`);
 };
-window.pollTelemetryNode = (nodeIndex) => {
-  const node = state.nodes.find((n) => n.index === nodeIndex && n.type === "TELEMETRY");
-  if (!node || !Array.isArray(node.telemetryVars) || node.telemetryVars.length === 0) return;
-  const reqPayload = node.telemetryVars.map((tv) => `TL_${tv.targetNodeIndex}_${tv.rawVarName}`).join(" ");
+window.pollDelegateNode = (nodeIndex) => {
+  const node = state.nodes.find((n) => n.index === nodeIndex && n.type === "DELEGATE");
+  if (!node || !Array.isArray(node.delegateVars) || node.delegateVars.length === 0) return;
+  const reqPayload = node.delegateVars.map((dv) => `TL_${dv.targetNodeIndex}_${dv.rawVarName}`).join(" ");
   publishMessage(node.topic, reqPayload);
+};
+window.sendDelegateWrite = (nodeIndex, writingIdx) => {
+  const node = state.nodes.find((n) => n.index === nodeIndex && n.type === "DELEGATE");
+  if (!node || !Array.isArray(node.writingVars) || !node.writingVars[writingIdx]) return;
+  const wv = node.writingVars[writingIdx];
+  const inp = document.getElementById(`delegateWriteInput_${nodeIndex}_${writingIdx}`);
+  if (!inp) return;
+  const rawVal = inp.value.trim();
+  const checkType = String(wv.declaredType || wv.type || "string").trim();
+  if (checkType === "int" || checkType === "fun") {
+    if (!/^[+-]?[0-9]+$/.test(rawVal)) {
+      showToast(`Invalid value "${rawVal}" for ${checkType} variable ${wv.ref} (integer required)`);
+      return;
+    }
+  } else if (checkType === "float") {
+    if (!/^[+-]?([0-9]+(\.[0-9]+)?|\.[0-9]+)$/.test(rawVal)) {
+      showToast(`Invalid value "${rawVal}" for float variable ${wv.ref} (number required)`);
+      return;
+    }
+  }
+  const riPayload = `RI_${wv.targetNodeIndex}_${wv.rawVarName}_${rawVal}`;
+  publishMessage(node.topic, riPayload);
 };
 
 function bindEvents() {

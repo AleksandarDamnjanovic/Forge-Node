@@ -57,7 +57,7 @@ public class ScriptStudioActivity extends BaseForgeActivity {
             "      section.editor-workspace { flex: 1 !important; width: 100% !important; max-width: 100% !important; overflow-y: auto !important; padding: 10px !important; }" +
             "      .header-grid, .meta-grid { grid-template-columns: 1fr !important; }" +
             "      .node-toolbar, .card-header { flex-wrap: wrap !important; gap: 8px !important; }" +
-            "      #selTelemetryAddVar { min-width: 0 !important; max-width: 100% !important; flex: 1 !important; }" +
+            "      #selDelegateAddReading, #selDelegateAddWriting { min-width: 0 !important; max-width: 100% !important; flex: 1 !important; }" +
             "      .section-tabs { overflow-x: auto !important; max-width: 100% !important; }" +
             "      #fnMobileNodeBar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; }" +
             "      #fnMobileNodeSelect { flex: 1; }" +
@@ -113,6 +113,7 @@ public class ScriptStudioActivity extends BaseForgeActivity {
             "        appState.defaultScript = name;" +
             "        appState.fileName = name;" +
             "        appState.model = parseFnScript(d.content);" +
+            "        appState.baselineModel = JSON.parse(JSON.stringify(appState.model));" +
             "        appState.selectedNodeIdx = Math.min(prevIdx, Math.max(0, appState.model.nodes.length - 1));" +
             "        appState.isDirty = false;" +
             "        renderAll(true);" +
@@ -122,7 +123,19 @@ public class ScriptStudioActivity extends BaseForgeActivity {
             "  window.__saveActiveDefaultScriptFromAndroid = async function(){" +
             "    try {" +
             "      const fileName = (appState.defaultScript && appState.defaultScript.trim()) ? appState.defaultScript.trim() : (appState.fileName || 'script.fn');" +
+            "      let oldModelForDiff = appState.baselineModel;" +
+            "      try {" +
+            "        const dlRes = await fetch('/api/files/scripts/download?name=' + encodeURIComponent(fileName), {cache:'no-store'});" +
+            "        if(dlRes.ok){" +
+            "          const prevText = await dlRes.text();" +
+            "          if(prevText && prevText.trim().length > 0 && typeof parseFnScript === 'function'){" +
+            "            oldModelForDiff = parseFnScript(prevText);" +
+            "          }" +
+            "        }" +
+            "      } catch(_){}" +
             "      const code = serializeFnScript(appState.model);" +
+            "      const newParsedModel = typeof parseFnScript === 'function' ? parseFnScript(code) : appState.model;" +
+            "      const detectedChanges = (typeof computeFnModelDiff === 'function' && oldModelForDiff) ? computeFnModelDiff(oldModelForDiff, newParsedModel) : [];" +
             "      const res = await fetch('/api/files/scripts/save', {" +
             "        method: 'POST'," +
             "        headers: {'Content-Type': 'application/json'}," +
@@ -135,9 +148,14 @@ public class ScriptStudioActivity extends BaseForgeActivity {
             "          headers: {'Content-Type': 'application/json'}," +
             "          body: JSON.stringify({ fileName: fileName })" +
             "        });" +
+            "        appState.model = newParsedModel;" +
+            "        appState.baselineModel = JSON.parse(JSON.stringify(newParsedModel));" +
             "        appState.isDirty = false;" +
             "        renderAll(false);" +
             "        if(typeof showToast === 'function') showToast('Saved ' + fileName);" +
+            "        if(detectedChanges.length > 0 && typeof window.openAauLiveDiffModal === 'function'){" +
+            "          window.openAauLiveDiffModal(detectedChanges);" +
+            "        }" +
             "      } else {" +
             "        if(typeof showToast === 'function') showToast(data.error || 'Failed to save script');" +
             "      }" +

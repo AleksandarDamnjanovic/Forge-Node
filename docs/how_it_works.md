@@ -13,4 +13,4 @@ There are multiple types of nodes, although at the moment only one type is imple
 
 - **SLAVE**; slave is just an node in the remote group that has no direct access to the AAU but communicates with it through BRIDGE-SHUNT channel.
 
-- **TELEMETRY**; a read-only node that periodically polls AAU every `epoh` seconds on its own MQTT topic using `TL_<nodeIndex>_<varName>` tokens and receives `RD_<nodeIndex>_<value>` responses for the variables listed in its `<list>` block.
+- **DELEGATE**; a node that periodically polls AAU every `epoh` seconds on its own MQTT topic using `TL_<nodeIndex>_<varName>` tokens and receives `RD_<nodeIndex>_<value>` responses for all variables listed in its `<reading>` and `<writing>` blocks, and can immediately write new type-checked values to variables listed in its `<writing>` block using `RI_<nodeIndex>_<varName>_<value>`.

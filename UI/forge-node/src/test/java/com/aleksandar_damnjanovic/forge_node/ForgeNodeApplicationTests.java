@@ -463,13 +463,16 @@ class ForgeNodeApplicationTests {
 				+ "    <programs>\n"
 				+ "    </programs>\n\n"
 				+ "}\n\n"
-				+ "12(\"Temperature control\", \"tempControl\", [TELEMETRY]){\n"
+				+ "12(\"Temperature control\", \"tempControl\", [DELEGATE]){\n"
 				+ "    <meta>\n"
 				+ "        epoh=3\n"
 				+ "    </meta>\n"
-				+ "    <list>\n"
+				+ "    <reading>\n"
 				+ "        $1$c1\n"
-				+ "    </list>\n"
+				+ "    </reading>\n"
+				+ "    <writing>\n"
+				+ "        int $1$c1\n"
+				+ "    </writing>\n"
 				+ "}";
 		String validScriptJson = validScript
 				.replace("\\", "\\\\")

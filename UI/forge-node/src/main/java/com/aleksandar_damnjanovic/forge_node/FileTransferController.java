@@ -14,6 +14,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,9 +22,11 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -228,7 +231,7 @@ public class FileTransferController {
     }
 
     private static final Pattern FN_HEADER_PATTERN = Pattern.compile(
-            "^\\s*([0-9]+)\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*\"([^\"]*)\"\\s*,\\s*\\[\\s*(MASTER|SLAVE|SHUNT|BRIDGE|TELEMETRY)\\s*\\]\\s*\\)\\s*$"
+            "^\\s*([0-9]+)\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*\"([^\"]*)\"\\s*,\\s*\\[\\s*(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE)\\s*\\]\\s*\\)\\s*$"
     );
 
     private static boolean hasTagPair(String block, String tag) {
@@ -294,12 +297,15 @@ public class FileTransferController {
                 return "Invalid .fn script: duplicate node index " + nodeId;
             }
             String role = m.group(4);
-            if ("TELEMETRY".equals(role)) {
+            if ("DELEGATE".equals(role)) {
                 if (!hasTagPair(unit, "meta")) {
-                    return "Invalid .fn script: TELEMETRY node #" + nodeId + " is missing <meta>...</meta>";
+                    return "Invalid .fn script: DELEGATE node #" + nodeId + " is missing <meta>...</meta>";
                 }
-                if (!hasTagPair(unit, "list")) {
-                    return "Invalid .fn script: TELEMETRY node #" + nodeId + " is missing <list>...</list>";
+                if (!hasTagPair(unit, "reading")) {
+                    return "Invalid .fn script: DELEGATE node #" + nodeId + " is missing <reading>...</reading>";
+                }
+                if (!hasTagPair(unit, "writing")) {
+                    return "Invalid .fn script: DELEGATE node #" + nodeId + " is missing <writing>...</writing>";
                 }
                 nodeCount++;
                 continue;
@@ -351,5 +357,279 @@ public class FileTransferController {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("ok", false, "error", e.getMessage()));
         }
+    }
+
+    private static final String PYTHON_AAU_LIVE_PUSH_SCRIPT = """
+import glob, json, os, ssl, sys, threading, time
+from pathlib import Path
+
+extra_site = (
+    glob.glob(os.path.expanduser("~/.local/lib/python*/site-packages"))
+    + glob.glob(os.path.expanduser("~/.var/app/*/data/python/lib/python*/site-packages"))
+)
+for p in extra_site:
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import paho.mqtt.client as mqttClient
+
+payload = json.loads(sys.stdin.read())
+root = Path(payload["projectRoot"])
+commands = payload.get("commands") or []
+
+def parse_kv_file(path):
+    out = {}
+    if not path.is_file():
+        return out
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip()
+        if len(v) >= 2 and v.startswith('"') and v.endswith('"'):
+            v = v[1:-1]
+        out[k] = v
+    return out
+
+def resolve_broker_config():
+    shared_ca = root / "SHARED" / "ca.crt"
+    candidates = []
+
+    # 1. AAU/configuration.conf
+    aau_cfg = parse_kv_file(root / "AAU" / "configuration.conf")
+    if aau_cfg.get("address") and aau_cfg.get("password"):
+        ca_raw = aau_cfg.get("certificate", "")
+        ca_path = (root / "AAU" / ca_raw).resolve() if ca_raw and not os.path.isabs(ca_raw) else Path(ca_raw) if ca_raw else shared_ca
+        if not ca_path.is_file() and shared_ca.is_file():
+            ca_path = shared_ca
+        candidates.append({
+            "host": aau_cfg.get("address", "127.0.0.1"),
+            "port": int(aau_cfg.get("port", "8883") or 8883),
+            "user": aau_cfg.get("user", "admin"),
+            "password": aau_cfg.get("password", ""),
+            "ca": str(ca_path),
+        })
+
+    # 2. mqtt-monitor/mqtt.conf
+    mon_cfg = parse_kv_file(root / "UI" / "forge-node" / "src" / "main" / "resources" / "static" / "mqtt-monitor" / "mqtt.conf")
+    if mon_cfg.get("ip") and mon_cfg.get("password"):
+        ca_raw = mon_cfg.get("ca_cert_path", "")
+        ca_path = Path(ca_raw) if ca_raw else shared_ca
+        if not ca_path.is_file() and shared_ca.is_file():
+            ca_path = shared_ca
+        candidates.append({
+            "host": mon_cfg.get("ip", "127.0.0.1"),
+            "port": int(mon_cfg.get("port", "8883") or 8883),
+            "user": mon_cfg.get("username", "admin"),
+            "password": mon_cfg.get("password", ""),
+            "ca": str(ca_path),
+        })
+
+    # 3. AU configuration
+    au_cfg = parse_kv_file(root / "AAU" / "script" / "au configuration" / "au-configuration.conf")
+    if au_cfg.get("address") and au_cfg.get("password"):
+        ca_raw = au_cfg.get("ca", "")
+        ca_path = (root / "AAU" / "script" / "au configuration" / ca_raw).resolve() if ca_raw and not os.path.isabs(ca_raw) else Path(ca_raw) if ca_raw else shared_ca
+        if not ca_path.is_file() and shared_ca.is_file():
+            ca_path = shared_ca
+        candidates.append({
+            "host": au_cfg.get("address", "127.0.0.1"),
+            "port": int(au_cfg.get("port", "8883") or 8883),
+            "user": au_cfg.get("user", "admin"),
+            "password": au_cfg.get("password", ""),
+            "ca": str(ca_path),
+        })
+
+    # 4. Local MQTT configuration (helpers/heplers)
+    for hdir in ("helpers", "heplers"):
+        l_cfg = parse_kv_file(root / hdir / "mqtt-configuration.conf")
+        users_raw = l_cfg.get("users", "").strip().lstrip("[").rstrip("]")
+        admin_pw = ""
+        for part in users_raw.split(","):
+            if "=" in part:
+                u, p = part.split("=", 1)
+                if u.strip() == "admin":
+                    admin_pw = p.strip()
+                    break
+        if admin_pw:
+            ca_raw = l_cfg.get("ca.crt", "")
+            ca_path = Path(ca_raw) if ca_raw else shared_ca
+            if not ca_path.is_file() and shared_ca.is_file():
+                ca_path = shared_ca
+            candidates.append({
+                "host": "127.0.0.1",
+                "port": int(l_cfg.get("port", "8883") or 8883),
+                "user": "admin",
+                "password": admin_pw,
+                "ca": str(ca_path),
+            })
+
+    return candidates
+
+candidates = resolve_broker_config()
+if not candidates:
+    print(json.dumps({"ok": False, "error": "No MQTT broker credentials configured (configure AAU, MQTT Monitor, or Local MQTT first)."}))
+    sys.exit(0)
+
+resp_event = threading.Event()
+latest_response = {"text": ""}
+conn_event = threading.Event()
+conn_rc = {"rc": -1}
+
+def on_connect(client, userdata, flags, rc):
+    conn_rc["rc"] = rc
+    if rc == 0:
+        client.subscribe("admin")
+    conn_event.set()
+
+def on_message(client, userdata, msg):
+    try:
+        txt = msg.payload.decode("utf-8", errors="replace").strip()
+        if txt.startswith("--response--") or txt == "--no result--" or txt == "--message not properly formated--":
+            latest_response["text"] = txt
+            resp_event.set()
+    except Exception:
+        pass
+
+connected_client = None
+last_err = ""
+for cfg in candidates:
+    if not os.path.isfile(cfg["ca"]):
+        last_err = f"CA certificate not found at {cfg['ca']}"
+        continue
+    try:
+        conn_event.clear()
+        conn_rc["rc"] = -1
+        client = mqttClient.Client()
+        client.on_connect = on_connect
+        client.on_message = on_message
+        ctx = ssl._create_unverified_context()
+        ctx.load_verify_locations(cafile=cfg["ca"])
+        client.tls_set_context(ctx)
+        client.tls_insecure_set(True)
+        client.username_pw_set(cfg["user"], cfg["password"])
+        client.connect(cfg["host"], cfg["port"], keepalive=15)
+        client.loop_start()
+        if conn_event.wait(3.0) and conn_rc["rc"] == 0:
+            connected_client = client
+            break
+        client.loop_stop()
+        client.disconnect()
+        last_err = f"Connection to {cfg['host']}:{cfg['port']} returned code {conn_rc['rc']}"
+    except Exception as e:
+        last_err = str(e)
+
+if connected_client is None:
+    print(json.dumps({"ok": False, "error": f"Could not connect to MQTT broker to reach AAU: {last_err}"}))
+    sys.exit(0)
+
+time.sleep(0.15)
+results = []
+applied_count = 0
+aau_responded = False
+
+for cmd in commands:
+    resp_event.clear()
+    latest_response["text"] = ""
+    connected_client.publish("admin", cmd)
+    got_reply = resp_event.wait(2.0)
+    raw_reply = latest_response["text"] if got_reply else ""
+    clean_reply = raw_reply.replace("--response--", "").replace("--end response--", "").strip()
+    if got_reply:
+        aau_responded = True
+    is_updated = ("UPDATED" in clean_reply)
+    if is_updated:
+        applied_count += 1
+    results.append({
+        "command": cmd,
+        "responded": got_reply,
+        "response": clean_reply if got_reply else "Published (no AAU reply within 2s)",
+        "updated": is_updated,
+    })
+
+connected_client.loop_stop()
+connected_client.disconnect()
+
+print(json.dumps({
+    "ok": True,
+    "totalCount": len(commands),
+    "appliedCount": applied_count,
+    "aauResponded": aau_responded,
+    "results": results,
+}))
+""";
+
+    @PostMapping("/scripts/apply-live-changes")
+    public ResponseEntity<Map<String, Object>> applyLiveChangesToAau(@RequestBody Map<String, Object> body) {
+        if (body == null || !(body.get("commands") instanceof List<?> rawList)) {
+            return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "A 'commands' array is required"));
+        }
+        List<String> commands = new ArrayList<>();
+        for (Object item : rawList) {
+            if (item != null) {
+                String cmd = String.valueOf(item).trim();
+                if (!cmd.isEmpty()) {
+                    commands.add(cmd);
+                }
+            }
+        }
+        if (commands.isEmpty()) {
+            return ResponseEntity.ok(Map.of(
+                    "ok", true,
+                    "totalCount", 0,
+                    "appliedCount", 0,
+                    "aauResponded", false,
+                    "results", List.of()
+            ));
+        }
+
+        try {
+            Path root = resolveProjectRoot();
+            ProcessBuilder pb = new ProcessBuilder("python3", "-c", PYTHON_AAU_LIVE_PUSH_SCRIPT);
+            pb.directory(root.toFile());
+            pb.redirectErrorStream(true);
+            Process proc = pb.start();
+
+            StringBuilder jsonIn = new StringBuilder();
+            jsonIn.append("{\"projectRoot\":\"").append(escapeJsonString(root.toString())).append("\",\"commands\":[");
+            for (int i = 0; i < commands.size(); i++) {
+                if (i > 0) jsonIn.append(",");
+                jsonIn.append("\"").append(escapeJsonString(commands.get(i))).append("\"");
+            }
+            jsonIn.append("]}");
+
+            try (OutputStream os = proc.getOutputStream()) {
+                os.write(jsonIn.toString().getBytes(StandardCharsets.UTF_8));
+                os.flush();
+            }
+
+            String out = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+            boolean finished = proc.waitFor(20, TimeUnit.SECONDS);
+            if (!finished) {
+                proc.destroyForcibly();
+                return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
+                        .body(Map.of("ok", false, "error", "Timed out while applying live changes to AAU"));
+            }
+
+            int lastBrace = out.lastIndexOf('{');
+            String jsonLine = lastBrace != -1 ? out.substring(lastBrace) : out;
+            @SuppressWarnings("unchecked")
+            Map<String, Object> parsed = new tools.jackson.databind.ObjectMapper().readValue(jsonLine, LinkedHashMap.class);
+            return ResponseEntity.ok(parsed);
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("ok", false, "error", "Failed to dispatch changes to AAU: " + e.getMessage()));
+        }
+    }
+
+    private static String escapeJsonString(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "\\r")
+                .replace("\t", "\\t");
     }
 }

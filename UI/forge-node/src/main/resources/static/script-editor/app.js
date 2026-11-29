@@ -7,6 +7,8 @@ const STORAGE_FILENAME_KEY = "forge_node_studio_filename_v1";
 
 let appState = {
   model: { nodes: [] },
+  baselineModel: null,
+  pendingLiveChanges: [],
   selectedNodeIdx: 0, // array index in model.nodes
   activeSectionTab: "all", // 'all' | 'variables' | 'sensors' | 'elements' | 'programs'
   fileName: "script.fn",
@@ -76,12 +78,14 @@ async function initApp() {
 
   appState.fileName = initialFileName;
   appState.model = parseFnScript(initialScript);
+  appState.baselineModel = JSON.parse(JSON.stringify(appState.model));
   appState.selectedNodeIdx = 0;
   appState.isDirty = false;
 
   bindTopbarEvents();
   bindCodePanelEvents();
   bindQuickVarModalEvents();
+  bindAauLiveDiffModalEvents();
   renderAll(true);
 }
 
@@ -149,8 +153,8 @@ function renderSidebarNodes() {
     const item = document.createElement("div");
     item.className = "node-item" + (idx === appState.selectedNodeIdx ? " active" : "");
     const metaRight =
-      node.type === "TELEMETRY"
-        ? `epoh: ${escapeHtml(node.meta?.epoh ?? 3)}s · ${(node.telemetryList || []).length} tracked`
+      node.type === "DELEGATE"
+        ? `epoh: ${escapeHtml(node.meta?.epoh ?? 3)}s · ${(node.delegateReading || []).length}r · ${(node.delegateWriting || []).length}w`
         : `${node.variables.length}v · ${node.sensors.length}s · ${node.elements.length}e · ${node.programs.length}p`;
     item.innerHTML = `
       <div class="node-item-top">
@@ -192,8 +196,8 @@ function renderTopology() {
         ? `↓ slaves: [${n.meta.slaves.map((s) => "#" + s).join(", ")}]`
         : "";
     const links =
-      n.type === "TELEMETRY"
-        ? `epoh=${n.meta?.epoh ?? 3}s  |  reads ${(n.telemetryList || []).length} variable(s) from AAU`
+      n.type === "DELEGATE"
+        ? `epoh=${n.meta?.epoh ?? 3}s  |  reading: ${(n.delegateReading || []).length} · writing: ${(n.delegateWriting || []).length}`
         : [masterPart, slavesPart].filter(Boolean).join("  |  ") || "Standalone / Direct AAU";
 
     row.innerHTML = `
@@ -250,8 +254,8 @@ function renderWorkspace() {
     </datalist>
   `;
 
-  const isTelemetry = node.type === "TELEMETRY";
-  const showSection = (sec) => !isTelemetry && (appState.activeSectionTab === "all" || appState.activeSectionTab === sec);
+  const isDelegate = node.type === "DELEGATE";
+  const showSection = (sec) => !isDelegate && (appState.activeSectionTab === "all" || appState.activeSectionTab === sec);
 
   elEditorWorkspace.innerHTML = `
     ${datalistHtml}
@@ -260,8 +264,8 @@ function renderWorkspace() {
     <div class="node-toolbar">
       <div class="section-tabs">
         ${
-          isTelemetry
-            ? `<button class="section-tab active" data-sec="all">Telemetry Configuration (&lt;meta&gt; &amp; &lt;list&gt;)</button>`
+          isDelegate
+            ? `<button class="section-tab active" data-sec="all">Delegate Configuration (&lt;meta&gt;, &lt;reading&gt; &amp; &lt;writing&gt;)</button>`
             : `
         <button class="section-tab ${appState.activeSectionTab === "all" ? "active" : ""}" data-sec="all">All Sections</button>
         <button class="section-tab ${appState.activeSectionTab === "variables" ? "active" : ""}" data-sec="variables">Variables (${node.variables.length})</button>
@@ -273,7 +277,7 @@ function renderWorkspace() {
       </div>
 
       <div style="display:flex;gap:8px;">
-        ${isTelemetry ? "" : `<button class="btn btn-sm btn-secondary" id="btnQuickAddVarModal">＋ Quick Variable</button>`}
+        ${isDelegate ? "" : `<button class="btn btn-sm btn-secondary" id="btnQuickAddVarModal">＋ Quick Variable</button>`}
         <button class="btn btn-sm btn-secondary" id="btnDuplicateNode">⧉ Duplicate Node</button>
         <button class="btn btn-sm btn-danger" id="btnDeleteNode">🗑 Delete Node</button>
       </div>
@@ -309,13 +313,13 @@ function renderWorkspace() {
               <option value="SHUNT" ${node.type === "SHUNT" ? "selected" : ""}>SHUNT</option>
               <option value="BRIDGE" ${node.type === "BRIDGE" ? "selected" : ""}>BRIDGE</option>
               <option value="SLAVE" ${node.type === "SLAVE" ? "selected" : ""}>SLAVE</option>
-              <option value="TELEMETRY" ${node.type === "TELEMETRY" ? "selected" : ""}>TELEMETRY</option>
+              <option value="DELEGATE" ${node.type === "DELEGATE" ? "selected" : ""}>DELEGATE</option>
             </select>
           </div>
         </div>
 
         ${
-          isTelemetry
+          isDelegate
             ? `
         <div class="meta-grid">
           <div class="field-group">
@@ -323,9 +327,9 @@ function renderWorkspace() {
             <input type="number" min="1" class="input input-mono input-sm" id="inpMetaEpoh" value="${escapeHtml(node.meta?.epoh ?? 3)}" placeholder="3" />
           </div>
           <div class="field-group" style="justify-content:center;">
-            <label class="field-label">Telemetry Polling Behavior</label>
+            <label class="field-label">Delegate Read &amp; Write Protocol</label>
             <div style="font-size:12px;color:var(--text-muted);line-height:1.45;">
-              Serialized as <code>&lt;meta&gt;epoh=${escapeHtml(node.meta?.epoh ?? 3)}&lt;/meta&gt;</code>. Every <strong>${escapeHtml(node.meta?.epoh ?? 3)}s</strong>, the telemetry node sends <code>TL_&lt;nodeIdx&gt;_&lt;varName&gt;</code> on topic <code>"${escapeHtml(node.topic)}"</code> and AAU responds with <code>RD_&lt;nodeIdx&gt;_&lt;value&gt;</code>.
+              Every <strong>${escapeHtml(node.meta?.epoh ?? 3)}s</strong>, the delegate node reads all <code>&lt;reading&gt;</code> and <code>&lt;writing&gt;</code> variables via <code>TL_&lt;nodeIdx&gt;_&lt;varName&gt;</code> → <code>RD_&lt;nodeIdx&gt;_&lt;value&gt;</code>. When a <code>&lt;writing&gt;</code> variable is modified on the delegate node, it immediately sends <code>RI_&lt;nodeIdx&gt;_&lt;varName&gt;_&lt;value&gt;</code>.
             </div>
           </div>
         </div>
@@ -358,7 +362,7 @@ function renderWorkspace() {
       </div>
     </div>
 
-    ${isTelemetry ? renderTelemetryListCardHtml(node) : ""}
+    ${isDelegate ? renderDelegateCardsHtml(node) : ""}
 
     <!-- VARIABLES SECTION -->
     ${showSection("variables") ? renderVariablesCardHtml(node) : ""}
@@ -376,10 +380,10 @@ function renderWorkspace() {
   bindWorkspaceEvents(node);
 }
 
-function collectAllReadableTelemetryVariables(telemetryNode) {
+function collectAllReadableDelegateVariables(delegateNode) {
   const result = [];
   for (const other of appState.model.nodes) {
-    if (other.index === telemetryNode.index || other.type === "TELEMETRY") continue;
+    if (other.index === delegateNode.index || other.type === "DELEGATE") continue;
     for (const v of other.variables || []) {
       const cleanVar = v.name.startsWith("$") ? v.name : `$${v.name}`;
       const ref = `$${other.index}${cleanVar}`;
@@ -399,12 +403,12 @@ function collectAllReadableTelemetryVariables(telemetryNode) {
   return result;
 }
 
-function buildTelemetryVarOptionsHtml(telemetryNode, selectedRef = null) {
+function buildDelegateVarOptionsHtml(delegateNode, selectedRef = null) {
   const groups = [];
   let foundSelected = false;
 
   for (const other of appState.model.nodes) {
-    if (other.index === telemetryNode.index || other.type === "TELEMETRY") continue;
+    if (other.index === delegateNode.index || other.type === "DELEGATE") continue;
     const vars = other.variables || [];
     if (vars.length === 0) continue;
     const opts = vars
@@ -430,15 +434,18 @@ function buildTelemetryVarOptionsHtml(telemetryNode, selectedRef = null) {
   return groups.join("");
 }
 
-function renderTelemetryListCardHtml(node) {
-  if (!Array.isArray(node.telemetryList)) {
-    node.telemetryList = [];
+function renderDelegateCardsHtml(node) {
+  if (!Array.isArray(node.delegateReading)) {
+    node.delegateReading = [];
   }
-  const readableVars = collectAllReadableTelemetryVariables(node);
+  if (!Array.isArray(node.delegateWriting)) {
+    node.delegateWriting = [];
+  }
+  const readableVars = collectAllReadableDelegateVariables(node);
   const readableMap = new Map(readableVars.map((item) => [item.ref, item]));
-  const pickerOptionsHtml = buildTelemetryVarOptionsHtml(node, null);
+  const pickerOptionsHtml = buildDelegateVarOptionsHtml(node, null);
 
-  const rowsHtml = node.telemetryList
+  const readingRowsHtml = node.delegateReading
     .map((ref, idx) => {
       const info = readableMap.get(ref);
       const parsed = String(ref ?? "").match(/^\$([0-9]+)\$([a-zA-Z0-9_]+)$/);
@@ -454,8 +461,8 @@ function renderTelemetryListCardHtml(node) {
         <tr>
           <td style="width:52px;font-family:var(--font-mono);color:var(--text-muted);">#${idx + 1}</td>
           <td style="min-width:220px;">
-            <select class="select select-sm input-mono telemetry-var-select" data-idx="${idx}">
-              ${buildTelemetryVarOptionsHtml(node, ref)}
+            <select class="select select-sm input-mono delegate-reading-select" data-idx="${idx}">
+              ${buildDelegateVarOptionsHtml(node, ref)}
             </select>
           </td>
           <td style="min-width:190px;font-size:12px;color:${info ? "var(--text-main)" : "var(--danger)"};">
@@ -465,7 +472,53 @@ function renderTelemetryListCardHtml(node) {
             <code>${escapeHtml(tlToken)}</code> → <code>${escapeHtml(rdToken)}</code>
           </td>
           <td style="width:44px;text-align:right;">
-            <button class="btn-icon danger telemetry-var-del" data-idx="${idx}" title="Remove from telemetry <list>">✕</button>
+            <button class="btn-icon danger delegate-reading-del" data-idx="${idx}" title="Remove from <reading>">✕</button>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  const writingRowsHtml = node.delegateWriting
+    .map((wItem, idx) => {
+      const ref = wItem?.ref || "";
+      const info = readableMap.get(ref);
+      const wType = wItem?.type || (info ? info.type : "string");
+      const parsed = String(ref ?? "").match(/^\$([0-9]+)\$([a-zA-Z0-9_]+)$/);
+      const targetNodeIdx = info ? info.nodeIndex : parsed ? parsed[1] : "?";
+      const rawVar = info ? info.rawVarName : parsed ? parsed[2] : "?";
+      const tlToken = `TL_${targetNodeIdx}_${rawVar}`;
+      const riToken = `RI_${targetNodeIdx}_${rawVar}_<val>`;
+      const metaLabel = info
+        ? `Node #${escapeHtml(info.nodeIndex)} (${escapeHtml(info.nodeName)}) · ${info.isGlobal ? "global" : "local"} ${escapeHtml(info.type)}`
+        : `Unresolved variable reference`;
+
+      return `
+        <tr>
+          <td style="width:52px;font-family:var(--font-mono);color:var(--text-muted);">#${idx + 1}</td>
+          <td style="width:110px;">
+            <select class="select select-sm input-mono delegate-writing-type-select type-select-${escapeHtml(wType)}" data-idx="${idx}">
+              <option value="int" ${wType === "int" ? "selected" : ""}>int</option>
+              <option value="float" ${wType === "float" ? "selected" : ""}>float</option>
+              <option value="string" ${wType === "string" ? "selected" : ""}>string</option>
+              <option value="array" ${wType === "array" ? "selected" : ""}>array</option>
+              <option value="fun" ${wType === "fun" ? "selected" : ""}>fun</option>
+            </select>
+          </td>
+          <td style="min-width:220px;">
+            <select class="select select-sm input-mono delegate-writing-select" data-idx="${idx}">
+              ${buildDelegateVarOptionsHtml(node, ref)}
+            </select>
+          </td>
+          <td style="min-width:170px;font-size:12px;color:${info ? "var(--text-main)" : "var(--danger)"};">
+            ${metaLabel}
+          </td>
+          <td style="min-width:240px;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">
+            <div>Poll: <code>${escapeHtml(tlToken)}</code></div>
+            <div>Write: <code>${escapeHtml(riToken)}</code></div>
+          </td>
+          <td style="width:44px;text-align:right;">
+            <button class="btn-icon danger delegate-writing-del" data-idx="${idx}" title="Remove from <writing>">✕</button>
           </td>
         </tr>
       `;
@@ -476,27 +529,27 @@ function renderTelemetryListCardHtml(node) {
     <div class="card">
       <div class="card-header">
         <div class="card-title-group">
-          <span class="card-tag">&lt;list&gt;</span>
-          <span class="card-title">Telemetry Variable List (${node.telemetryList.length})</span>
-          <span class="card-subtitle">Pick existing variables from other nodes to read from AAU</span>
+          <span class="card-tag">&lt;reading&gt;</span>
+          <span class="card-title">Delegate Reading Variables (${node.delegateReading.length})</span>
+          <span class="card-subtitle">Variables polled every <code>epoh</code> seconds from AAU (read-only)</span>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           ${
             readableVars.length === 0
               ? `<span style="font-size:12px;color:var(--warning);">Define variables on another node first to select them here.</span>`
               : `
-            <select class="select select-sm input-mono" id="selTelemetryAddVar" style="width:auto;min-width:240px;max-width:360px;">
+            <select class="select select-sm input-mono" id="selDelegateAddReading" style="width:auto;min-width:240px;max-width:360px;">
               ${pickerOptionsHtml}
             </select>
-            <button type="button" class="btn btn-xs btn-primary" id="btnAddTelemetryVar">＋ Add Variable to &lt;list&gt;</button>
+            <button type="button" class="btn btn-xs btn-primary" id="btnAddDelegateReading">＋ Add to &lt;reading&gt;</button>
           `
           }
         </div>
       </div>
       <div class="card-body">
         ${
-          node.telemetryList.length === 0
-            ? `<div class="empty-state">No variables in <code>&lt;list&gt;</code> yet. Choose an existing variable from the dropdown above and click <strong>"＋ Add Variable to &lt;list&gt;"</strong>.</div>`
+          node.delegateReading.length === 0
+            ? `<div class="empty-state">No variables in <code>&lt;reading&gt;</code> yet. Pick an existing variable above and click <strong>"＋ Add to &lt;reading&gt;"</strong>.</div>`
             : `
           <div class="items-table-wrap">
             <table class="items-table">
@@ -505,11 +558,56 @@ function renderTelemetryListCardHtml(node) {
                   <th style="width:52px;">Order</th>
                   <th style="width:280px;">Variable Reference (Existing Only)</th>
                   <th>Source Node &amp; Type</th>
-                  <th>MQTT Protocol Tokens</th>
+                  <th>MQTT Poll Tokens</th>
                   <th style="width:44px;"></th>
                 </tr>
               </thead>
-              <tbody>${rowsHtml}</tbody>
+              <tbody>${readingRowsHtml}</tbody>
+            </table>
+          </div>
+        `
+        }
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title-group">
+          <span class="card-tag">&lt;writing&gt;</span>
+          <span class="card-title">Delegate Writing Variables (${node.delegateWriting.length})</span>
+          <span class="card-subtitle">Typed variables (<code>&lt;type&gt; $&lt;node&gt;$&lt;var&gt;</code>) that this delegate node can both read every <code>epoh</code> and write immediately via <code>RI_</code></span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          ${
+            readableVars.length === 0
+              ? `<span style="font-size:12px;color:var(--warning);">Define variables on another node first to select them here.</span>`
+              : `
+            <select class="select select-sm input-mono" id="selDelegateAddWriting" style="width:auto;min-width:240px;max-width:360px;">
+              ${pickerOptionsHtml}
+            </select>
+            <button type="button" class="btn btn-xs btn-primary" id="btnAddDelegateWriting">＋ Add to &lt;writing&gt;</button>
+          `
+          }
+        </div>
+      </div>
+      <div class="card-body">
+        ${
+          node.delegateWriting.length === 0
+            ? `<div class="empty-state">No variables in <code>&lt;writing&gt;</code> yet. Pick an existing variable above and click <strong>"＋ Add to &lt;writing&gt;"</strong>.</div>`
+            : `
+          <div class="items-table-wrap">
+            <table class="items-table">
+              <thead>
+                <tr>
+                  <th style="width:52px;">Order</th>
+                  <th style="width:110px;">Data Type</th>
+                  <th style="width:260px;">Variable Reference (Existing Only)</th>
+                  <th>Source Node &amp; Type</th>
+                  <th>MQTT Poll &amp; Remote Instruction</th>
+                  <th style="width:44px;"></th>
+                </tr>
+              </thead>
+              <tbody>${writingRowsHtml}</tbody>
             </table>
           </div>
         `
@@ -1153,14 +1251,15 @@ function bindWorkspaceEvents(node) {
     selNodeType.addEventListener("change", (e) => {
       node.type = e.target.value;
       if (node.type !== "MASTER") node.hasMetaBlock = true;
-      if (node.type === "TELEMETRY") {
+      if (node.type === "DELEGATE") {
         if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3 };
         if (!node.meta.epoh || node.meta.epoh <= 0) node.meta.epoh = 3;
-        if (!Array.isArray(node.telemetryList)) node.telemetryList = [];
-        if (node.telemetryList.length === 0) {
-          const available = collectAllReadableTelemetryVariables(node);
+        if (!Array.isArray(node.delegateReading)) node.delegateReading = [];
+        if (!Array.isArray(node.delegateWriting)) node.delegateWriting = [];
+        if (node.delegateReading.length === 0) {
+          const available = collectAllReadableDelegateVariables(node);
           if (available.length > 0) {
-            node.telemetryList.push(available[0].ref);
+            node.delegateReading.push(available[0].ref);
           }
         }
       }
@@ -1179,43 +1278,102 @@ function bindWorkspaceEvents(node) {
     });
   }
 
-  const btnAddTelemetryVar = document.getElementById("btnAddTelemetryVar");
-  if (btnAddTelemetryVar) {
-    btnAddTelemetryVar.addEventListener("click", () => {
-      const picker = document.getElementById("selTelemetryAddVar");
+  const btnAddDelegateReading = document.getElementById("btnAddDelegateReading");
+  if (btnAddDelegateReading) {
+    btnAddDelegateReading.addEventListener("click", () => {
+      const picker = document.getElementById("selDelegateAddReading");
       if (!picker || !picker.value) return;
-      if (!Array.isArray(node.telemetryList)) node.telemetryList = [];
-      if (node.telemetryList.includes(picker.value)) {
-        showToast(`${picker.value} is already in <list>`);
+      if (!Array.isArray(node.delegateReading)) node.delegateReading = [];
+      if (node.delegateReading.includes(picker.value)) {
+        showToast(`${picker.value} is already in <reading>`);
         return;
       }
-      node.telemetryList.push(picker.value);
+      node.delegateReading.push(picker.value);
       markDirtyAndSync();
-      showToast(`Added ${picker.value} to telemetry <list>`);
+      showToast(`Added ${picker.value} to <reading>`);
     });
   }
 
-  document.querySelectorAll(".telemetry-var-select").forEach((sel) => {
+  document.querySelectorAll(".delegate-reading-select").forEach((sel) => {
     sel.addEventListener("change", (e) => {
       const idx = parseInt(e.target.dataset.idx, 10);
       const newVal = e.target.value;
-      if (!Array.isArray(node.telemetryList)) node.telemetryList = [];
-      const dupIdx = node.telemetryList.indexOf(newVal);
+      if (!Array.isArray(node.delegateReading)) node.delegateReading = [];
+      const dupIdx = node.delegateReading.indexOf(newVal);
       if (dupIdx !== -1 && dupIdx !== idx) {
-        showToast(`${newVal} is already in <list>`);
+        showToast(`${newVal} is already in <reading>`);
         renderWorkspace();
         return;
       }
-      node.telemetryList[idx] = newVal;
+      node.delegateReading[idx] = newVal;
       markDirtyAndSync();
     });
   });
 
-  document.querySelectorAll(".telemetry-var-del").forEach((btn) => {
+  document.querySelectorAll(".delegate-reading-del").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       const idx = parseInt(e.currentTarget.dataset.idx, 10);
-      if (Array.isArray(node.telemetryList)) {
-        node.telemetryList.splice(idx, 1);
+      if (Array.isArray(node.delegateReading)) {
+        node.delegateReading.splice(idx, 1);
+        markDirtyAndSync();
+      }
+    });
+  });
+
+  const btnAddDelegateWriting = document.getElementById("btnAddDelegateWriting");
+  if (btnAddDelegateWriting) {
+    btnAddDelegateWriting.addEventListener("click", () => {
+      const picker = document.getElementById("selDelegateAddWriting");
+      if (!picker || !picker.value) return;
+      if (!Array.isArray(node.delegateWriting)) node.delegateWriting = [];
+      if (node.delegateWriting.some((w) => w.ref === picker.value)) {
+        showToast(`${picker.value} is already in <writing>`);
+        return;
+      }
+      const readableVars = collectAllReadableDelegateVariables(node);
+      const info = readableVars.find((v) => v.ref === picker.value);
+      const inferredType = info ? info.type : "string";
+      node.delegateWriting.push({ type: inferredType, ref: picker.value });
+      markDirtyAndSync();
+      showToast(`Added ${inferredType} ${picker.value} to <writing>`);
+    });
+  }
+
+  document.querySelectorAll(".delegate-writing-type-select").forEach((sel) => {
+    sel.addEventListener("change", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (!Array.isArray(node.delegateWriting) || !node.delegateWriting[idx]) return;
+      node.delegateWriting[idx].type = e.target.value;
+      markDirtyAndSync();
+    });
+  });
+
+  document.querySelectorAll(".delegate-writing-select").forEach((sel) => {
+    sel.addEventListener("change", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      const newVal = e.target.value;
+      if (!Array.isArray(node.delegateWriting)) node.delegateWriting = [];
+      const dupIdx = node.delegateWriting.findIndex((w) => w.ref === newVal);
+      if (dupIdx !== -1 && dupIdx !== idx) {
+        showToast(`${newVal} is already in <writing>`);
+        renderWorkspace();
+        return;
+      }
+      const readableVars = collectAllReadableDelegateVariables(node);
+      const info = readableVars.find((v) => v.ref === newVal);
+      node.delegateWriting[idx] = {
+        type: info ? info.type : node.delegateWriting[idx]?.type || "string",
+        ref: newVal,
+      };
+      markDirtyAndSync();
+    });
+  });
+
+  document.querySelectorAll(".delegate-writing-del").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      const idx = parseInt(e.currentTarget.dataset.idx, 10);
+      if (Array.isArray(node.delegateWriting)) {
+        node.delegateWriting.splice(idx, 1);
         markDirtyAndSync();
       }
     });
@@ -2361,6 +2519,7 @@ function bindTopbarEvents() {
     appState.fileHandle = null;
     appState.model = { nodes: [] };
     addNewNode();
+    appState.baselineModel = JSON.parse(JSON.stringify(appState.model));
     appState.isDirty = false;
     renderAll(true);
     showToast("Started a fresh .fn script");
@@ -2370,6 +2529,7 @@ function bindTopbarEvents() {
     appState.fileName = "script.fn";
     appState.fileHandle = null;
     appState.model = parseFnScript(SAMPLE_FN_SCRIPT);
+    appState.baselineModel = JSON.parse(JSON.stringify(appState.model));
     appState.selectedNodeIdx = 0;
     appState.isDirty = false;
     renderAll(true);
@@ -2384,6 +2544,7 @@ function bindTopbarEvents() {
     appState.fileHandle = fileHandle;
     appState.fileName = fileName;
     appState.model = parseFnScript(text);
+    appState.baselineModel = JSON.parse(JSON.stringify(appState.model));
     appState.selectedNodeIdx = 0;
     appState.isDirty = false;
     renderAll(true);
@@ -2565,6 +2726,25 @@ function bindTopbarEvents() {
       ? elCodeTextarea.value
       : serializeFnScript(appState.model);
     try {
+      let oldModelForDiff = appState.baselineModel;
+      try {
+        const dlRes = await fetch(`/api/files/scripts/download?name=${encodeURIComponent(fileName)}`, {
+          cache: "no-store",
+        });
+        if (dlRes.ok) {
+          const prevDiskText = await dlRes.text();
+          if (prevDiskText && prevDiskText.trim().length > 0) {
+            oldModelForDiff = parseFnScript(prevDiskText);
+          }
+        }
+      } catch (_) {}
+
+      const newParsedModel = parseFnScript(code);
+      const detectedChanges =
+        typeof computeFnModelDiff === "function" && oldModelForDiff
+          ? computeFnModelDiff(oldModelForDiff, newParsedModel)
+          : [];
+
       const res = await fetch("/api/files/scripts/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2576,7 +2756,8 @@ function bindTopbarEvents() {
       }
       const savedName = data.fileName || fileName;
       appState.fileName = savedName;
-      appState.model = parseFnScript(code);
+      appState.model = newParsedModel;
+      appState.baselineModel = JSON.parse(JSON.stringify(newParsedModel));
       appState.isDirty = false;
       const shouldSetDefault = chkSaveScriptDefault && chkSaveScriptDefault.checked;
       if (shouldSetDefault) {
@@ -2591,6 +2772,9 @@ function bindTopbarEvents() {
           ? `Saved ${savedName} to AAU/script/ and set as default`
           : `Saved ${savedName} to AAU/script/`
       );
+      if (detectedChanges.length > 0) {
+        openAauLiveDiffModal(detectedChanges);
+      }
     } catch (err) {
       showToast(err.message || "Failed to save script");
     }
@@ -2836,6 +3020,94 @@ function openQuickVarModal() {
   modal.classList.remove("hidden");
   document.getElementById("qvName").focus();
 }
+
+function openAauLiveDiffModal(changes) {
+  const modal = document.getElementById("aauLiveDiffModal");
+  const countLbl = document.getElementById("aauLiveDiffCountLabel");
+  const listEl = document.getElementById("aauLiveDiffList");
+  const btnConfirm = document.getElementById("btnConfirmAauLiveDiff");
+  if (!modal || !listEl || !Array.isArray(changes) || changes.length === 0) return;
+
+  appState.pendingLiveChanges = changes;
+  if (countLbl) {
+    countLbl.textContent = `${changes.length} change${changes.length === 1 ? "" : "s"}`;
+  }
+  if (btnConfirm) {
+    btnConfirm.disabled = false;
+    btnConfirm.textContent = `⚡ Write ${changes.length} Change${changes.length === 1 ? "" : "s"} to AAU Now`;
+  }
+
+  listEl.innerHTML = changes
+    .map(
+      (c, i) => `
+      <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:4px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span style="font-size:12px;font-weight:600;color:var(--text-main);">${i + 1}. ${escapeHtml(c.summary)}</span>
+          <span class="node-idx-badge">${escapeHtml(c.category)}</span>
+        </div>
+        <div style="font-family:var(--font-mono);font-size:11px;color:var(--primary);word-break:break-all;">
+          admin → <code>${escapeHtml(c.command)}</code>
+        </div>
+      </div>
+    `
+    )
+    .join("");
+
+  modal.classList.remove("hidden");
+}
+
+function bindAauLiveDiffModalEvents() {
+  const modal = document.getElementById("aauLiveDiffModal");
+  if (!modal) return;
+  const close = () => {
+    modal.classList.add("hidden");
+    appState.pendingLiveChanges = [];
+  };
+
+  const btnClose = document.getElementById("btnCloseAauLiveDiff");
+  const btnSkip = document.getElementById("btnSkipAauLiveDiff");
+  const btnConfirm = document.getElementById("btnConfirmAauLiveDiff");
+
+  if (btnClose) btnClose.addEventListener("click", close);
+  if (btnSkip) btnSkip.addEventListener("click", close);
+
+  if (btnConfirm) {
+    btnConfirm.addEventListener("click", async () => {
+      const changes = appState.pendingLiveChanges || [];
+      if (changes.length === 0) {
+        close();
+        return;
+      }
+      btnConfirm.disabled = true;
+      btnConfirm.textContent = "⏳ Writing to AAU…";
+      try {
+        const res = await fetch("/api/files/scripts/apply-live-changes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            commands: changes.map((c) => c.command),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || "Failed to send changes to AAU");
+        }
+        close();
+        if (data.aauResponded) {
+          showToast(`⚡ Applied ${data.appliedCount}/${data.totalCount} change(s) live to running AAU!`);
+        } else {
+          showToast(`Published ${data.totalCount} change(s) to admin topic (AAU did not reply within 2s)`);
+        }
+      } catch (err) {
+        btnConfirm.disabled = false;
+        btnConfirm.textContent = `⚡ Write ${changes.length} Change${changes.length === 1 ? "" : "s"} to AAU Now`;
+        showToast(err.message || "Error writing changes to AAU");
+      }
+    });
+  }
+}
+
+window.openAauLiveDiffModal = openAauLiveDiffModal;
 
 // Start
 initApp();

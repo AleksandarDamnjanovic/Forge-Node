@@ -56,7 +56,7 @@ def writeNode(index, text):
     NODES = content.split("}")
     newContent = ""
     for i in range(0, NODES.__len__()):
-        if not (NODES[i].__contains__("MASTER")) and not (NODES[i].__contains__("SLAVE")) and not (NODES[i].__contains__("SHUNT")) and not (NODES[i].__contains__("BRIDGE")) and not (NODES[i].__contains__("TELEMETRY")):
+        if not (NODES[i].__contains__("MASTER")) and not (NODES[i].__contains__("SLAVE")) and not (NODES[i].__contains__("SHUNT")) and not (NODES[i].__contains__("BRIDGE")) and not (NODES[i].__contains__("DELEGATE")):
             continue
         und = int(re.search("[0-9]+", NODES[i])[0])
         if und == int(index):
@@ -313,26 +313,26 @@ def writeVar(index, varName, varValue):
     else:
         return "ERROR"
 
-# 📎 updates epoh on a TELEMETRY node
-def setTelemetryEpoh(index, epoh):
+# 📎 updates epoh on a DELEGATE node
+def setDelegateEpoh(index, epoh):
     try:
         n = support.factory.getNodeByIndex(int(index))
-        if n == None or n.getType() != "TELEMETRY":
+        if n == None or n.getType() != "DELEGATE":
             return "ERROR"
         epVal = int(epoh)
         if epVal <= 0:
             return "ERROR"
-        n.setTelemetryEpoh(epVal)
+        n.setDelegateEpoh(epVal)
         return "UPDATED"
     except Exception as e:
-        logit(f"Error in setTelemetryEpoh on node {index}: {e}", 2)
+        logit(f"Error in setDelegateEpoh on node {index}: {e}", 2)
         return "ERROR"
 
-# 📎 adds a variable reference ($<nodeIdx>$<varName>) to a TELEMETRY node's <list>
-def addTelemetryVariable(index, varRef):
+# 📎 adds a variable reference ($<nodeIdx>$<varName>) to a DELEGATE node's <reading>
+def addDelegateReading(index, varRef):
     try:
         n = support.factory.getNodeByIndex(int(index))
-        if n == None or n.getType() != "TELEMETRY":
+        if n == None or n.getType() != "DELEGATE":
             return "ERROR"
         varRef = str(varRef).strip()
         m = re.match(r"^\$([0-9]+)\$([a-zA-Z0-9_]+)$", varRef)
@@ -343,23 +343,147 @@ def addTelemetryVariable(index, varRef):
         targetNode = support.factory.getNodeByIndex(targetIdx)
         if targetNode == None or targetNode.getVariable(targetVar) == None:
             return "ERROR"
-        if n.addTelemetryVariable(varRef):
+        if n.addDelegateReading(varRef):
             return "UPDATED"
         return "ERROR"
     except Exception as e:
-        logit(f"Error in addTelemetryVariable on node {index}: {e}", 2)
+        logit(f"Error in addDelegateReading on node {index}: {e}", 2)
         return "ERROR"
 
-# 📎 removes a variable reference ($<nodeIdx>$<varName>) from a TELEMETRY node's <list>
-def removeTelemetryVariable(index, varRef):
+# 📎 removes a variable reference ($<nodeIdx>$<varName>) from a DELEGATE node's <reading>
+def removeDelegateReading(index, varRef):
     try:
         n = support.factory.getNodeByIndex(int(index))
-        if n == None or n.getType() != "TELEMETRY":
+        if n == None or n.getType() != "DELEGATE":
             return "ERROR"
         varRef = str(varRef).strip()
-        if n.removeTelemetryVariable(varRef):
+        if n.removeDelegateReading(varRef):
             return "UPDATED"
         return "ERROR"
     except Exception as e:
-        logit(f"Error in removeTelemetryVariable on node {index}: {e}", 2)
+        logit(f"Error in removeDelegateReading on node {index}: {e}", 2)
+        return "ERROR"
+
+# 📎 adds a typed variable reference (varType, $<nodeIdx>$<varName>) to a DELEGATE node's <writing>
+def addDelegateWriting(index, varType, varRef):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None or n.getType() != "DELEGATE":
+            return "ERROR"
+        varType = str(varType).strip()
+        varRef = str(varRef).strip()
+        if varType not in ("int", "float", "string", "array", "fun"):
+            return "ERROR"
+        m = re.match(r"^\$([0-9]+)\$([a-zA-Z0-9_]+)$", varRef)
+        if not m:
+            return "ERROR"
+        targetIdx = int(m.group(1))
+        targetVar = f"${m.group(2)}"
+        targetNode = support.factory.getNodeByIndex(targetIdx)
+        if targetNode == None or targetNode.getVariable(targetVar) == None:
+            return "ERROR"
+        if n.addDelegateWriting(varType, varRef):
+            return "UPDATED"
+        return "ERROR"
+    except Exception as e:
+        logit(f"Error in addDelegateWriting on node {index}: {e}", 2)
+        return "ERROR"
+
+# 📎 removes a variable reference ($<nodeIdx>$<varName>) from a DELEGATE node's <writing>
+def removeDelegateWriting(index, varRef):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None or n.getType() != "DELEGATE":
+            return "ERROR"
+        varRef = str(varRef).strip()
+        if n.removeDelegateWriting(varRef):
+            return "UPDATED"
+        return "ERROR"
+    except Exception as e:
+        logit(f"Error in removeDelegateWriting on node {index}: {e}", 2)
+        return "ERROR"
+
+def addSensor(index, name, hwIndex, epoh, readings):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None:
+            return "ERROR"
+        epVal = None if str(epoh).strip() == "" or str(epoh).strip().upper() == "NULL" else str(epoh).strip()
+        sen = sensor(str(name), int(hwIndex), epVal, str(readings).strip())
+        return "UPDATED" if n.addSensor(sen) else "ERROR"
+    except Exception as e:
+        logit(f"Error in addSensor on node {index}: {e}", 2)
+        return "ERROR"
+
+def removeSensor(index, name):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None:
+            return "ERROR"
+        return "UPDATED" if n.removeSensorByName(str(name)) else "ERROR"
+    except Exception as e:
+        logit(f"Error in removeSensor on node {index}: {e}", 2)
+        return "ERROR"
+
+def addSwitch(index, name, hwIndex, valueVar, forceVar):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None:
+            return "ERROR"
+        sw = switch(str(name), int(hwIndex), str(valueVar).strip(), str(forceVar).strip())
+        return "UPDATED" if n.addElementSwitch(sw) else "ERROR"
+    except Exception as e:
+        logit(f"Error in addSwitch on node {index}: {e}", 2)
+        return "ERROR"
+
+def removeSwitch(index, name):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None:
+            return "ERROR"
+        return "UPDATED" if n.removeSwitchByName(str(name)) else "ERROR"
+    except Exception as e:
+        logit(f"Error in removeSwitch on node {index}: {e}", 2)
+        return "ERROR"
+
+def addTrigger(index, name, hwIndex, valueVar, forceVar):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None:
+            return "ERROR"
+        tr = trigger(str(name), int(hwIndex), str(valueVar).strip(), str(forceVar).strip())
+        return "UPDATED" if n.addElementTrigger(tr) else "ERROR"
+    except Exception as e:
+        logit(f"Error in addTrigger on node {index}: {e}", 2)
+        return "ERROR"
+
+def removeTrigger(index, name):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None:
+            return "ERROR"
+        return "UPDATED" if n.removeTriggerByName(str(name)) else "ERROR"
+    except Exception as e:
+        logit(f"Error in removeTrigger on node {index}: {e}", 2)
+        return "ERROR"
+
+def addList(index, name, hwIndex, listValuesVar, listNamesVar, stateVar, forceVar):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None:
+            return "ERROR"
+        el = elList(str(name), int(hwIndex), str(listValuesVar).strip(), str(listNamesVar).strip(), str(stateVar).strip(), str(forceVar).strip())
+        return "UPDATED" if n.addElementList(el) else "ERROR"
+    except Exception as e:
+        logit(f"Error in addList on node {index}: {e}", 2)
+        return "ERROR"
+
+def removeList(index, name):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None:
+            return "ERROR"
+        return "UPDATED" if n.removeListByName(str(name)) else "ERROR"
+    except Exception as e:
+        logit(f"Error in removeList on node {index}: {e}", 2)
         return "ERROR"

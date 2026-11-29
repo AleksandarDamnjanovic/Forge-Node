@@ -78,14 +78,23 @@ List of available AU commands:
     1. node index
 20. **read-meta** reads `<meta>` section from the node
     1. node index
-21. **read-list** reads `<list>` section of tracked variables from a `TELEMETRY` node
+21. **read-reading** reads `<reading>` section of tracked variables from a `DELEGATE` node
     1. node index
-22. **set-telemetry-epoh** sets reading `epoh` (in seconds) on a `TELEMETRY` node
-    1. telemetry node index
+22. **read-writing** reads `<writing>` section of writable typed variables from a `DELEGATE` node
+    1. node index
+23. **set-delegate-epoh** sets reading `epoh` (in seconds) on a `DELEGATE` node
+    1. delegate node index
     2. epoh in seconds
-23. **add-telemetry-variable** adds an existing variable reference (`$<nodeIdx>$<varName>`) to a `TELEMETRY` node's `<list>`
-    1. telemetry node index
+24. **add-delegate-reading** adds an existing variable reference (`$<nodeIdx>$<varName>`) to a `DELEGATE` node's `<reading>`
+    1. delegate node index
     2. variable reference (e.g. `$2$eff1`)
-24. **remove-telemetry-variable** removes a variable reference (`$<nodeIdx>$<varName>`) from a `TELEMETRY` node's `<list>`
-    1. telemetry node index
+25. **remove-delegate-reading** removes a variable reference (`$<nodeIdx>$<varName>`) from a `DELEGATE` node's `<reading>`
+    1. delegate node index
     2. variable reference (e.g. `$2$eff1`)
+26. **add-delegate-writing** adds a writable variable (`<varType> $<nodeIdx>$<varName>`) to a `DELEGATE` node's `<writing>`
+    1. delegate node index
+    2. variable type (`int`, `float`, `string`, `array`, `fun`)
+    3. variable reference (e.g. `$3$arf`)
+27. **remove-delegate-writing** removes a writable variable reference (`$<nodeIdx>$<varName>`) from a `DELEGATE` node's `<writing>`
+    1. delegate node index
+    2. variable reference (e.g. `$3$arf`)

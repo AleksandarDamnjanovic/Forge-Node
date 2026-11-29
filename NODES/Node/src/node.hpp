@@ -17,7 +17,7 @@
 #define NODE_SLAVE       1
 #define NODE_SHUNT       2
 #define NODE_BRIDGE      3
-#define NODE_TELEMETRY   4
+#define NODE_DELEGATE    4
 
 #define NODE_FINGERPRINT         ""
 #define NODE_WLAN_SSID           ""

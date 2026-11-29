@@ -15,11 +15,14 @@
 
 }
 
-12("Temperature control", "tempControl", [TELEMETRY]){
+12("Temperature control", "tempControl", [DELEGATE]){
     <meta>
         epoh=3
     </meta>
-    <list>
+    <reading>
         $1$c1
-    </list>
+    </reading>
+    <writing>
+        int $1$c1
+    </writing>
 }

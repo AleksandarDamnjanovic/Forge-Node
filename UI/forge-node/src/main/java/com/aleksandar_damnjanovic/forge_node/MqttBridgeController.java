@@ -521,7 +521,7 @@ public class MqttBridgeController {
 			return topics;
 		}
 		for (String unit : scriptText.split("}")) {
-			if (!unit.contains("MASTER") && !unit.contains("SLAVE") && !unit.contains("SHUNT") && !unit.contains("BRIDGE") && !unit.contains("TELEMETRY")) {
+			if (!unit.contains("MASTER") && !unit.contains("SLAVE") && !unit.contains("SHUNT") && !unit.contains("BRIDGE") && !unit.contains("DELEGATE")) {
 				continue;
 			}
 			int closeParen = unit.indexOf(')');

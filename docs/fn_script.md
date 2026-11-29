@@ -4,22 +4,28 @@
 As is said in previous paragraph, AAU functionalities are based on script that is called .fn script, and understanding of how this script works in necessary for agent to be able to operate with the entire system.
 First of all, scrip is divided in nodes. Every node starts with header, than { opening swirly brackets, than variable section that is contained in between opening <variables> and closing </variables> tags, than sensors section that is contained in between opening <sensors> and closing </sensors> tags, than elements section that is contained in between opening <elements> and closing </elements> tag and finally programs section that is contained in between opening <programs> and closing </programs> tag. After closing programs tag, must be closing \} bracket in order to signalize the end of node.
 ### Header
-Header always starts with node index and then ( opening bracket, than in the form of argument wrapped with quotation marks is name of the node in human readable form, comma in between the arguments, than another argument also wrapped in quotation marks is name of the node that is going to be used for machine communication(this name can't contain empty spaces or special signs), comma again and at the end of header must be enclosed with angle brackets, a type of node(possible values are MASTER, SLAVE, SHUNT, BRIDGE and TELEMETRY)
+Header always starts with node index and then ( opening bracket, than in the form of argument wrapped with quotation marks is name of the node in human readable form, comma in between the arguments, than another argument also wrapped in quotation marks is name of the node that is going to be used for machine communication(this name can't contain empty spaces or special signs), comma again and at the end of header must be enclosed with angle brackets, a type of node(possible values are MASTER, SLAVE, SHUNT, BRIDGE and DELEGATE)
 EXAMPLE: `1("First floor", "1f", [MASTER])` so if user asks of agent to do something on the first floor by using Forge Node, agent should know that order is about this node.
 As you can see, the first argument in the header is there to help agent to determine what node should be affected by command.
 
-### Telemetry Nodes (`[TELEMETRY]`)
-A `TELEMETRY` node is a specialized read-only node that serves solely to read variable values from AAU every `epoh` seconds. Instead of `<variables>`, `<sensors>`, `<elements>`, and `<programs>`, a `TELEMETRY` node contains `<meta>` (which defines `epoh=<seconds>`) and `<list>` (which holds a newline-separated list of existing variable references from other nodes in `$<nodeIndex>$<varName>` format). All variables (both local and global) from other nodes in the script can be referenced in `<list>`.
+### Delegate Nodes (`[DELEGATE]`)
+A `DELEGATE` node is a specialized node that reads variable values from AAU every `epoh` seconds and has delegated permission to write to specific variables on AAU. Instead of `<variables>`, `<sensors>`, `<elements>`, and `<programs>`, a `DELEGATE` node contains:
+- `<meta>`: defines `epoh=<seconds>` (reading interval in seconds).
+- `<reading>`: holds a newline-separated list of existing variable references from other nodes in `$<nodeIndex>$<varName>` format to be read from AAU.
+- `<writing>`: holds a newline-separated list of `<type> $<nodeIndex>$<varName>` entries (e.g. `string $3$arf`) that this delegate node has permission to write to. The data type (`int`, `float`, `string`, `array`, `fun`) provides type validation over what values the user can input. Every variable listed in `<writing>` is **also** read on every `epoh`, just like the variables in `<reading>`.
 
-Example of a `TELEMETRY` node:
+Example of a `DELEGATE` node:
 ```
-12("Temperature control", "tempControl", [TELEMETRY]){
+12("Temperature control", "tempControl", [DELEGATE]){
     <meta>
         epoh=3
     </meta>
-    <list>
+    <reading>
         $2$eff1
-    </list>
+    </reading>
+    <writing>
+        string $3$arf
+    </writing>
 }
 ```
 ### Variables

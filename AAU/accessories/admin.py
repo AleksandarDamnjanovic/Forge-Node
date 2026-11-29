@@ -95,58 +95,100 @@ def processAdmin(text):
                     logit(f"index {ind} received by querry, is out of limits", 2)
                     message = "--no result--"
 
-        # 📎 returns entire <list> section from a TELEMETRY node by providing the node index
-        elif text.__contains__("readList("):
+        # 📎 returns entire <reading> section from a DELEGATE node by providing the node index
+        elif text.__contains__("readReading("):
             ind = re.findall(r"[0-9]+", text)
             if ind:
                 ind = int(ind[0])
                 if support.factory.getNodeByIndex(ind) != None:
-                    message = support.factory.readList(ind)
+                    message = support.factory.readReading(ind)
                 else:
                     logit(f"index {ind} received by querry, is out of limits", 2)
                     message = "--no result--"
 
-        # 📎 sets epoh on a TELEMETRY node
-        elif text.__contains__("setTelemetryEpoh"):
+        # 📎 returns entire <writing> section from a DELEGATE node by providing the node index
+        elif text.__contains__("readWriting("):
+            ind = re.findall(r"[0-9]+", text)
+            if ind:
+                ind = int(ind[0])
+                if support.factory.getNodeByIndex(ind) != None:
+                    message = support.factory.readWriting(ind)
+                else:
+                    logit(f"index {ind} received by querry, is out of limits", 2)
+                    message = "--no result--"
+
+        # 📎 sets epoh on a DELEGATE node
+        elif text.__contains__("setDelegateEpoh"):
             tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\-\_\+]+")
             if tokens.__len__() != 3:
-                logit(f"received message {text} in function setTelemetryEpoh, not properly formated", 2)
+                logit(f"received message {text} in function setDelegateEpoh, not properly formated", 2)
                 message = "--message not properly formated--"
                 return message
             ind = int(tokens[1])
             epoh = tokens[2]
             if support.factory.getNodeByIndex(ind) != None:
-                message = script.setTelemetryEpoh(ind, epoh)
+                message = script.setDelegateEpoh(ind, epoh)
             else:
                 logit(f"index {ind} received by querry, is out of limits", 2)
                 message = "--no result--"
 
-        # 📎 adds a variable reference ($<nodeIdx>$<varName>) to a TELEMETRY node's <list>
-        elif text.__contains__("addTelemetryVariable"):
+        # 📎 adds a variable reference ($<nodeIdx>$<varName>) to a DELEGATE node's <reading>
+        elif text.__contains__("addDelegateReading"):
             tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\-\_\+]+")
             if tokens.__len__() != 3:
-                logit(f"received message {text} in function addTelemetryVariable, not properly formated", 2)
+                logit(f"received message {text} in function addDelegateReading, not properly formated", 2)
                 message = "--message not properly formated--"
                 return message
             ind = int(tokens[1])
             varRef = tokens[2]
             if support.factory.getNodeByIndex(ind) != None:
-                message = script.addTelemetryVariable(ind, varRef)
+                message = script.addDelegateReading(ind, varRef)
             else:
                 logit(f"index {ind} received by querry, is out of limits", 2)
                 message = "--no result--"
 
-        # 📎 removes a variable reference ($<nodeIdx>$<varName>) from a TELEMETRY node's <list>
-        elif text.__contains__("removeTelemetryVariable"):
+        # 📎 removes a variable reference ($<nodeIdx>$<varName>) from a DELEGATE node's <reading>
+        elif text.__contains__("removeDelegateReading"):
             tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\-\_\+]+")
             if tokens.__len__() != 3:
-                logit(f"received message {text} in function removeTelemetryVariable, not properly formated", 2)
+                logit(f"received message {text} in function removeDelegateReading, not properly formated", 2)
                 message = "--message not properly formated--"
                 return message
             ind = int(tokens[1])
             varRef = tokens[2]
             if support.factory.getNodeByIndex(ind) != None:
-                message = script.removeTelemetryVariable(ind, varRef)
+                message = script.removeDelegateReading(ind, varRef)
+            else:
+                logit(f"index {ind} received by querry, is out of limits", 2)
+                message = "--no result--"
+
+        # 📎 adds a typed variable reference (varType, $<nodeIdx>$<varName>) to a DELEGATE node's <writing>
+        elif text.__contains__("addDelegateWriting"):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\-\_\+]+")
+            if tokens.__len__() != 4:
+                logit(f"received message {text} in function addDelegateWriting, not properly formated", 2)
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            varType = tokens[2]
+            varRef = tokens[3]
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.addDelegateWriting(ind, varType, varRef)
+            else:
+                logit(f"index {ind} received by querry, is out of limits", 2)
+                message = "--no result--"
+
+        # 📎 removes a variable reference ($<nodeIdx>$<varName>) from a DELEGATE node's <writing>
+        elif text.__contains__("removeDelegateWriting"):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\-\_\+]+")
+            if tokens.__len__() != 3:
+                logit(f"received message {text} in function removeDelegateWriting, not properly formated", 2)
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            varRef = tokens[2]
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.removeDelegateWriting(ind, varRef)
             else:
                 logit(f"index {ind} received by querry, is out of limits", 2)
                 message = "--no result--"
@@ -388,7 +430,7 @@ def processAdmin(text):
                 message = "--message not properly formated--"
                 return message
 
-            validTypes = ("int", "integer", "string", "fun", "float", "var", "value")
+            validTypes = ("int", "integer", "string", "fun", "float", "var", "value", "array")
             cnd = list()
             res = list()
             last = 0
@@ -405,7 +447,7 @@ def processAdmin(text):
                 if rightType not in validTypes:
                     raise Exception("Condition, variable type not properly formated")
                 cs = tokens[9 + a]
-                if cs not in ("==", "!=", ">", "<", ">=", "<="):
+                if cs not in ("==", "=", "!=", ">", "<", ">=", "<="):
                     raise Exception("Condition, sign of comparison not properly formated")
                 last = 9 + a + 1
                 s = statement(leftVar, "var" if leftVar.startswith("$") else leftType, rightVar, "var" if rightVar.startswith("$") else rightType, cs)
@@ -542,6 +584,94 @@ def processAdmin(text):
                     message = "--no result--"
         elif text.__contains__("readAll("):
             message = support.factory.readAll()
+
+        elif text.__contains__("addSensor("):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\"\'\-\_\+]+")
+            if tokens.__len__() != 6:
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.addSensor(ind, tokens[2], tokens[3], tokens[4], tokens[5])
+            else:
+                message = "--no result--"
+
+        elif text.__contains__("removeSensor("):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\"\'\-\_\+]+")
+            if tokens.__len__() != 3:
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.removeSensor(ind, tokens[2])
+            else:
+                message = "--no result--"
+
+        elif text.__contains__("addSwitch("):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\"\'\-\_\+]+")
+            if tokens.__len__() != 6:
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.addSwitch(ind, tokens[2], tokens[3], tokens[4], tokens[5])
+            else:
+                message = "--no result--"
+
+        elif text.__contains__("removeSwitch("):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\"\'\-\_\+]+")
+            if tokens.__len__() != 3:
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.removeSwitch(ind, tokens[2])
+            else:
+                message = "--no result--"
+
+        elif text.__contains__("addTrigger("):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\"\'\-\_\+]+")
+            if tokens.__len__() != 6:
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.addTrigger(ind, tokens[2], tokens[3], tokens[4], tokens[5])
+            else:
+                message = "--no result--"
+
+        elif text.__contains__("removeTrigger("):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\"\'\-\_\+]+")
+            if tokens.__len__() != 3:
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.removeTrigger(ind, tokens[2])
+            else:
+                message = "--no result--"
+
+        elif text.__contains__("addList("):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\"\'\-\_\+]+")
+            if tokens.__len__() != 8:
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.addList(ind, tokens[2], tokens[3], tokens[4], tokens[5], tokens[6], tokens[7])
+            else:
+                message = "--no result--"
+
+        elif text.__contains__("removeList("):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\"\'\-\_\+]+")
+            if tokens.__len__() != 3:
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.removeList(ind, tokens[2])
+            else:
+                message = "--no result--"
 
         if message != "--no result--":
             message = f"--response--\n{message}\n--end response--"

@@ -13,11 +13,14 @@ Once again, what is this? I stands for instruction, 11 is index of node that sho
 
 You can see that there is no confirmation for transmitter's value. That is because, transmitter is used only to send value. If you want to get present value back, you can write the code on micro controller directly to copy value from the transmitter to virtual or dummy sensor, and therefore, that value will be read on every message exchange.
 
-### Telemetry Node Communication (`TL_` / `RD_`)
-For `[TELEMETRY]` nodes, communication works on a request/response poll cycle every `epoh` seconds on the telemetry node's MQTT topic:
-- **Request from TELEMETRY node to AAU**:
-  - **`TL_1_cr2 TL_12_blb`**
-  - `TL_<nodeIndex>_<varName>` requests the current value of variable `$<varName>` from the node with index `<nodeIndex>`. Multiple requests are separated by spaces.
-- **Response from AAU to TELEMETRY node**:
-  - **`RD_1_12.4 RD_12_hahaha`**
-  - `RD_<nodeIndex>_<value>` returns the current value of each requested variable in the same order, and the telemetry node stores those values in its respective local variable slots.
+### Delegate Node Communication (`TL_` / `RD_` / `RI_`)
+For `[DELEGATE]` nodes, communication combines a periodic reading poll cycle every `epoh` seconds (for all variables in `<reading>` and `<writing>`) with immediate remote instruction writes (for variables in `<writing>`) on the delegate node's MQTT topic:
+- **Reading Request from DELEGATE node to AAU**:
+  - **`TL_1_cr2 TL_12_blb TL_3_arf`**
+  - `TL_<nodeIndex>_<varName>` requests the current value of variable `$<varName>` from the node with index `<nodeIndex>`. Every variable in `<reading>` and `<writing>` is polled on every `epoh`.
+- **Reading Response from AAU to DELEGATE node**:
+  - **`RD_1_12.4 RD_12_hahaha RD_3_tralala`**
+  - `RD_<nodeIndex>_<value>` returns the current value of each requested variable in the same order, and the delegate node stores those values in its respective local variable slots.
+- **Remote Instruction (Write) from DELEGATE node to AAU**:
+  - **`RI_3_arf_tralala`**
+  - `RI_<nodeIndex>_<varName>_<value>` immediately writes `<value>` to variable `$<varName>` on node `<nodeIndex>` if `$<nodeIndex>$<varName>` is listed in the delegate node's `<writing>` block and `<value>` conforms to the declared data type. No separate confirmation message is needed because AAU returns the updated value with readings (`RD_`).

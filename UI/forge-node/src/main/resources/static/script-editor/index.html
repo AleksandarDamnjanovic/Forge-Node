@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Forge Node — .fn Script Studio</title>
   <link rel="icon" type="image/png" href="Forge Node Studio Icon.png" />
-  <link rel="stylesheet" href="styles.css?v=3" />
+  <link rel="stylesheet" href="styles.css?v=4" />
   <script src="/theme.js"></script>
 </head>
 <body>
@@ -241,10 +241,30 @@
     </div>
   </div>
 
+  <!-- Apply Detected Script Changes Directly to Running AAU Modal -->
+  <div class="modal-backdrop hidden" id="aauLiveDiffModal">
+    <div class="modal" style="width:580px;max-width:95vw;">
+      <div class="modal-header">
+        <h3>⚡ Write Script Changes Directly to Running AAU?</h3>
+        <button class="btn-icon" id="btnCloseAauLiveDiff">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">
+          <strong style="color:var(--text-main);" id="aauLiveDiffCountLabel">0 changes</strong> detected in this save. You can write only these specific changes directly into the running AAU over the <code>admin</code> channel so they take effect immediately without resetting any other live variables.
+        </div>
+        <div id="aauLiveDiffList" style="max-height:280px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:4px 0;"></div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <button class="btn btn-secondary" id="btnSkipAauLiveDiff">File Saved Only (Skip AAU)</button>
+        <button class="btn btn-primary" id="btnConfirmAauLiveDiff">⚡ Write Changes to AAU Now</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="parser.js?v=4"></script>
-  <script src="app.js?v=6"></script>
+  <script src="parser.js?v=7"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

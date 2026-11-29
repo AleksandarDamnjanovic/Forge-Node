@@ -22,7 +22,7 @@
   <!-- Google Fonts for Modern Tech Typography -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Courier+Prime:ital,wght@0,400;0,700;1,400&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 
   <link rel="stylesheet" href="./static_page_resources/styles.css">
 </head>
@@ -85,6 +85,17 @@
           </svg>
         </a>
       </div>
+
+      <!-- NEWS SEGMENT (dynamically loaded from static_page_resources/news.md; hidden if empty or missing) -->
+      <section id="newsSection" class="news-section" hidden aria-label="Latest News">
+        <div class="news-typewriter-box">
+          <div class="news-typewriter-header">
+            <span class="news-typewriter-title">NEWS // LATEST UPDATES</span>
+            <span class="news-typewriter-stamp" id="newsStamp">static_page_resources/news.md</span>
+          </div>
+          <div class="news-typewriter-body" id="newsContent" aria-live="polite"></div>
+        </div>
+      </section>
     </div>
   </header>
 
@@ -188,8 +199,8 @@
             </div>
           </div>
 
-          <!-- Download docker-compose.yml Button -->
-          <div class="install-actions">
+          <!-- Download & Copy docker-compose.yml Buttons -->
+          <div class="install-actions install-actions-split">
             <a
               href="./static_page_resources/docker-compose.yml"
               download="docker-compose.yml"
@@ -201,8 +212,21 @@
                 <polyline points="7 10 12 15 17 10" stroke-linecap="round" stroke-linejoin="round"/>
                 <line x1="12" y1="15" x2="12" y2="3" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
-              <span>Download <code>docker-compose.yml</code></span>
+              <span>Download docker-compose.yml</span>
             </a>
+
+            <button
+              type="button"
+              id="copyComposeBtn"
+              class="install-btn install-btn-outline-orange"
+              aria-label="Copy docker-compose.yml content to clipboard"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span id="copyComposeBtnLabel">Copy docker-compose.yml</span>
+            </button>
           </div>
         </div>
       </div>

@@ -1145,3 +1145,9 @@
 *** 06.10.2026 21:50:36 *** MESSAGE: epoh until next rerun: 3
 *** 06.10.2026 21:50:39 *** MESSAGE: epoh until next rerun: 3
 *** 29.11.2026 00:07:57 *** MESSAGE: Processing script
+*** 29.11.2026 22:27:30 *** MESSAGE: Processing script
+*** 29.11.2026 23:12:04 *** MESSAGE: Processing script
+*** 29.11.2026 23:15:51 *** MESSAGE: Processing script
+*** 29.11.2026 23:26:55 *** MESSAGE: Processing script
+*** 29.11.2026 23:26:55 *** WARNING: Delegate write type validation failed for RI_1_c1_not_int (expected int): invalid literal for int() with base 10: 'not_int'
+*** 29.11.2026 23:29:07 *** MESSAGE: Processing script

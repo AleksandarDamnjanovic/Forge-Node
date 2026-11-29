@@ -30,21 +30,24 @@ Whenever user asks to do something with its home or company automation that is b
   - 1 is node index
   - "First floor" is location explanation in HRF that should be used by agent in order to determine location
   - "1f" is short node name
-  - MASTER is type of node (node types can be `MASTER`, `SHUNT`, `BRIDGE`, `SLAVE`, or `TELEMETRY`)
-- telemetry node example:
+  - MASTER is type of node (node types can be `MASTER`, `SHUNT`, `BRIDGE`, `SLAVE`, or `DELEGATE`)
+- delegate node example:
   ```fn
-  12("Temperature control", "tempControl", [TELEMETRY]){
+  12("Temperature control", "tempControl", [DELEGATE]){
       <meta>
           epoh=3
       </meta>
-      <list>
+      <reading>
           $2$eff1
-      </list>
+      </reading>
+      <writing>
+          string $3$arf
+      </writing>
   }
   ```
-  - A `[TELEMETRY]` node serves only to read existing variables from AAU every `epoh` seconds.
-  - Instead of `<variables>`, `<sensors>`, `<elements>`, and `<programs>`, a `TELEMETRY` node contains `<meta>` (`epoh=<seconds>`) and `<list>` (newline-separated references to existing variables on other nodes in `$<nodeIdx>$<varName>` format).
-  - All variables (whether local or global) from other nodes in the script can be referenced in a `TELEMETRY` node's `<list>`.
+  - A `[DELEGATE]` node reads existing variables from AAU every `epoh` seconds (both `<reading>` and `<writing>` variables via `TL_<nodeIdx>_<varName>` -> `RD_<nodeIdx>_<value>`) and has write permissions for variables declared in `<writing>` (sending `RI_<nodeIdx>_<varName>_<value>` immediately when modified).
+  - Instead of `<variables>`, `<sensors>`, `<elements>`, and `<programs>`, a `DELEGATE` node contains `<meta>` (`epoh=<seconds>`), `<reading>` (newline-separated references to existing variables on other nodes in `$<nodeIdx>$<varName>` format), and `<writing>` (newline-separated `<type> $<nodeIdx>$<varName>` entries).
+  - All variables (whether local or global) from other nodes in the script can be referenced in a `DELEGATE` node's `<reading>` and `<writing>`.
 - sensor example: sensor("temp", 0, $e1, $res01)
   - sensor is declaration keyword
   - "temp" is HRF sensor name.
@@ -185,23 +188,35 @@ App can take 16 different commands with or without arguments in order to process
 16. **read-header** reads header from the node
     1. node index
 
-17. **read-meta** reads `<meta>` section from the node (such as `epoh` for `TELEMETRY` nodes or `master`/`slaves` for hierarchy nodes)
+17. **read-meta** reads `<meta>` section from the node (such as `epoh` for `DELEGATE` nodes or `master`/`slaves` for hierarchy nodes)
     1. node index
 
-18. **read-list** reads `<list>` section of tracked variables from a `TELEMETRY` node
+18. **read-reading** reads `<reading>` section of tracked variables from a `DELEGATE` node
     1. node index
 
-19. **set-telemetry-epoh** updates the reading `epoh` (in seconds) of a `TELEMETRY` node
-    1. telemetry node index
+19. **read-writing** reads `<writing>` section of writable variables from a `DELEGATE` node
+    1. node index
+
+20. **set-delegate-epoh** updates the reading `epoh` (in seconds) of a `DELEGATE` node
+    1. delegate node index
     2. epoh in seconds
 
-20. **add-telemetry-variable** adds an existing variable reference (`$<nodeIdx>$<varName>`) to a `TELEMETRY` node's `<list>`
-    1. telemetry node index
+21. **add-delegate-reading** adds an existing variable reference (`$<nodeIdx>$<varName>`) to a `DELEGATE` node's `<reading>`
+    1. delegate node index
     2. variable reference (e.g. `\$2\$eff1`)
 
-21. **remove-telemetry-variable** removes a variable reference (`$<nodeIdx>$<varName>`) from a `TELEMETRY` node's `<list>`
-    1. telemetry node index
+22. **remove-delegate-reading** removes a variable reference (`$<nodeIdx>$<varName>`) from a `DELEGATE` node's `<reading>`
+    1. delegate node index
     2. variable reference (e.g. `\$2\$eff1`)
+
+23. **add-delegate-writing** adds a typed variable reference (`<type> $<nodeIdx>$<varName>`) to a `DELEGATE` node's `<writing>`
+    1. delegate node index
+    2. variable type (`int`, `float`, `string`, `array`, `fun`)
+    3. variable reference (e.g. `\$3\$arf`)
+
+24. **remove-delegate-writing** removes a variable reference (`$<nodeIdx>$<varName>`) from a `DELEGATE` node's `<writing>`
+    1. delegate node index
+    2. variable reference (e.g. `\$3\$arf`)
 
 ## Script path and execution
 Script PATH = path is located in this skill directory, `scripts` sub-directory

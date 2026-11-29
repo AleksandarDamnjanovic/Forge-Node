@@ -517,7 +517,7 @@ function parseFnScript(text) {
       !unit.includes("SLAVE") &&
       !unit.includes("SHUNT") &&
       !unit.includes("BRIDGE") &&
-      !unit.includes("TELEMETRY")
+      !unit.includes("DELEGATE")
     ) {
       continue;
     }
@@ -533,7 +533,7 @@ function parseFnScript(text) {
     const unitName = quoted[0] ? quoted[0].slice(1, -1) : `Node ${unitIndex}`;
     const unitTopic = quoted[1] ? quoted[1].slice(1, -1) : `${unitIndex}f`;
 
-    const typeMatch = headerPart.match(/(MASTER|SLAVE|SHUNT|BRIDGE|TELEMETRY)/);
+    const typeMatch = headerPart.match(/(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE)/);
     const unitType = typeMatch ? typeMatch[1] : "MASTER";
 
     const metaRaw = extractTagContent(unit, "meta");
@@ -561,12 +561,25 @@ function parseFnScript(text) {
       }
     }
 
-    const listRaw = extractTagContent(unit, "list") || "";
-    const telemetryList = listRaw
+    const readingRaw = extractTagContent(unit, "reading") || "";
+    const delegateReading = readingRaw
       .split(/\r?\n/)
       .flatMap((l) => l.trim().split(/\s+/))
       .map((s) => s.trim())
       .filter(Boolean);
+
+    const writingRaw = extractTagContent(unit, "writing") || "";
+    const delegateWriting = [];
+    for (const rawLine of writingRaw.split(/\r?\n/)) {
+      const line = rawLine.trim().replace(/\s+/g, " ");
+      if (!line) continue;
+      const parts = line.split(" ");
+      if (parts.length >= 2) {
+        delegateWriting.push({ type: parts[0].trim(), ref: parts[1].trim() });
+      } else if (parts.length === 1 && parts[0].startsWith("$")) {
+        delegateWriting.push({ type: "string", ref: parts[0].trim() });
+      }
+    }
 
     const varsRaw = extractTagContent(unit, "variables") || "";
     const variables = cleanLines(varsRaw)
@@ -597,7 +610,8 @@ function parseFnScript(text) {
         slaves,
         epoh,
       },
-      telemetryList,
+      delegateReading,
+      delegateWriting,
       variables,
       sensors,
       elements,
@@ -614,7 +628,7 @@ function serializeFnScript(model) {
   for (const node of model.nodes) {
     let out = `${node.index}("${node.name}", "${node.topic}", [${node.type}]){\n\n`;
 
-    if (node.type === "TELEMETRY") {
+    if (node.type === "DELEGATE") {
       const epVal =
         node.meta && node.meta.epoh !== undefined && node.meta.epoh !== null && !isNaN(node.meta.epoh) && Number(node.meta.epoh) > 0
           ? Number(node.meta.epoh)
@@ -622,14 +636,24 @@ function serializeFnScript(model) {
       out += `    <meta>\n`;
       out += `        epoh=${epVal}\n`;
       out += `    </meta>\n\n`;
-      out += `    <list>\n`;
-      for (const item of node.telemetryList || []) {
+      out += `    <reading>\n`;
+      for (const item of node.delegateReading || []) {
         const trimmed = String(item ?? "").trim();
         if (trimmed !== "") {
           out += `        ${trimmed}\n`;
         }
       }
-      out += `    </list>\n\n`;
+      out += `    </reading>\n\n`;
+      out += `    <writing>\n`;
+      for (const item of node.delegateWriting || []) {
+        if (!item) continue;
+        const wType = String(item.type || "string").trim();
+        const wRef = String(item.ref || "").trim();
+        if (wRef !== "") {
+          out += `        ${wType} ${wRef}\n`;
+        }
+      }
+      out += `    </writing>\n\n`;
       out += `}`;
       blocks.push(out);
       continue;
@@ -807,35 +831,43 @@ function validateFnTextSyntax(text) {
     }
     const header = unit.slice(0, openBrace).trim();
     const headerMatch = header.match(
-      /^([0-9]+)\s*\(\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,\s*\[\s*(MASTER|SLAVE|SHUNT|BRIDGE|TELEMETRY)\s*\]\s*\)$/
+      /^([0-9]+)\s*\(\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,\s*\[\s*(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE)\s*\]\s*\)$/
     );
     if (!headerMatch) {
       diagnostics.push({
         severity: "error",
         nodeIndex: "-",
         section: "Header",
-        message: `Malformed node header "${header}". Expected: id("Name", "Topic", [MASTER|SLAVE|SHUNT|BRIDGE|TELEMETRY])`,
+        message: `Malformed node header "${header}". Expected: id("Name", "Topic", [MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE])`,
       });
       continue;
     }
     validUnitCount++;
     const nIdx = parseInt(headerMatch[1], 10);
     const role = headerMatch[4];
-    if (role === "TELEMETRY") {
+    if (role === "DELEGATE") {
       if (extractTagContent(unit, "meta") === null) {
         diagnostics.push({
           severity: "error",
           nodeIndex: nIdx,
           section: "Meta",
-          message: `TELEMETRY node #${nIdx} is missing required <meta>...</meta> block.`,
+          message: `DELEGATE node #${nIdx} is missing required <meta>...</meta> block.`,
         });
       }
-      if (extractTagContent(unit, "list") === null) {
+      if (extractTagContent(unit, "reading") === null) {
         diagnostics.push({
           severity: "error",
           nodeIndex: nIdx,
-          section: "List",
-          message: `TELEMETRY node #${nIdx} is missing required <list>...</list> block.`,
+          section: "Reading",
+          message: `DELEGATE node #${nIdx} is missing required <reading>...</reading> block.`,
+        });
+      }
+      if (extractTagContent(unit, "writing") === null) {
+        diagnostics.push({
+          severity: "error",
+          nodeIndex: nIdx,
+          section: "Writing",
+          message: `DELEGATE node #${nIdx} is missing required <writing>...</writing> block.`,
         });
       }
       continue;
@@ -928,45 +960,46 @@ function validateFnModel(model) {
       });
     }
 
-    if (node.type === "TELEMETRY") {
+    if (node.type === "DELEGATE") {
       const epVal = Number(node.meta?.epoh);
       if (!Number.isInteger(epVal) || epVal <= 0) {
         diagnostics.push({
           severity: "error",
           nodeIndex: nIdx,
           section: "Meta",
-          message: `TELEMETRY node #${nIdx} requires a positive integer "epoh" inside <meta>.`,
+          message: `DELEGATE node #${nIdx} requires a positive integer "epoh" inside <meta>.`,
         });
       }
-      const tList = Array.isArray(node.telemetryList) ? node.telemetryList : [];
-      if (tList.length === 0) {
+      const rList = Array.isArray(node.delegateReading) ? node.delegateReading : [];
+      const wList = Array.isArray(node.delegateWriting) ? node.delegateWriting : [];
+      if (rList.length === 0 && wList.length === 0) {
         diagnostics.push({
           severity: "warn",
           nodeIndex: nIdx,
-          section: "List",
-          message: `TELEMETRY node #${nIdx} has an empty <list>. Select at least one existing variable to read.`,
+          section: "Reading/Writing",
+          message: `DELEGATE node #${nIdx} has no variables in <reading> or <writing>.`,
         });
       }
-      for (const ref of tList) {
+      for (const ref of rList) {
         const m = String(ref ?? "").trim().match(/^\$([0-9]+)(\$[a-zA-Z0-9_]+)$/);
         if (!m) {
           diagnostics.push({
             severity: "error",
             nodeIndex: nIdx,
-            section: "List",
-            message: `Invalid telemetry variable reference "${ref}". Expected format: $<nodeIndex>$<varName> (e.g. $2$eff1).`,
+            section: "Reading",
+            message: `Invalid <reading> variable reference "${ref}". Expected format: $<nodeIndex>$<varName> (e.g. $2$eff1).`,
           });
           continue;
         }
         const targetNodeId = parseInt(m[1], 10);
         const targetVarName = m[2];
         const targetNode = nodeMap.get(targetNodeId);
-        if (!targetNode || targetNode.type === "TELEMETRY") {
+        if (!targetNode || targetNode.type === "DELEGATE") {
           diagnostics.push({
             severity: "error",
             nodeIndex: nIdx,
-            section: "List",
-            message: `Telemetry <list> references "${ref}", but Node #${targetNodeId} does not exist (or is a TELEMETRY node).`,
+            section: "Reading",
+            message: `Delegate <reading> references "${ref}", but Node #${targetNodeId} does not exist (or is a DELEGATE node).`,
           });
         } else {
           const found = (targetNode.variables || []).find((tv) => tv.name === targetVarName);
@@ -974,8 +1007,58 @@ function validateFnModel(model) {
             diagnostics.push({
               severity: "error",
               nodeIndex: nIdx,
-              section: "List",
-              message: `Telemetry <list> references "${ref}", but variable "${targetVarName}" does not exist on Node #${targetNodeId}.`,
+              section: "Reading",
+              message: `Delegate <reading> references "${ref}", but variable "${targetVarName}" does not exist on Node #${targetNodeId}.`,
+            });
+          }
+        }
+      }
+      for (const wItem of wList) {
+        const wType = String(wItem?.type ?? "").trim();
+        const ref = String(wItem?.ref ?? "").trim();
+        if (!["int", "float", "string", "array", "fun"].includes(wType)) {
+          diagnostics.push({
+            severity: "error",
+            nodeIndex: nIdx,
+            section: "Writing",
+            message: `Delegate <writing> entry "${wType} ${ref}" has invalid data type "${wType}" (must be int, float, string, array, or fun).`,
+          });
+        }
+        const m = ref.match(/^\$([0-9]+)(\$[a-zA-Z0-9_]+)$/);
+        if (!m) {
+          diagnostics.push({
+            severity: "error",
+            nodeIndex: nIdx,
+            section: "Writing",
+            message: `Invalid <writing> variable reference "${ref}". Expected format: <type> $<nodeIndex>$<varName> (e.g. string $3$arf).`,
+          });
+          continue;
+        }
+        const targetNodeId = parseInt(m[1], 10);
+        const targetVarName = m[2];
+        const targetNode = nodeMap.get(targetNodeId);
+        if (!targetNode || targetNode.type === "DELEGATE") {
+          diagnostics.push({
+            severity: "error",
+            nodeIndex: nIdx,
+            section: "Writing",
+            message: `Delegate <writing> references "${ref}", but Node #${targetNodeId} does not exist (or is a DELEGATE node).`,
+          });
+        } else {
+          const found = (targetNode.variables || []).find((tv) => tv.name === targetVarName);
+          if (!found) {
+            diagnostics.push({
+              severity: "error",
+              nodeIndex: nIdx,
+              section: "Writing",
+              message: `Delegate <writing> references "${ref}", but variable "${targetVarName}" does not exist on Node #${targetNodeId}.`,
+            });
+          } else if (found.type !== wType) {
+            diagnostics.push({
+              severity: "error",
+              nodeIndex: nIdx,
+              section: "Writing",
+              message: `Delegate <writing> declares "${wType} ${ref}", but "${targetVarName}" on Node #${targetNodeId} is of type "${found.type}".`,
             });
           }
         }
@@ -1092,6 +1175,7 @@ function validateFnModel(model) {
       checkVarExists(s.readings, "Sensors", `Sensor "${s.name}" readings`, false);
     }
 
+    const usedForceVars = new Map();
     for (const el of node.elements) {
       if (el.elType === "switch" || el.elType === "trigger") {
         checkVarExists(el.value, "Elements", `${el.elType} "${el.name}" value`);
@@ -1101,6 +1185,18 @@ function validateFnModel(model) {
         checkVarExists(el.listNames, "Elements", `list "${el.name}" names`);
         checkVarExists(el.state, "Elements", `list "${el.name}" state`);
         checkVarExists(el.force, "Elements", `list "${el.name}" force`);
+      }
+      if (el.force) {
+        if (usedForceVars.has(el.force)) {
+          diagnostics.push({
+            severity: "warn",
+            nodeIndex: nIdx,
+            section: "Elements",
+            message: `Force variable "${el.force}" on ${el.elType} "${el.name}" is also used by "${usedForceVars.get(el.force)}". Forcing one will force all elements sharing "${el.force}".`,
+          });
+        } else {
+          usedForceVars.set(el.force, el.name);
+        }
       }
       if (el.force && localVars.has(el.force)) {
         const fv = localVars.get(el.force);
@@ -1145,4 +1241,480 @@ function validateFnModel(model) {
   }
 
   return diagnostics;
+}
+
+function normalizeArrayStringForDiff(rawVal) {
+  const str = String(rawVal ?? "").trim();
+  const inner = str.replace(/^\[|\]$/g, "").trim();
+  if (!inner) return "[]";
+  const tokens = inner
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return `[${tokens.join(", ")}]`;
+}
+
+function normalizeVarValueForDiff(v) {
+  const raw = String(v.value ?? "").trim();
+  if (v.type === "string") {
+    return raw.replace(/^"|"$/g, "");
+  }
+  if (v.type === "array") {
+    return normalizeArrayStringForDiff(raw);
+  }
+  if (v.type === "float") {
+    const num = parseFloat(raw);
+    return Number.isFinite(num) ? String(num) : raw;
+  }
+  if (v.type === "int" || v.type === "fun") {
+    const num = parseInt(raw, 10);
+    return Number.isFinite(num) ? String(num) : raw;
+  }
+  return raw;
+}
+
+function formatVarValueForAdminCommand(v) {
+  const raw = String(v.value ?? "").trim();
+  if (v.type === "string") {
+    const stripped = raw.replace(/^"|"$/g, "");
+    return stripped === "" ? "null" : `"${stripped}"`;
+  }
+  if (v.type === "array") {
+    return normalizeArrayStringForDiff(raw);
+  }
+  if (v.type === "float") {
+    if (raw === "") return "0.0";
+    return raw.includes(".") ? raw : `${raw}.0`;
+  }
+  return raw === "" ? "0" : raw;
+}
+
+function buildValConditionSignature(p) {
+  const fun = (p.funName || "").trim();
+  const conds = (p.conditions || []).map((c) => `${c.left.trim()} ${c.op.trim()} ${String(c.right).trim()}`).join(" && ");
+  const res = (p.results || []).map((r) => `${r.left.trim()} ${r.op.trim()} ${String(r.right).trim()}`).join(" ; ");
+  return `${fun}|${p.name}|${conds}|${res}`;
+}
+
+function buildValConditionAdminCommand(nodeIndex, p) {
+  const conds = p.conditions || [];
+  const res = p.results || [];
+  const args = [
+    nodeIndex,
+    `"${p.name}"`,
+    conds.length,
+    res.length,
+  ];
+  for (const c of conds) {
+    const left = String(c.left ?? "").trim();
+    const right = String(c.right ?? "").trim();
+    const op = String(c.op ?? "==").trim();
+    args.push(left, "var", right, right.startsWith("$") ? "var" : "value", op);
+  }
+  for (const r of res) {
+    const left = String(r.left ?? "").trim();
+    const right = String(r.right ?? "").trim();
+    const op = String(r.op ?? "=").trim();
+    args.push(left, "var", right, right.startsWith("$") ? "var" : "value", op);
+  }
+  const funName = p.funName && p.funName.trim() !== "" ? p.funName.trim() : "None";
+  args.push(funName);
+  return `addValConditionProgram(${args.join(", ")})`;
+}
+
+/**
+ * Computes targeted administrative commands to update only modified/added/deleted
+ * variables, programs, sensors, elements, and telemetry settings in a running AAU instance.
+ */
+function computeFnModelDiff(oldModel, newModel) {
+  const changes = [];
+  if (!oldModel || !Array.isArray(oldModel.nodes) || !newModel || !Array.isArray(newModel.nodes)) {
+    return changes;
+  }
+
+  const oldNodeMap = new Map();
+  for (const n of oldModel.nodes) {
+    oldNodeMap.set(Number(n.index), n);
+  }
+
+  for (const newNode of newModel.nodes) {
+    const nIdx = Number(newNode.index);
+    const oldNode = oldNodeMap.get(nIdx);
+    if (!oldNode) {
+      continue;
+    }
+
+    const nodeLabel = `Node #${nIdx} (${newNode.name})`;
+
+    if (newNode.type === "DELEGATE" && oldNode.type === "DELEGATE") {
+      const oldEpoh = Number(oldNode.meta?.epoh ?? 3);
+      const newEpoh = Number(newNode.meta?.epoh ?? 3);
+      if (oldEpoh !== newEpoh) {
+        changes.push({
+          nodeIndex: nIdx,
+          category: "Delegate",
+          summary: `${nodeLabel}: Update delegate epoh ${oldEpoh}s → ${newEpoh}s`,
+          command: `setDelegateEpoh(${nIdx}, ${newEpoh})`,
+        });
+      }
+      const oldReading = Array.isArray(oldNode.delegateReading) ? oldNode.delegateReading : [];
+      const newReading = Array.isArray(newNode.delegateReading) ? newNode.delegateReading : [];
+      for (const ref of oldReading) {
+        if (!newReading.includes(ref)) {
+          changes.push({
+            nodeIndex: nIdx,
+            category: "Delegate <reading>",
+            summary: `${nodeLabel}: Remove ${ref} from <reading>`,
+            command: `removeDelegateReading(${nIdx}, ${ref})`,
+          });
+        }
+      }
+      for (const ref of newReading) {
+        if (!oldReading.includes(ref)) {
+          changes.push({
+            nodeIndex: nIdx,
+            category: "Delegate <reading>",
+            summary: `${nodeLabel}: Add ${ref} to <reading>`,
+            command: `addDelegateReading(${nIdx}, ${ref})`,
+          });
+        }
+      }
+
+      const oldWritingMap = new Map(
+        (oldNode.delegateWriting || []).map((w) => [w.ref, w.type])
+      );
+      const newWritingMap = new Map(
+        (newNode.delegateWriting || []).map((w) => [w.ref, w.type])
+      );
+      for (const [ref] of oldWritingMap.entries()) {
+        if (!newWritingMap.has(ref)) {
+          changes.push({
+            nodeIndex: nIdx,
+            category: "Delegate <writing>",
+            summary: `${nodeLabel}: Remove ${ref} from <writing>`,
+            command: `removeDelegateWriting(${nIdx}, ${ref})`,
+          });
+        }
+      }
+      for (const [ref, wType] of newWritingMap.entries()) {
+        if (!oldWritingMap.has(ref) || oldWritingMap.get(ref) !== wType) {
+          changes.push({
+            nodeIndex: nIdx,
+            category: "Delegate <writing>",
+            summary: `${nodeLabel}: Set "${wType} ${ref}" in <writing>`,
+            command: `addDelegateWriting(${nIdx}, ${wType}, ${ref})`,
+          });
+        }
+      }
+      continue;
+    }
+
+    if (newNode.type === "DELEGATE" || oldNode.type === "DELEGATE") {
+      continue;
+    }
+
+    const createAndWriteVarChanges = [];
+    const removeProgElemSensorChanges = [];
+    const addProgElemSensorChanges = [];
+    const removeVarChanges = [];
+
+    // 1. Variables diff
+    const oldVarsMap = new Map((oldNode.variables || []).map((v) => [v.name, v]));
+    const newVarsMap = new Map((newNode.variables || []).map((v) => [v.name, v]));
+
+    for (const [vName, newV] of newVarsMap.entries()) {
+      const oldV = oldVarsMap.get(vName);
+      const formattedVal = formatVarValueForAdminCommand(newV);
+      const isGlobStr = newV.isGlobal && newV.type !== "fun" ? "True" : "False";
+
+      if (!oldV) {
+        createAndWriteVarChanges.push({
+          nodeIndex: nIdx,
+          category: "Variable Created",
+          summary: `${nodeLabel}: Create ${newV.isGlobal ? "global " : ""}${newV.type} ${vName} = ${formattedVal}`,
+          command: `createVariable(${nIdx}, ${vName}, ${isGlobStr}, ${newV.type}, ${formattedVal})`,
+        });
+      } else if (oldV.type !== newV.type || Boolean(oldV.isGlobal) !== Boolean(newV.isGlobal)) {
+        createAndWriteVarChanges.push({
+          nodeIndex: nIdx,
+          category: "Variable Type/Scope Changed",
+          summary: `${nodeLabel}: Remove old definition of ${vName} (${oldV.isGlobal ? "global " : ""}${oldV.type})`,
+          command: `removeVariable(${nIdx}, ${vName})`,
+        });
+        createAndWriteVarChanges.push({
+          nodeIndex: nIdx,
+          category: "Variable Type/Scope Changed",
+          summary: `${nodeLabel}: Recreate ${vName} as ${newV.isGlobal ? "global " : ""}${newV.type} = ${formattedVal}`,
+          command: `createVariable(${nIdx}, ${vName}, ${isGlobStr}, ${newV.type}, ${formattedVal})`,
+        });
+      } else if (normalizeVarValueForDiff(oldV) !== normalizeVarValueForDiff(newV)) {
+        const oldDisp = String(oldV.value ?? "") === "" ? '""' : oldV.value;
+        const newDisp = String(newV.value ?? "") === "" ? '""' : newV.value;
+        createAndWriteVarChanges.push({
+          nodeIndex: nIdx,
+          category: "Variable Updated",
+          summary: `${nodeLabel}: Set ${vName}: ${oldDisp} → ${newDisp}`,
+          command: `writeVar(${nIdx}, ${vName}, ${formattedVal})`,
+        });
+      }
+    }
+
+    for (const [vName] of oldVarsMap.entries()) {
+      if (!newVarsMap.has(vName)) {
+        removeVarChanges.push({
+          nodeIndex: nIdx,
+          category: "Variable Deleted",
+          summary: `${nodeLabel}: Delete variable ${vName}`,
+          command: `removeVariable(${nIdx}, ${vName})`,
+        });
+      }
+    }
+
+    // 2. Sensors diff
+    const oldSensorsMap = new Map((oldNode.sensors || []).map((s) => [s.name, s]));
+    const newSensorsMap = new Map((newNode.sensors || []).map((s) => [s.name, s]));
+
+    for (const [sName, oldS] of oldSensorsMap.entries()) {
+      const newS = newSensorsMap.get(sName);
+      if (!newS) {
+        removeProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Sensor Deleted",
+          summary: `${nodeLabel}: Delete sensor "${sName}"`,
+          command: `removeSensor(${nIdx}, "${sName}")`,
+        });
+      } else if (
+        Number(oldS.index) !== Number(newS.index) ||
+        String(oldS.epoch || "NULL").trim() !== String(newS.epoch || "NULL").trim() ||
+        String(oldS.readings).trim() !== String(newS.readings).trim()
+      ) {
+        removeProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Sensor Updated",
+          summary: `${nodeLabel}: Remove previous sensor "${sName}" before update`,
+          command: `removeSensor(${nIdx}, "${sName}")`,
+        });
+        addProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Sensor Updated",
+          summary: `${nodeLabel}: Update sensor "${newS.name}" (#${newS.index}, ${newS.epoch || "NULL"}, ${newS.readings})`,
+          command: `addSensor(${nIdx}, "${newS.name}", ${newS.index}, ${newS.epoch || "NULL"}, ${newS.readings})`,
+        });
+      }
+    }
+
+    for (const [sName, newS] of newSensorsMap.entries()) {
+      if (!oldSensorsMap.has(sName)) {
+        addProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Sensor Created",
+          summary: `${nodeLabel}: Add sensor "${newS.name}" (#${newS.index}, ${newS.epoch || "NULL"}, ${newS.readings})`,
+          command: `addSensor(${nIdx}, "${newS.name}", ${newS.index}, ${newS.epoch || "NULL"}, ${newS.readings})`,
+        });
+      }
+    }
+
+    // 3. Elements diff
+    const buildElSig = (el) =>
+      el.elType === "list"
+        ? `${el.elType}|${el.name}|${el.index}|${el.listValues}|${el.listNames}|${el.state}|${el.force}`
+        : `${el.elType}|${el.name}|${el.index}|${el.value}|${el.force}`;
+
+    const buildRemoveElCmd = (el) => {
+      if (el.elType === "switch") return `removeSwitch(${nIdx}, "${el.name}")`;
+      if (el.elType === "trigger") return `removeTrigger(${nIdx}, "${el.name}")`;
+      return `removeList(${nIdx}, "${el.name}")`;
+    };
+
+    const buildAddElCmd = (el) => {
+      if (el.elType === "switch") return `addSwitch(${nIdx}, "${el.name}", ${el.index}, ${el.value}, ${el.force})`;
+      if (el.elType === "trigger") return `addTrigger(${nIdx}, "${el.name}", ${el.index}, ${el.value}, ${el.force})`;
+      return `addList(${nIdx}, "${el.name}", ${el.index}, ${el.listValues}, ${el.listNames}, ${el.state}, ${el.force})`;
+    };
+
+    const oldElsMap = new Map((oldNode.elements || []).map((el) => [`${el.elType}:${el.name}`, el]));
+    const newElsMap = new Map((newNode.elements || []).map((el) => [`${el.elType}:${el.name}`, el]));
+
+    for (const [key, oldEl] of oldElsMap.entries()) {
+      const newEl = newElsMap.get(key);
+      if (!newEl) {
+        removeProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Element Deleted",
+          summary: `${nodeLabel}: Delete ${oldEl.elType} "${oldEl.name}"`,
+          command: buildRemoveElCmd(oldEl),
+        });
+      } else if (buildElSig(oldEl) !== buildElSig(newEl)) {
+        removeProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Element Updated",
+          summary: `${nodeLabel}: Remove old ${oldEl.elType} "${oldEl.name}" before update`,
+          command: buildRemoveElCmd(oldEl),
+        });
+        addProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Element Updated",
+          summary: `${nodeLabel}: Update ${newEl.elType} "${newEl.name}"`,
+          command: buildAddElCmd(newEl),
+        });
+      }
+    }
+
+    for (const [key, newEl] of newElsMap.entries()) {
+      if (!oldElsMap.has(key)) {
+        addProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Element Created",
+          summary: `${nodeLabel}: Add ${newEl.elType} "${newEl.name}" (#${newEl.index})`,
+          command: buildAddElCmd(newEl),
+        });
+      }
+    }
+
+    // 4. Programs diff (valCondition, serial, timeLim)
+    const oldVcMap = new Map(
+      (oldNode.programs || []).filter((p) => p.progType === "valCondition").map((p) => [p.name, p])
+    );
+    const newVcMap = new Map(
+      (newNode.programs || []).filter((p) => p.progType === "valCondition").map((p) => [p.name, p])
+    );
+
+    for (const [pName, oldP] of oldVcMap.entries()) {
+      const newP = newVcMap.get(pName);
+      if (!newP) {
+        removeProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Deleted",
+          summary: `${nodeLabel}: Delete valCondition "${pName}"`,
+          command: `removeValConditionProgram(${nIdx}, "${pName}")`,
+        });
+      } else if (buildValConditionSignature(oldP) !== buildValConditionSignature(newP)) {
+        removeProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Updated",
+          summary: `${nodeLabel}: Remove previous valCondition "${pName}" before update`,
+          command: `removeValConditionProgram(${nIdx}, "${pName}")`,
+        });
+        addProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Updated",
+          summary: `${nodeLabel}: Update valCondition "${pName}"`,
+          command: buildValConditionAdminCommand(nIdx, newP),
+        });
+      }
+    }
+
+    for (const [pName, newP] of newVcMap.entries()) {
+      if (!oldVcMap.has(pName)) {
+        addProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Created",
+          summary: `${nodeLabel}: Add valCondition "${pName}"`,
+          command: buildValConditionAdminCommand(nIdx, newP),
+        });
+      }
+    }
+
+    const buildSerialSig = (p) => `${(p.funName || "").trim()}|${p.name}|${p.switches}|${p.epoch}|${p.time}|${p.lastIndex}`;
+    const buildAddSerialCmd = (p) => {
+      const fun = p.funName && p.funName.trim() !== "" ? p.funName.trim() : "None";
+      return `addSerialProgram(${nIdx}, "${p.name}", ${p.switches}, ${p.epoch}, ${p.time}, ${p.lastIndex}, ${fun})`;
+    };
+
+    const oldSerMap = new Map(
+      (oldNode.programs || []).filter((p) => p.progType === "serial").map((p) => [p.name, p])
+    );
+    const newSerMap = new Map(
+      (newNode.programs || []).filter((p) => p.progType === "serial").map((p) => [p.name, p])
+    );
+
+    for (const [pName, oldP] of oldSerMap.entries()) {
+      const newP = newSerMap.get(pName);
+      if (!newP) {
+        removeProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Deleted",
+          summary: `${nodeLabel}: Delete serial program "${pName}"`,
+          command: `removeSerialProgram(${nIdx}, "${pName}")`,
+        });
+      } else if (buildSerialSig(oldP) !== buildSerialSig(newP)) {
+        removeProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Updated",
+          summary: `${nodeLabel}: Remove previous serial program "${pName}" before update`,
+          command: `removeSerialProgram(${nIdx}, "${pName}")`,
+        });
+        addProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Updated",
+          summary: `${nodeLabel}: Update serial program "${pName}"`,
+          command: buildAddSerialCmd(newP),
+        });
+      }
+    }
+
+    for (const [pName, newP] of newSerMap.entries()) {
+      if (!oldSerMap.has(pName)) {
+        addProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Created",
+          summary: `${nodeLabel}: Add serial program "${pName}"`,
+          command: buildAddSerialCmd(newP),
+        });
+      }
+    }
+
+    const buildTlSig = (p) => `${p.functionVar}|${p.startVar}|${p.endVar}`;
+    const oldTlMap = new Map(
+      (oldNode.programs || []).filter((p) => p.progType === "timeLim").map((p) => [p.functionVar, p])
+    );
+    const newTlMap = new Map(
+      (newNode.programs || []).filter((p) => p.progType === "timeLim").map((p) => [p.functionVar, p])
+    );
+
+    for (const [fVar, oldP] of oldTlMap.entries()) {
+      const newP = newTlMap.get(fVar);
+      if (!newP) {
+        removeProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Deleted",
+          summary: `${nodeLabel}: Delete timeLim(${fVar})`,
+          command: `removeTimeLimProgram(${nIdx}, ${fVar})`,
+        });
+      } else if (buildTlSig(oldP) !== buildTlSig(newP)) {
+        removeProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Updated",
+          summary: `${nodeLabel}: Remove previous timeLim(${fVar}) before update`,
+          command: `removeTimeLimProgram(${nIdx}, ${fVar})`,
+        });
+        addProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Updated",
+          summary: `${nodeLabel}: Update timeLim(${newP.functionVar}, ${newP.startVar}, ${newP.endVar})`,
+          command: `addTimeLimProgram(${nIdx}, ${newP.functionVar}, ${newP.startVar}, ${newP.endVar})`,
+        });
+      }
+    }
+
+    for (const [fVar, newP] of newTlMap.entries()) {
+      if (!oldTlMap.has(fVar)) {
+        addProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Created",
+          summary: `${nodeLabel}: Add timeLim(${newP.functionVar}, ${newP.startVar}, ${newP.endVar})`,
+          command: `addTimeLimProgram(${nIdx}, ${newP.functionVar}, ${newP.startVar}, ${newP.endVar})`,
+        });
+      }
+    }
+
+    changes.push(
+      ...createAndWriteVarChanges,
+      ...removeProgElemSensorChanges,
+      ...addProgElemSensorChanges,
+      ...removeVarChanges
+    );
+  }
+
+  return changes;
 }

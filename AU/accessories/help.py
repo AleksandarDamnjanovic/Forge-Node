@@ -82,19 +82,28 @@ FUNCTIONS
 \t\treads header from the node-index
 
 \tread-meta index
-\t\treads <meta> section from the node-index (including epoh for TELEMETRY nodes)
+\t\treads <meta> section from the node-index (including epoh for DELEGATE nodes)
 
-\tread-list index
-\t\treads <list> section of tracked variables from a TELEMETRY node
+\tread-reading index
+\t\treads <reading> section of tracked variables from a DELEGATE node
 
-\tset-telemetry-epoh index epoh
-\t\tsets reading epoh (in seconds) on a TELEMETRY node
+\tread-writing index
+\t\treads <writing> section of writable variables from a DELEGATE node
 
-\tadd-telemetry-variable index varRef
-\t\tadds an existing variable reference (e.g. $2$eff1) to a TELEMETRY node's <list>
+\tset-delegate-epoh index epoh
+\t\tsets reading epoh (in seconds) on a DELEGATE node
 
-\tremove-telemetry-variable index varRef
-\t\tremoves a variable reference (e.g. $2$eff1) from a TELEMETRY node's <list>
+\tadd-delegate-reading index varRef
+\t\tadds an existing variable reference (e.g. $2$eff1) to a DELEGATE node's <reading>
+
+\tremove-delegate-reading index varRef
+\t\tremoves a variable reference (e.g. $2$eff1) from a DELEGATE node's <reading>
+
+\tadd-delegate-writing index varType varRef
+\t\tadds a typed variable reference (e.g. string $3$arf) to a DELEGATE node's <writing>
+
+\tremove-delegate-writing index varRef
+\t\tremoves a variable reference (e.g. $3$arf) from a DELEGATE node's <writing>
 
 Example:
 \t add-serial-program 2 mySerialProgram $lst $eph $lstind None

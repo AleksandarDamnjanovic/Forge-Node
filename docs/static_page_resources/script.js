@@ -172,7 +172,50 @@ document.addEventListener('DOMContentLoaded', () => {
   const copyBtnLabel = document.getElementById('copyBtnLabel');
   const copyStatus = document.getElementById('copyStatus');
   const downloadComposeBtn = document.getElementById('downloadComposeBtn');
+  const copyComposeBtn = document.getElementById('copyComposeBtn');
+  const copyComposeBtnLabel = document.getElementById('copyComposeBtnLabel');
   const tutorialsLinkBtn = document.getElementById('tutorialsLinkBtn');
+
+  const FALLBACK_DOCKER_COMPOSE = `services:
+  forge-node:
+    image: kindspirittechnology/forge-node:latest
+    container_name: forge-node
+    restart: unless-stopped
+    working_dir: /home/FORGE-NODE
+    environment:
+      - FN_ADMIN_USER=admin1
+      - FN_ADMIN_PASSWORD=password
+      - FN_EXPOSE_MQTT=true
+      - FN_EXPOSE_AU=true
+      - FN_RUN_ON_PRECONFIGURED=true
+      # SSL mode for Nginx on port 10011: none | self-signed
+      - FN_SSL_MODE=none
+    ports:
+      # Nginx reverse proxy port (HTTP if FN_SSL_MODE=none, HTTPS if FN_SSL_MODE=self-signed)
+      - "10011:10011"
+      # AU TCP port (expose only if FN_EXPOSE_AU=true)
+      - "10010:10010"
+      # Local Mosquitto MQTT TLS port (expose only if FN_EXPOSE_MQTT=true)
+      - "8883:8883"
+    volumes:
+      - ./shared:/home/FORGE-NODE/SHARED
+      - ./scripts:/home/FORGE-NODE/AAU/script
+`;
+
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    }
+  }
 
   // Dynamically sync with ./static_page_resources/meta.conf if served over HTTP/HTTPS
   fetch('./static_page_resources/meta.conf')
@@ -213,18 +256,7 @@ document.addEventListener('DOMContentLoaded', () => {
     copyDockerCmdBtn.addEventListener('click', async () => {
       const cmd = dockerPullCommandText.textContent.trim();
       try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(cmd);
-        } else {
-          const textarea = document.createElement('textarea');
-          textarea.value = cmd;
-          textarea.style.position = 'fixed';
-          textarea.style.opacity = '0';
-          document.body.appendChild(textarea);
-          textarea.select();
-          document.execCommand('copy');
-          document.body.removeChild(textarea);
-        }
+        await copyTextToClipboard(cmd);
 
         copyDockerCmdBtn.classList.add('copied');
         if (copyBtnLabel) copyBtnLabel.textContent = 'Copied!';
@@ -247,14 +279,25 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // Ensure clicking Download docker-compose.yml forces a file download
+  // Ensure clicking Download docker-compose.yml downloads the file ONCE
   if (downloadComposeBtn) {
+    let isDownloading = false;
     downloadComposeBtn.addEventListener('click', async (e) => {
+      // On file:// protocol, let native <a download="docker-compose.yml"> handle it once
+      if (window.location.protocol === 'file:') {
+        return;
+      }
+
+      // Prevent native anchor navigation/download synchronously BEFORE await fetch()
+      // so the browser never triggers a duplicate download
+      e.preventDefault();
+      if (isDownloading) return;
+      isDownloading = true;
+
       const targetUrl = downloadComposeBtn.getAttribute('href') || './static_page_resources/docker-compose.yml';
       try {
         const response = await fetch(targetUrl);
-        if (!response.ok) return; // Fall back to native <a download>
-        e.preventDefault();
+        if (!response.ok) throw new Error('Failed to fetch compose file');
         const blob = await response.blob();
         const blobUrl = URL.createObjectURL(blob);
         const tempLink = document.createElement('a');
@@ -265,8 +308,253 @@ document.addEventListener('DOMContentLoaded', () => {
         document.body.removeChild(tempLink);
         setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
       } catch (_) {
-        // When opened via file:// protocol, native <a href="./docker-compose.yml" download="docker-compose.yml"> handles it
+        // Fallback single download if fetch fails
+        const fallbackLink = document.createElement('a');
+        fallbackLink.href = targetUrl;
+        fallbackLink.download = 'docker-compose.yml';
+        document.body.appendChild(fallbackLink);
+        fallbackLink.click();
+        document.body.removeChild(fallbackLink);
+      } finally {
+        isDownloading = false;
       }
     });
+  }
+
+  // Copy docker-compose.yml contents directly to clipboard
+  if (copyComposeBtn) {
+    let copyComposeTimer = null;
+    copyComposeBtn.addEventListener('click', async () => {
+      const targetUrl =
+        (downloadComposeBtn && downloadComposeBtn.getAttribute('href')) ||
+        './static_page_resources/docker-compose.yml';
+
+      let composeContent = FALLBACK_DOCKER_COMPOSE;
+      try {
+        const response = await fetch(targetUrl);
+        if (response.ok) {
+          composeContent = await response.text();
+        }
+      } catch (_) {
+        // Use FALLBACK_DOCKER_COMPOSE when opened via file://
+      }
+
+      try {
+        await copyTextToClipboard(composeContent);
+        copyComposeBtn.classList.add('copied');
+        if (copyComposeBtnLabel) {
+          copyComposeBtnLabel.textContent = 'Copied to Clipboard!';
+        }
+
+        if (copyComposeTimer) clearTimeout(copyComposeTimer);
+        copyComposeTimer = setTimeout(() => {
+          copyComposeBtn.classList.remove('copied');
+          if (copyComposeBtnLabel) {
+            copyComposeBtnLabel.textContent = 'Copy docker-compose.yml';
+          }
+        }, 2400);
+      } catch (_) {
+        if (copyComposeBtnLabel) {
+          copyComposeBtnLabel.textContent = 'Copy Failed';
+        }
+      }
+    });
+  }
+
+  /* ========================================================================
+     5. Dynamic Typewriter News Segment (from static_page_resources/news.md)
+     ======================================================================== */
+  const newsSection = document.getElementById('newsSection');
+  const newsContent = document.getElementById('newsContent');
+  const NEWS_RELATIVE_PATH = 'static_page_resources/news.md';
+
+  // Fallback used only when index.html is opened directly via file:// in browsers
+  // (like Chromium) that block local file:// fetch/XHR/iframe inspection via CORS.
+  const FALLBACK_NEWS_MD = `- since November 22. Forge Node is ready for testing.
+- since November 29. Telemetry nodes as major architecture improvement are introduced into the system.
+- since November 30. Telemetry node is replaced by Delegate node that can both read and write into allowed system values.`;
+
+  function loadNewsViaIframe(url) {
+    return new Promise((resolve) => {
+      const probe = document.createElement('iframe');
+      probe.style.display = 'none';
+      probe.setAttribute('aria-hidden', 'true');
+      let settled = false;
+
+      const cleanup = () => {
+        if (probe.parentNode) {
+          probe.parentNode.removeChild(probe);
+        }
+      };
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(window.location.protocol === 'file:' ? FALLBACK_NEWS_MD : '');
+      }, 1200);
+
+      probe.onload = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          const doc = probe.contentDocument || (probe.contentWindow && probe.contentWindow.document);
+          if (doc && doc.body) {
+            const text = doc.body.innerText || doc.body.textContent || '';
+            cleanup();
+            resolve(text);
+            return;
+          }
+        } catch (_) {
+          // Cross-origin restriction on file:// in Chromium-based browsers
+        }
+        cleanup();
+        resolve(window.location.protocol === 'file:' ? FALLBACK_NEWS_MD : '');
+      };
+
+      probe.onerror = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        cleanup();
+        resolve('');
+      };
+
+      probe.src = url;
+      document.body.appendChild(probe);
+    });
+  }
+
+  function loadNewsMarkdown(url) {
+    return fetch(url, { cache: 'no-cache' })
+      .then((res) => {
+        if (!res.ok) {
+          const notFoundErr = new Error('news.md HTTP error');
+          notFoundErr.isHttpStatusError = true;
+          throw notFoundErr;
+        }
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (contentType.includes('text/html')) {
+          const htmlErr = new Error('Unexpected HTML response for news.md');
+          htmlErr.isHttpStatusError = true;
+          throw htmlErr;
+        }
+        return res.text();
+      })
+      .catch((err) => {
+        // If served over HTTP/HTTPS and the server returned 404/error, the file doesn't exist
+        if (err && err.isHttpStatusError) {
+          return '';
+        }
+        return new Promise((resolve) => {
+          try {
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', url, true);
+            xhr.onload = () => {
+              if (xhr.status === 200 || (xhr.status === 0 && xhr.responseText)) {
+                resolve(xhr.responseText);
+              } else if (xhr.status >= 400) {
+                resolve('');
+              } else {
+                loadNewsViaIframe(url).then(resolve);
+              }
+            };
+            xhr.onerror = () => {
+              loadNewsViaIframe(url).then(resolve);
+            };
+            xhr.send();
+          } catch (_) {
+            loadNewsViaIframe(url).then(resolve);
+          }
+        });
+      });
+  }
+
+  if (newsSection && newsContent) {
+    loadNewsMarkdown(NEWS_RELATIVE_PATH)
+      .then((rawText) => {
+        const trimmed = (rawText || '').trim();
+        if (!trimmed || /^<!doctype\s+html/i.test(trimmed) || /^<html/i.test(trimmed)) {
+          newsSection.hidden = true;
+          return;
+        }
+
+        const lines = trimmed
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l.length > 0);
+
+        if (lines.length === 0) {
+          newsSection.hidden = true;
+          return;
+        }
+
+        newsContent.innerHTML = '';
+        newsSection.hidden = false;
+
+        const cursor = document.createElement('span');
+        cursor.className = 'news-cursor';
+        cursor.setAttribute('aria-hidden', 'true');
+
+        let lineIdx = 0;
+        let charIdx = 0;
+        let currentLineEl = null;
+        let currentTextNode = null;
+        let typingTimer = null;
+        let finished = false;
+
+        function finishImmediately() {
+          if (finished) return;
+          finished = true;
+          if (typingTimer) clearTimeout(typingTimer);
+          newsContent.innerHTML = '';
+          lines.forEach((lineText, idx) => {
+            const p = document.createElement('div');
+            p.className = 'news-line';
+            p.textContent = lineText;
+            if (idx === lines.length - 1) {
+              p.appendChild(cursor);
+            }
+            newsContent.appendChild(p);
+          });
+        }
+
+        function typeNextChar() {
+          if (finished) return;
+          if (lineIdx >= lines.length) {
+            finished = true;
+            return;
+          }
+
+          const lineText = lines[lineIdx];
+          if (!currentLineEl) {
+            currentLineEl = document.createElement('div');
+            currentLineEl.className = 'news-line';
+            currentTextNode = document.createTextNode('');
+            currentLineEl.appendChild(currentTextNode);
+            currentLineEl.appendChild(cursor);
+            newsContent.appendChild(currentLineEl);
+          }
+
+          if (charIdx < lineText.length) {
+            currentTextNode.nodeValue += lineText.charAt(charIdx);
+            charIdx += 1;
+            typingTimer = setTimeout(typeNextChar, 18);
+          } else {
+            lineIdx += 1;
+            charIdx = 0;
+            currentLineEl = null;
+            currentTextNode = null;
+            typingTimer = setTimeout(typeNextChar, 160);
+          }
+        }
+
+        newsSection.addEventListener('click', finishImmediately, { once: true });
+        typeNextChar();
+      })
+      .catch(() => {
+        newsSection.hidden = true;
+      });
   }
 });

@@ -112,14 +112,14 @@ class nodeFactory:
             if n.getNodeIndex() == index:
                 return f"{n.getNodeIndex()}(\"{n.getNodeName()}\", \"{n.getTopic()}\", [{n.getType()}]"
 
-    # 📎 returns textual - script representation of <meta> section for SHUNT, BRIDGE, SLAVE, or TELEMETRY nodes
+    # 📎 returns textual - script representation of <meta> section for SHUNT, BRIDGE, SLAVE, or DELEGATE nodes
     def readMeta(self, index):
         for n in self.__nodes:
             if n.getNodeIndex() != index:
                 continue
             varText = ""
-            if n.getType() == "TELEMETRY":
-                varText = f"{varText}\t\tepoh={n.getTelemetryEpoh()}\n"
+            if n.getType() == "DELEGATE":
+                varText = f"{varText}\t\tepoh={n.getDelegateEpoh()}\n"
                 return varText
             if n.getSlaveOf() != None:
                 varText = f"{varText}\t\tmaster = {n.getSlaveOf()}\n"
@@ -129,14 +129,25 @@ class nodeFactory:
             return varText
         return ""
 
-    # 📎 returns textual - script representation of <list> section for TELEMETRY nodes
-    def readList(self, index):
+    # 📎 returns textual - script representation of <reading> section for DELEGATE nodes
+    def readReading(self, index):
         for n in self.__nodes:
             if n.getNodeIndex() != index:
                 continue
             varText = ""
-            for item in n.getTelemetryList():
+            for item in n.getDelegateReading():
                 varText = f"{varText}\t\t{item}\n"
+            return varText
+        return ""
+
+    # 📎 returns textual - script representation of <writing> section for DELEGATE nodes
+    def readWriting(self, index):
+        for n in self.__nodes:
+            if n.getNodeIndex() != index:
+                continue
+            varText = ""
+            for item in n.getDelegateWriting():
+                varText = f"{varText}\t\t{item.get('type', 'string')} {item.get('ref', '')}\n"
             return varText
         return ""
 
@@ -229,10 +240,11 @@ class nodeFactory:
                 n = nodeObj.getNodeIndex()
                 text= self.readHeader(n)
                 text = text + "){\n"
-                if nodeObj.getType() == "TELEMETRY":
+                if nodeObj.getType() == "DELEGATE":
                     metaText = self.readMeta(n)
-                    listText = self.readList(n)
-                    text = f"{text}\t<meta>\n{metaText}\t</meta>\n\n\t<list>\n{listText}\t</list>\n}}\n"
+                    readingText = self.readReading(n)
+                    writingText = self.readWriting(n)
+                    text = f"{text}\t<meta>\n{metaText}\t</meta>\n\n\t<reading>\n{readingText}\t</reading>\n\n\t<writing>\n{writingText}\t</writing>\n}}\n"
                     content = f"{content}{text}\n"
                     text = ""
                     continue
@@ -361,9 +373,10 @@ class nodeFactory:
                 varObj = n.getVariable(varName)
                 value = n.getVariableValueByName(value)
                 force = None
-                if __tokens[0] == "Ci":
-                    force = self.getVariableByReference(__nodeIndex, __tokens[2], int(__tokens[3]), True)
-                    force = n.getVariableValueByName(force)
+                if __tokens[2] == "C" or __tokens[2] == "T":
+                    forceRef = self.getVariableByReference(__nodeIndex, __tokens[2], int(__tokens[3]), True)
+                    if forceRef != None:
+                        force = n.getVariableValueByName(forceRef)
                 
                 conf = None
                 if __tokens[2] == "C":
@@ -376,10 +389,11 @@ class nodeFactory:
                     else:
                         conf = float(__tokens[4])    
 
+                forceStr = "" if force is None else str(force).replace("\"", "").strip()
+                if forceStr.lower() == "null":
+                    forceStr = ""
+
                 if __tokens[0] == "Ci":
-                    forceStr = "" if force is None else str(force).replace("\"", "").strip()
-                    if forceStr.lower() == "null":
-                        forceStr = ""
                     if __tokens[2]== "C":
                         if forceStr != "" and str(conf) == forceStr:
                             valid = True
@@ -391,13 +405,19 @@ class nodeFactory:
                         elif forceStr == "" and str(value) == str(conf):
                             valid = True
                 elif __tokens[0] == "Cr":
-                    previous = n.getVariableValueByName(varName)
-                    if conf == previous:
-                        valid = True
-                    else:
-                        n.setVariableValueByName(varName, conf)
-                        valid = False
-                        demandUpdate = __nodeIndex
+                    if __tokens[2] == "S" or __tokens[2] == "R":
+                        previous = n.getVariableValueByName(varName)
+                        if conf == previous:
+                            valid = True
+                        else:
+                            n.setVariableValueByName(varName, conf)
+                            valid = False
+                            demandUpdate = __nodeIndex
+                    elif __tokens[2] == "C" or __tokens[2] == "T":
+                        if forceStr != "":
+                            valid = (str(conf) == forceStr)
+                        else:
+                            valid = (str(conf) == str(value))
             elif __tokens[0] == "Cq":
                 valid = True
                 demandUpdate = __nodeIndex
@@ -406,11 +426,11 @@ class nodeFactory:
 
         return valid, demandUpdate
 
-    # 📎 processes telemetry poll requests (TL_<nodeIndex>_<varName>) and returns RD_<nodeIndex>_<value> responses
+    # 📎 processes delegate poll requests (TL_<nodeIndex>_<varName>) and returns RD_<nodeIndex>_<value> responses
     def processTelemetry(self, text, topic=None):
         if topic is not None:
             for n in self.__nodes:
-                if n.getTopic() == topic and n.getType() == "TELEMETRY":
+                if n.getTopic() == topic and n.getType() == "DELEGATE":
                     n.setPresence(True)
                     n.setPresenceTimeStamp(round(time.time()))
                     break
@@ -444,6 +464,86 @@ class nodeFactory:
             responses.append(f"RD_{targetIdx}_{valStr}")
 
         return " ".join(responses)
+
+    # 📎 processes delegate remote instructions (RI_<nodeIndex>_<varName>_<value>) for variables permitted in <writing>
+    def processDelegateWrite(self, text, topic=None):
+        delegateNode = None
+        if topic is not None:
+            for n in self.__nodes:
+                if n.getTopic() == topic and n.getType() == "DELEGATE":
+                    delegateNode = n
+                    n.setPresence(True)
+                    n.setPresenceTimeStamp(round(time.time()))
+                    break
+
+        tokens = [t.strip() for t in str(text).split(" ") if t.strip() != ""]
+        updated = False
+
+        for tok in tokens:
+            if not tok.startswith("RI_"):
+                continue
+            headerParts = tok.split("_", 2)
+            if len(headerParts) < 3:
+                continue
+            try:
+                targetIdx = int(headerParts[1])
+            except Exception:
+                continue
+            rest = headerParts[2]
+
+            matchedVarName = None
+            rawVal = None
+            expectedType = None
+
+            if delegateNode is not None:
+                for wItem in delegateNode.getDelegateWriting():
+                    ref = str(wItem.get("ref", "")).strip()
+                    prefix = f"${targetIdx}$"
+                    if ref.startswith(prefix):
+                        candidateVar = ref[len(prefix):]
+                        if rest.startswith(candidateVar + "_"):
+                            matchedVarName = f"${candidateVar}"
+                            rawVal = rest[len(candidateVar) + 1:]
+                            expectedType = str(wItem.get("type", "string")).strip()
+                            break
+
+            if matchedVarName is None:
+                if delegateNode is not None:
+                    logit(f"Delegate node {delegateNode.getNodeIndex()} attempted unauthorized or malformed write: {tok}", 2)
+                    continue
+                subParts = rest.split("_", 1)
+                if len(subParts) < 2:
+                    continue
+                cleanVar = subParts[0].strip().lstrip("$")
+                matchedVarName = f"${cleanVar}"
+                rawVal = subParts[1]
+
+            targetNode = self.getNodeByIndex(targetIdx)
+            if targetNode is None:
+                continue
+            varObj = targetNode.getVariable(matchedVarName)
+            if varObj is None:
+                continue
+
+            checkType = expectedType if expectedType is not None else varObj.getType()
+            try:
+                if "int" in checkType or "fun" in checkType:
+                    coercedVal = int(rawVal)
+                elif "float" in checkType:
+                    coercedVal = float(rawVal)
+                elif "string" in checkType:
+                    sVal = str(rawVal).replace("\"", "")
+                    if sVal.lower() == "null":
+                        sVal = ""
+                    coercedVal = sVal
+                else:
+                    coercedVal = rawVal
+                targetNode.setVariableValueByName(matchedVarName, coercedVal)
+                updated = True
+            except Exception as e:
+                logit(f"Delegate write type validation failed for {tok} (expected {checkType}): {e}", 2)
+
+        return updated
 
     # 📎 lists throught epoh of all nodes and takes the shorter epoh among them
     def calculateFactoryEpoh(self):
@@ -512,7 +612,7 @@ class nodeFactory:
         self.__packedMessages.clear()
         for n in self.getNodes():
 
-            if n.getType() == "BRIDGE" or n.getType() == "SLAVE" or n.getType() == "TELEMETRY":
+            if n.getType() == "BRIDGE" or n.getType() == "SLAVE" or n.getType() == "DELEGATE":
                 continue
             
             ind = n.getNodeIndex()

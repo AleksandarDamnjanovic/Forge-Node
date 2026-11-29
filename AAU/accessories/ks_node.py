@@ -7,7 +7,7 @@ from accessories.ks_logger import logit
 class node:
     def __init__(self, nodeIndex, nodeName, unitTopic, variables, sensors, elementLists, elementTriggers,  
                 elementSwitches, valConditions, serials, funNames, timeLimits, unitType, slaveOf, masterOf: list,
-                telemetryEpoh = None, telemetryList = None):
+                delegateEpoh = None, delegateReading = None, delegateWriting = None):
         self.__nodeIdex = nodeIndex
         self.__nodeName = nodeName
         self.__unitTopic = unitTopic
@@ -23,8 +23,9 @@ class node:
         self.__unitType = unitType
         self.__slaveOf = slaveOf
         self.__masterOf = masterOf
-        self.__telemetryEpoh = telemetryEpoh if telemetryEpoh is not None else 1
-        self.__telemetryList = telemetryList if telemetryList is not None else list()
+        self.__delegateEpoh = delegateEpoh if delegateEpoh is not None else 1
+        self.__delegateReading = delegateReading if delegateReading is not None else list()
+        self.__delegateWriting = delegateWriting if delegateWriting is not None else list()
         self.__presence = False
         self.__presenceTimeStamp = 0
         self.resetEpoh()
@@ -68,30 +69,67 @@ class node:
     def getSlaveOf(self):
         return self.__slaveOf
 
-    def getTelemetryEpoh(self):
-        return self.__telemetryEpoh
+    def getDelegateEpoh(self):
+        return self.__delegateEpoh
 
-    def setTelemetryEpoh(self, epoh):
-        self.__telemetryEpoh = int(epoh)
+    def setDelegateEpoh(self, epoh):
+        self.__delegateEpoh = int(epoh)
 
-    def getTelemetryList(self):
-        return self.__telemetryList
+    def getDelegateReading(self):
+        return self.__delegateReading
 
-    def setTelemetryList(self, telemetryList: list):
-        self.__telemetryList = telemetryList
+    def setDelegateReading(self, readingList: list):
+        self.__delegateReading = readingList
 
-    def addTelemetryVariable(self, varRef):
-        if varRef not in self.__telemetryList:
+    def addDelegateReading(self, varRef):
+        if varRef not in self.__delegateReading:
             support.lock.acquire()
-            self.__telemetryList.append(varRef)
+            self.__delegateReading.append(varRef)
             support.lock.release()
             return True
         return False
 
-    def removeTelemetryVariable(self, varRef):
-        if varRef in self.__telemetryList:
+    def removeDelegateReading(self, varRef):
+        if varRef in self.__delegateReading:
             support.lock.acquire()
-            self.__telemetryList.remove(varRef)
+            self.__delegateReading.remove(varRef)
+            support.lock.release()
+            return True
+        return False
+
+    def getDelegateWriting(self):
+        return self.__delegateWriting
+
+    def setDelegateWriting(self, writingList: list):
+        self.__delegateWriting = writingList
+
+    def getDelegateWritingItem(self, varRef):
+        for item in self.__delegateWriting:
+            if item.get("ref") == varRef:
+                return item
+        return None
+
+    def addDelegateWriting(self, varType, varRef):
+        support.lock.acquire()
+        try:
+            for item in self.__delegateWriting:
+                if item.get("ref") == varRef:
+                    item["type"] = varType
+                    return True
+            self.__delegateWriting.append({"type": varType, "ref": varRef})
+            return True
+        finally:
+            support.lock.release()
+
+    def removeDelegateWriting(self, varRef):
+        target = None
+        for item in self.__delegateWriting:
+            if item.get("ref") == varRef:
+                target = item
+                break
+        if target != None:
+            support.lock.acquire()
+            self.__delegateWriting.remove(target)
             support.lock.release()
             return True
         return False
@@ -117,6 +155,10 @@ class node:
                 return i
 
     def appendVariableToTheNode(self, variable):
+        for idx, existing in enumerate(self.__vars):
+            if existing.getName() == variable.getName():
+                self.__vars[idx] = variable
+                return
         self.__vars.append(variable)
 
     def removeVariableByName(self, varName):
@@ -141,6 +183,25 @@ class node:
             if i.getName() == sensorName:
                 return i
 
+    def addSensor(self, sen):
+        support.lock.acquire()
+        self.__sens.append(sen)
+        support.lock.release()
+        return True
+
+    def removeSensorByName(self, sensorName):
+        target = None
+        for i in self.__sens:
+            if i.getName() == sensorName:
+                target = i
+                break
+        if target != None:
+            support.lock.acquire()
+            self.__sens.remove(target)
+            support.lock.release()
+            return True
+        return False
+
     def getElementLists(self):
         return self.__elLists
 
@@ -148,6 +209,25 @@ class node:
         for i in self.__elLists:
             if i.getName() == listName:
                 return i
+
+    def addElementList(self, el):
+        support.lock.acquire()
+        self.__elLists.append(el)
+        support.lock.release()
+        return True
+
+    def removeListByName(self, listName):
+        target = None
+        for i in self.__elLists:
+            if i.getName() == listName:
+                target = i
+                break
+        if target != None:
+            support.lock.acquire()
+            self.__elLists.remove(target)
+            support.lock.release()
+            return True
+        return False
     
     def getElementTriggers(self):
         return self.__elTrigger
@@ -156,6 +236,25 @@ class node:
         for i in self.__elTrigger:
             if i.getName()== triggerName:
                 return i
+
+    def addElementTrigger(self, tr):
+        support.lock.acquire()
+        self.__elTrigger.append(tr)
+        support.lock.release()
+        return True
+
+    def removeTriggerByName(self, triggerName):
+        target = None
+        for i in self.__elTrigger:
+            if i.getName() == triggerName:
+                target = i
+                break
+        if target != None:
+            support.lock.acquire()
+            self.__elTrigger.remove(target)
+            support.lock.release()
+            return True
+        return False
     
     def getElementSwitches(self):
         return self.__elSwitch
@@ -164,6 +263,25 @@ class node:
         for i in self.__elSwitch:
             if i.getName() == switchName:
                 return i
+
+    def addElementSwitch(self, sw):
+        support.lock.acquire()
+        self.__elSwitch.append(sw)
+        support.lock.release()
+        return True
+
+    def removeSwitchByName(self, switchName):
+        target = None
+        for i in self.__elSwitch:
+            if i.getName() == switchName:
+                target = i
+                break
+        if target != None:
+            support.lock.acquire()
+            self.__elSwitch.remove(target)
+            support.lock.release()
+            return True
+        return False
     
     def getValueConditions(self):
         return self.__valConditions
@@ -398,7 +516,7 @@ class node:
    # 📎 processes messages for entire node
     def processNode(self):
         self.resetEpoh()
-        if self.__unitType == "TELEMETRY":
+        if self.__unitType == "DELEGATE":
             return
 
         for v in self.__vars:

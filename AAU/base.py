@@ -62,6 +62,8 @@ def on_message(client, data, message):
                 client = clients.get(0)
                 if client != None:
                     client.publish("admin", mess)
+                if "UPDATED" in mess:
+                    rerun()
         else:
             if text.__contains__("\r"):
                 text= str(text).replace("\r", " ")
@@ -82,7 +84,16 @@ def on_message(client, data, message):
                 if len(__tokens) == 0 or __tokens[0]=="I" or __tokens[0]== "Q" or __tokens[0]== "RD":
                     return
 
-                if any(l.startswith("TL_") for l in __lines):
+                has_ri = any(l.startswith("RI_") for l in __lines)
+                has_tl = any(l.startswith("TL_") for l in __lines)
+
+                if has_ri:
+                    with support.rerunLock:
+                        updated = support.factory.processDelegateWrite(text, message.topic)
+                    if updated:
+                        rerun()
+
+                if has_tl:
                     with support.rerunLock:
                         reply = support.factory.processTelemetry(text, message.topic)
                     if reply != "":
@@ -95,6 +106,8 @@ def on_message(client, data, message):
                                 break
                         if targetClient != None:
                             targetClient.publish(message.topic, reply)
+
+                if has_ri or has_tl:
                     return
 
                 __result = True
