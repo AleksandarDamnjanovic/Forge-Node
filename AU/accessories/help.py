@@ -57,8 +57,25 @@ FUNCTIONS
 \tremove-serial-program index name
 \t\tremoves serial program by provided name and from node with provided index
 
+\tadd-counter-program index name direction epoh targetVar tick functionName=None
+\t\tcreates new counter program (direction 1 turns 1 -> 0 after epoh seconds; direction 0 turns 0 -> 1 after epoh seconds).
+\t\ttargetVar must be a switch control variable, switch force variable, or fun variable.
+\t\ttick is an integer variable holding starting moment in milliseconds (initialized to 0).
+
+\tremove-counter-program index name
+\t\tremoves counter program by provided name from node with provided index
+
 \tget-sensor-readings index name
 \t\treturns readings from the sensor by provided name and from node by provided index
+
+\tget-signal-readings index name
+\t\treturns readings (up to 10-character no-space string) from the signal by provided name on node by provided index
+
+\tadd-signal index name sigIndex readingsVar
+\t\tadds a signal("name", sigIndex, readingsVar) inside <sensors> on node by provided index
+
+\tremove-signal index name
+\t\tremoves a signal by provided name from node by provided index
 
 \tread-var index name
 \t\treads variable by provided name and from node by provided index

@@ -123,6 +123,8 @@ class nodeFactory:
                 return varText
             if n.getSlaveOf() != None:
                 varText = f"{varText}\t\tmaster = {n.getSlaveOf()}\n"
+            elif n.getType() == "BRIDGE":
+                varText = f"{varText}\t\tmaster = null\n"
             if n.getMasterOf() != None and len(n.getMasterOf()) > 0:
                 slavesStr = ", ".join(str(s) for s in n.getMasterOf())
                 varText = f"{varText}\t\tslaves = [{slavesStr}]\n"
@@ -162,6 +164,8 @@ class nodeFactory:
                 if ep == None:
                     ep = "NULL"
                 varText = f"{varText}\t\tsensor(\"{s.getName()}\", {s.getIndex()}, {ep}, {s.getReadings()});\n"
+            for sig in n.getSignals():
+                varText = f"{varText}\t\tsignal(\"{sig.getName()}\", {sig.getIndex()}, {sig.getReadings()});\n"
             return f"{varText}"
         
     # 📎 returns all of elements(lists, triggers and swithes) in textual - script form for the purpose of 
@@ -224,6 +228,14 @@ class nodeFactory:
                 varText = f"{varText}{v.getElements()}, {v.getEpoh()}, {v.getSwitchTime()}, {v.getLastIndex()});"
                 text = f"{text}{varText}\n"
                 varText= ""
+            varText = ""
+            for v in n.getCounters():
+                if v.getFunName() != None:
+                    varText = f"\t\t{v.getFunName()} = counter(\"{v.getName()}\", {v.getDirection()}, {v.getEpoh()}, {v.getTargetVar()}, {v.getTick()});\n"
+                else:
+                    varText = f"\t\tcounter(\"{v.getName()}\", {v.getDirection()}, {v.getEpoh()}, {v.getTargetVar()}, {v.getTick()});\n"
+                text = f"{text}{varText}"
+                varText = ""
             varText = ""
             for v in n.getTimeLimits():
                 varText= f"\t\ttimeLim({v.getFunction()}, {v.getStart()}, {v.getEnd()});\n"
@@ -316,6 +328,12 @@ class nodeFactory:
                 if vv.getIndex() == elIndex:
                     v = vv.getReadings()
                     break
+        elif elType == "SI":
+            vg = n.getSignals()
+            for vv in vg:
+                if vv.getIndex() == elIndex:
+                    v = vv.getReadings()
+                    break
         return v
 
     # 📎 deals with presence varible per node
@@ -364,6 +382,23 @@ class nodeFactory:
             return True, -1
 
         try:
+            if (__tokens[0] == "Ci" or __tokens[0] == "Cr") and len(__tokens) >= 4 and __tokens[2] == "SI":
+                sigIndex = int(__tokens[3])
+                rawMsg = "_".join(__tokens[4:]) if len(__tokens) >= 5 else ""
+                sigVal = str(rawMsg).replace("\"", "").replace(" ", "").strip()[:10]
+                sigObj = n.getSignalByIndex(sigIndex)
+                if sigObj != None:
+                    sigObj.setValue(sigVal)
+                varName = self.getVariableByReference(__nodeIndex, "SI", sigIndex)
+                if varName != None:
+                    previous = n.getVariableValueByName(varName)
+                    prevStr = "" if previous is None else str(previous).replace("\"", "").strip()
+                    if prevStr != sigVal:
+                        n.setVariableValueByName(varName, sigVal)
+                        demandUpdate = __nodeIndex
+                valid = True
+                return valid, demandUpdate
+
             if __tokens[0] == "Ci" or __tokens[0] == "Cr":
 
                 value = self.getVariableByReference(__nodeIndex, __tokens[2], int(__tokens[3]))
@@ -612,7 +647,7 @@ class nodeFactory:
         self.__packedMessages.clear()
         for n in self.getNodes():
 
-            if n.getType() == "BRIDGE" or n.getType() == "SLAVE" or n.getType() == "DELEGATE":
+            if n.getType() == "SLAVE" or n.getType() == "DELEGATE" or (n.getType() == "BRIDGE" and not n.isBridgeSuperior()):
                 continue
             
             ind = n.getNodeIndex()

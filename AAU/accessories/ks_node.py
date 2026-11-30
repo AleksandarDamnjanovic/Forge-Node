@@ -2,17 +2,19 @@ import re
 import support
 import datetime
 import time
+import math
 from accessories.ks_logger import logit
 
 class node:
     def __init__(self, nodeIndex, nodeName, unitTopic, variables, sensors, elementLists, elementTriggers,  
                 elementSwitches, valConditions, serials, funNames, timeLimits, unitType, slaveOf, masterOf: list,
-                delegateEpoh = None, delegateReading = None, delegateWriting = None):
+                delegateEpoh = None, delegateReading = None, delegateWriting = None, counters = None, signals = None):
         self.__nodeIdex = nodeIndex
         self.__nodeName = nodeName
         self.__unitTopic = unitTopic
         self.__vars= variables
         self.__sens= sensors
+        self.__signals = signals if signals is not None else list()
         self.__elLists = elementLists
         self.__elTrigger = elementTriggers
         self.__elSwitch = elementSwitches
@@ -20,6 +22,7 @@ class node:
         self.__serials = serials
         self.__funNames= funNames
         self.__timeLims = timeLimits
+        self.__counters = counters if counters is not None else list()
         self.__unitType = unitType
         self.__slaveOf = slaveOf
         self.__masterOf = masterOf
@@ -68,6 +71,12 @@ class node:
     
     def getSlaveOf(self):
         return self.__slaveOf
+
+    def setSlaveOf(self, slaveOf):
+        self.__slaveOf = slaveOf
+
+    def isBridgeSuperior(self):
+        return self.__unitType == "BRIDGE" and self.__slaveOf == None
 
     def getDelegateEpoh(self):
         return self.__delegateEpoh
@@ -198,6 +207,38 @@ class node:
         if target != None:
             support.lock.acquire()
             self.__sens.remove(target)
+            support.lock.release()
+            return True
+        return False
+
+    def getSignals(self):
+        return self.__signals
+
+    def getSignalByName(self, signalName):
+        for i in self.__signals:
+            if i.getName() == signalName:
+                return i
+
+    def getSignalByIndex(self, sigIndex):
+        for i in self.__signals:
+            if i.getIndex() == int(sigIndex):
+                return i
+
+    def addSignal(self, sig):
+        support.lock.acquire()
+        self.__signals.append(sig)
+        support.lock.release()
+        return True
+
+    def removeSignalByName(self, signalName):
+        target = None
+        for i in self.__signals:
+            if i.getName() == signalName:
+                target = i
+                break
+        if target != None:
+            support.lock.acquire()
+            self.__signals.remove(target)
             support.lock.release()
             return True
         return False
@@ -381,6 +422,36 @@ class node:
         except Exception as e:
             logit(f"unable to remove time lim program from the list\r\n\t{e}", 2)
             return False   
+
+    def getCounters(self):
+        return self.__counters
+
+    def addCounterProgram(self, c):
+        try:
+            support.lock.acquire()
+            self.__counters.append(c)
+            support.lock.release()
+            return True
+        except Exception as e:
+            logit(f"counter program unable to add to the list\r\n\t{e}", 2)
+            return False
+
+    def removeCounterProgram(self, name):
+        try:
+            target = None
+            for i in self.__counters:
+                if i.getName() == name:
+                    target = i
+                    break
+            if target != None:
+                support.lock.acquire()
+                self.__counters.remove(target)
+                support.lock.release()
+                return True
+            return False
+        except Exception as e:
+            logit(f"unable to remove counter program from the list\r\n\t{e}", 2)
+            return False
     # **************************************************************************************************
 
     # 📎 returns global index and variable name for global variable
@@ -519,17 +590,104 @@ class node:
         if self.__unitType == "DELEGATE":
             return
 
-        for v in self.__vars:
-            if v.getType() == "fun":
-                v.setValue(1)
+        for tl in self.__timeLims:
+            self.setFunNameValue(tl.getFunction(), 1)
 
         self.processTimeLimits()
+        self.processCounters()
         self.processValConditions()
         self.processSerial()
+        self.processCounters()
         self.processSwitches()
         self.processTriggers()
         self.processLists()
         self.processSensors()
+
+    def isSwitchForceVariable(self, varName):
+        ind, nm = self.getGlobalPair(varName)
+        if ind == None:
+            for sw in self.getElementSwitches():
+                if sw.getForce() == varName:
+                    return True
+        else:
+            targetName = nm if str(nm).startswith("$") else f"${nm}"
+            for n in support.factory.getNodes():
+                if n.getNodeIndex() == ind:
+                    for sw in n.getElementSwitches():
+                        if sw.getForce() == targetName:
+                            return True
+        return False
+
+    def processCounters(self):
+        nowMs = round(time.time() * 1000)
+        for c in self.__counters:
+            if c.getFunName() != None:
+                if self.getVariableValueByName(c.getFunName()) != 1:
+                    continue
+
+            direction = int(c.getDirection())
+            epohRef = c.getEpoh()
+            if str(epohRef).startswith("$"):
+                epohVal = self.getVariableValueByName(epohRef)
+            else:
+                epohVal = epohRef
+            try:
+                epohSec = float(epohVal) if epohVal is not None else 0.0
+            except Exception:
+                epohSec = 0.0
+            epohMs = int(epohSec * 1000)
+
+            targetVar = c.getTargetVar()
+            tickVar = c.getTick()
+            rawVal = self.getVariableValueByName(targetVar)
+            rawTick = self.getVariableValueByName(tickVar)
+            try:
+                tickVal = int(rawTick) if rawTick is not None else 0
+            except Exception:
+                tickVal = 0
+
+            isForceVar = self.isSwitchForceVariable(targetVar)
+            inTriggerState = False
+            if isForceVar:
+                valStr = "" if rawVal is None else str(rawVal).replace("\"", "").strip()
+                if direction == 1:
+                    inTriggerState = (valStr == "1")
+                else:
+                    inTriggerState = (valStr == "0")
+            else:
+                try:
+                    numVal = int(rawVal) if rawVal is not None and str(rawVal).strip() != "" else 0
+                except Exception:
+                    numVal = 0
+                if direction == 1:
+                    inTriggerState = (numVal == 1)
+                else:
+                    inTriggerState = (numVal == 0)
+
+            if not inTriggerState:
+                if tickVal != 0:
+                    self.setVariableValueByName(tickVar, 0)
+                continue
+
+            if tickVal <= 0 or tickVal > nowMs:
+                self.setVariableValueByName(tickVar, nowMs)
+                remSec = max(1, int(math.ceil(epohMs / 1000.0))) if epohMs > 0 else 1
+                if self.__nodeEpoh > remSec:
+                    self.__nodeEpoh = remSec
+            else:
+                elapsedMs = nowMs - tickVal
+                if elapsedMs >= epohMs:
+                    if isForceVar:
+                        self.setVariableValueByName(targetVar, "")
+                    else:
+                        newTargetVal = 0 if direction == 1 else 1
+                        self.setVariableValueByName(targetVar, newTargetVal)
+                    self.setVariableValueByName(tickVar, 0)
+                else:
+                    remMs = epohMs - elapsedMs
+                    remSec = max(1, int(math.ceil(remMs / 1000.0)))
+                    if self.__nodeEpoh > remSec:
+                        self.__nodeEpoh = remSec
 
     # 📎 function for processing program for serial swithcing and function change switch that actually checks 
     # 📎 conditions necessary for next switch to be turned on ***********************************************

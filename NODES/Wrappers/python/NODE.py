@@ -9,7 +9,8 @@
 
 class NODE:
     def __init__(this, index, numOfSwitches, numOfSensors, numOfTransmitters, 
-            switches: list[bool], sensors: list[float], transmitters: list[str]):
+            switches: list[bool], sensors: list[float], transmitters: list[str],
+            numOfSignals: int = 0, signals: list[str] = None):
         this.index = index
         this.numOfSensors = numOfSensors
         this.numOfSwitches = numOfSwitches
@@ -17,6 +18,17 @@ class NODE:
         this.switches = switches
         this.sensors = sensors
         this.transmitters = transmitters
+        if signals is not None:
+            this.signals = [this._sanitizeSignal(s) for s in signals]
+            this.numOfSignals = numOfSignals if numOfSignals > 0 else len(this.signals)
+        else:
+            this.numOfSignals = max(0, int(numOfSignals or 0))
+            this.signals = [""] * this.numOfSignals
+
+    @staticmethod
+    def _sanitizeSignal(value) -> str:
+        clean = "" if value is None else str(value).replace("\"", "").replace(" ", "").strip()
+        return clean[:10]
 
     def generateMessage(this):
         message = ""
@@ -28,6 +40,11 @@ class NODE:
 
         for i in range(0, this.numOfSensors):
             message = f"{message}Cr_{this.index}_R_{str(i)}_{str(this.sensors[i])} "
+
+        for i in range(0, min(this.numOfSignals, len(this.signals))):
+            sigVal = this._sanitizeSignal(this.signals[i])
+            if sigVal != "":
+                message = f"{message}Ci_{this.index}_SI_{str(i)}_{sigVal} "
 
         return message
 
@@ -84,3 +101,12 @@ class NODE:
     def setSensorValue(this, elIndex, value: float):
         if 0 <= elIndex < this.numOfSensors:
             this.sensors[elIndex] = float(value)
+
+    def getSignalValue(this, elIndex) -> str:
+        if 0 <= elIndex < min(this.numOfSignals, len(this.signals)):
+            return this.signals[elIndex]
+        return ""
+
+    def setSignalValue(this, elIndex, value: str):
+        if 0 <= elIndex < min(this.numOfSignals, len(this.signals)):
+            this.signals[elIndex] = this._sanitizeSignal(value)

@@ -3,8 +3,14 @@
 # Forge Node
 
 ## News
-- since November 22. Forge Node is ready for testing.
-- since November 29. Telemetry nodes as major architecture improvement are introduced into the system.
+- Since November 22: Forge Node is ready for testing.
+- Since November 29: Telemetry nodes have been introduced into the system as a major architectural improvement.
+- Since November 30:
+  - The Telemetry node has been replaced by the Delegate node, which can both read and write allowed system values.
+  - The counter program is now supported.
+  - The signal element is now supported.
+  - The Bridge node gained an additional feature called BRIDGE SUPERIOR for situations where the internet is accessible to a subnetwork.
+  - The Shunt node can now support multiple bridges.
 
 ## Video tutorials
 - [Introduction and fast setup](https://youtu.be/HvorUbc178w)

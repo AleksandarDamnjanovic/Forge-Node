@@ -20,17 +20,30 @@ NODE::NODE(int type,
             float *sensors,
             int numOfSwitches,
             int numOfSensors,
-            int numOfTransmitters){
+            int numOfTransmitters,
+            String *signals,
+            int numOfSignals){
     NODE::type = type;
     NODE::slaveTo = slaveTo;
     NODE::switches = switches;
     NODE::switchStates = switchStates;
     NODE::transmitters = transmitters;
     NODE::sensors = sensors;
+    NODE::signals = signals;
     NODE::nodeIndex = nodeIndex;
     NODE::numOfSwitches = numOfSwitches;
     NODE::numOfSensors = numOfSensors;
     NODE::numOfTransmitters = numOfTransmitters;
+    NODE::numOfSignals = (signals != NULL && numOfSignals > 0) ? numOfSignals : 0;
+}
+
+static String sanitizeSignalString(String raw) {
+    raw.trim();
+    raw.replace(" ", "");
+    if (raw.length() > 10) {
+        raw = raw.substring(0, 10);
+    }
+    return raw;
 }
 
 String NODE::getResponse(){
@@ -46,6 +59,17 @@ String NODE::getResponse(){
         memset(part, '\0', sizeof(part));
         snprintf(part, sizeof(part), "Cr_%d_R_%d_%0.1f ", getNodeIndex(), i, NODE::sensors[i]);
         response = response + String(part);
+    }
+    if(NODE::signals != NULL){
+        for(int i = 0; i < NODE::numOfSignals; i++){
+            String sigVal = sanitizeSignalString(NODE::signals[i]);
+            if(sigVal.length() > 0){
+                char part[40];
+                memset(part, '\0', sizeof(part));
+                snprintf(part, sizeof(part), "Ci_%d_SI_%d_%s ", getNodeIndex(), i, sigVal.c_str());
+                response = response + String(part);
+            }
+        }
     }
     return response;
 }
@@ -78,6 +102,12 @@ float NODE::getSensorByIndex(int index){
     return 0.0f;
 }
 
+String NODE::getSignalByIndex(int index){
+    if(NODE::signals != NULL && index >= 0 && index < NODE::numOfSignals)
+        return NODE::signals[index];
+    return "";
+}
+
 void NODE::setSwitchState(int index, int value){
     if(index >= 0 && index < NODE::numOfSwitches)
         NODE::switchStates[index] = (value == 1);
@@ -91,6 +121,11 @@ void NODE::setTransmitterValue(int index, String value){
 void NODE::setSensorValue(int index, float value){
     if(index >= 0 && index < NODE::numOfSensors)
         NODE::sensors[index] = value;
+}
+
+void NODE::setSignalValue(int index, String value){
+    if(NODE::signals != NULL && index >= 0 && index < NODE::numOfSignals)
+        NODE::signals[index] = sanitizeSignalString(value);
 }
 
 int *NODE::getSwitches(){
@@ -109,6 +144,10 @@ float *NODE::getSensors(){
     return NODE::sensors;
 }
 
+String *NODE::getSignals(){
+    return NODE::signals;
+}
+
 int NODE::getNumOfSwitches(){
     return NODE::numOfSwitches;
 }
@@ -119,6 +158,10 @@ int NODE::getNumOfSensors(){
 
 int NODE::getNumOfTransmitters(){
     return NODE::numOfTransmitters;
+}
+
+int NODE::getNumOfSignals(){
+    return NODE::numOfSignals;
 }
 
 void NODE::sensorRead(int index){

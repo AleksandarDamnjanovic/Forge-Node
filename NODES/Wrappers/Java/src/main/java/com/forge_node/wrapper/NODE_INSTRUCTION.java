@@ -28,7 +28,7 @@ public class NODE_INSTRUCTION {
             return lista;
         String tokens[] = cleaned.split("\\s+");
         for(String t: tokens)
-            if(t.startsWith("I_") || t.startsWith("Cr_")){
+            if(t.startsWith("I_") || t.startsWith("Cr_") || t.startsWith("Ci_")){
                 NODE_INSTRUCTION inst = new NODE_INSTRUCTION(t);
                 if(inst.getNodeIndex() > 0)
                     lista.add(inst);
@@ -44,7 +44,8 @@ public class NODE_INSTRUCTION {
             if(tokens.length < 4)
                 return;
             nodeIndex = Integer.parseInt(tokens[1].trim());
-            type = tokens[2].trim().charAt(0);
+            String rawType = tokens[2].trim();
+            type = "SI".equals(rawType) ? 'I' : rawType.charAt(0);
             elementIndex = Integer.parseInt(tokens[3].trim());
             switch(type){
                 case 'C':
@@ -60,6 +61,14 @@ public class NODE_INSTRUCTION {
                         stringValue = tokens[4].trim();
                     else
                         stringValue = "";
+                break;
+                case 'I':
+                    if(tokens.length >= 5){
+                        String s = tokens[4].replace(" ", "").trim();
+                        stringValue = s.length() > 10 ? s.substring(0, 10) : s;
+                    } else {
+                        stringValue = "";
+                    }
                 break;
                 case 'S':
                 break;

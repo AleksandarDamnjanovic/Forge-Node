@@ -29,7 +29,8 @@ class NODE_INSTRUCTION:
 
         try:
             this.nodeIndex = int(tokens[1].strip())
-            this.type = tokens[2].strip()[0]
+            rawType = tokens[2].strip()
+            this.type = "SI" if rawType == "SI" else rawType[0]
             this.elementIndex = int(tokens[3].strip())
             if this.type == "C" and len(tokens) >= 5:
                 this.intValue = int(tokens[4].strip())
@@ -37,6 +38,8 @@ class NODE_INSTRUCTION:
                 this.floatValue = float(tokens[4].strip())
             elif this.type == "T" and len(tokens) >= 5:
                 this.stringValue = "_".join(tokens[4:]).strip()
+            elif this.type == "SI" and len(tokens) >= 5:
+                this.stringValue = "_".join(tokens[4:]).replace(" ", "").strip()[:10]
         except Exception:
             this.nodeIndex = -1
 
@@ -49,7 +52,7 @@ class NODE_INSTRUCTION:
         if not cleaned:
             return lista
         for t in cleaned.split():
-            if t.startswith("I_") or t.startswith("Cr_"):
+            if t.startswith("I_") or t.startswith("Cr_") or t.startswith("Ci_"):
                 inst = NODE_INSTRUCTION(t)
                 if inst.getNodeIndex() > 0:
                     lista.append(inst)

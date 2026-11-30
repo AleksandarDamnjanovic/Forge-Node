@@ -21,7 +21,9 @@ BRIDGE::bridgeNODE::bridgeNODE(NODE *baseNode, BRIDGE *owner)
            baseNode->getSensors(),
            baseNode->getNumOfSwitches(),
            baseNode->getNumOfSensors(),
-           baseNode->getNumOfTransmitters()) {
+           baseNode->getNumOfTransmitters(),
+           baseNode->getSignals(),
+           baseNode->getNumOfSignals()) {
     this->parentBridge = owner;
 }
 
@@ -40,6 +42,9 @@ String BRIDGE::bridgeNODE::getResponse() {
                 message += String(part);
             } else if (n.getType() == 'R') {
                 snprintf(part, sizeof(part), "Cr_%d_R_%d_%0.1f ", n.getNodeIndex(), n.getElementIndex(), n.getFloatValue());
+                message += String(part);
+            } else if (n.getType() == 'I') {
+                snprintf(part, sizeof(part), "Ci_%d_SI_%d_%s ", n.getNodeIndex(), n.getElementIndex(), n.getStringValue().c_str());
                 message += String(part);
             }
         }
@@ -97,6 +102,16 @@ void BRIDGE::bridgeNODE::processSlaveConfirmations(String message) {
     }
 }
 
+BRIDGE::BRIDGE(NODE *baseNode, int bridgePORT) {
+    this->node = new bridgeNODE(baseNode, this);
+    this->shuntIP = "";
+    this->shuntPORT = 0;
+    this->bridgePORT = bridgePORT;
+    this->control = false;
+    this->aesKey = "";
+    this->slaveServer = NULL;
+}
+
 BRIDGE::BRIDGE(NODE *baseNode, String shuntIP, int shuntPORT, int bridgePORT, String aesSecretKey) {
     this->node = new bridgeNODE(baseNode, this);
     this->shuntIP = shuntIP;
@@ -105,6 +120,13 @@ BRIDGE::BRIDGE(NODE *baseNode, String shuntIP, int shuntPORT, int bridgePORT, St
     this->control = false;
     this->aesKey = aesSecretKey;
     this->slaveServer = NULL;
+}
+
+bool BRIDGE::isSuperior() const {
+    String ip = this->shuntIP;
+    ip.trim();
+    ip.toLowerCase();
+    return ip.length() == 0 || ip == "null" || this->shuntPORT <= 0;
 }
 
 BRIDGE::~BRIDGE() {

@@ -370,9 +370,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Fallback used only when index.html is opened directly via file:// in browsers
   // (like Chromium) that block local file:// fetch/XHR/iframe inspection via CORS.
-  const FALLBACK_NEWS_MD = `- since November 22. Forge Node is ready for testing.
-- since November 29. Telemetry nodes as major architecture improvement are introduced into the system.
-- since November 30. Telemetry node is replaced by Delegate node that can both read and write into allowed system values.`;
+  const FALLBACK_NEWS_MD = `- Since November 22: Forge Node is ready for testing.
+- Since November 29: Telemetry nodes have been introduced into the system as a major architectural improvement.
+- Since November 30:
+  - The Telemetry node has been replaced by the Delegate node, which can both read and write allowed system values.
+  - The counter program is now supported.
+  - The signal element is now supported.
+  - The Bridge node gained an additional feature called BRIDGE SUPERIOR for situations where the internet is accessible to a subnetwork.
+  - The Shunt node can now support multiple bridges.`;
 
   function loadNewsViaIframe(url) {
     return new Promise((resolve) => {
@@ -480,10 +485,10 @@ document.addEventListener('DOMContentLoaded', () => {
           return;
         }
 
-        const lines = trimmed
+        const lines = rawText
           .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter((l) => l.length > 0);
+          .map((l) => l.replace(/\s+$/, ''))
+          .filter((l) => l.trim().length > 0);
 
         if (lines.length === 0) {
           newsSection.hidden = true;

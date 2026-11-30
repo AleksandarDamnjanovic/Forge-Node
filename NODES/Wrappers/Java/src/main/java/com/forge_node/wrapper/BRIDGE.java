@@ -20,6 +20,7 @@ import java.util.List;
 
 public class BRIDGE {
     
+    private Client client;
     private bridgeNODE node = null;
     private String shuntIP = "";
     private int shuntPORT = -1;
@@ -33,19 +34,44 @@ public class BRIDGE {
 
     private final Object lock = new Object();
 
+    public BRIDGE(NODE node, int bridgePORT){
+        this(node, null, 0, bridgePORT, "");
+    }
+
     public BRIDGE(NODE node, String shuntIP, int shuntPORT, int bridgePORT){
         this(node, shuntIP, shuntPORT, bridgePORT, "");
     }
 
     public BRIDGE(NODE node, String shuntIP, int shuntPORT, int bridgePORT, String aesSecretKey){
         this.node = new bridgeNODE(node);
-        this.shuntIP = shuntIP;
-        this.shuntPORT = shuntPORT;
+        String cleanIp = shuntIP == null ? "" : shuntIP.trim();
+        if (cleanIp.equalsIgnoreCase("null")) {
+            cleanIp = "";
+        }
+        this.shuntIP = cleanIp;
+        this.shuntPORT = cleanIp.isEmpty() ? 0 : shuntPORT;
         this.bridgePORT = bridgePORT;
         this.aesKey = aesSecretKey == null ? "" : aesSecretKey;
 
         forSlaves = new ArrayList<>();
         forShunt = new ArrayList<>();
+    }
+
+    public boolean isSuperior(){
+        return this.shuntIP == null || this.shuntIP.isBlank() || this.shuntPORT <= 0;
+    }
+
+    public bridgeNODE getNode(){
+        return this.node;
+    }
+
+    public void setupClient(String name, String password, String ip, int port, String keystorePath,
+            String keystorePassword){
+        this.client = new Client(this.node, name, password, ip, port, keystorePath, keystorePassword);
+    }
+
+    public Client getClient(){
+        return this.client;
     }
 
     public void setAesKey(String secretKey){
@@ -177,6 +203,8 @@ public class BRIDGE {
     }
 
     public void initializeShuntHandler(){
+        if(isSuperior())
+            return;
         this.shunt = new shuntHandler(this.shuntIP, this.shuntPORT, this.node);
         this.shunt.startHandling();
     }
@@ -351,8 +379,8 @@ public class BRIDGE {
     public class bridgeNODE extends NODE{
 
         public bridgeNODE(NODE node){
-            super(node.getNodeIndex(), node.getNumOfSwitches(), node.getNumOfSensors(), node.getNumOfTransmitters(),
-            node.getClientNodeSwitches(), node.getClientNodeSensors(), node.getClientNodeTransmitters());
+            super(node.getNodeIndex(), node.getNumOfSwitches(), node.getNumOfSensors(), node.getNumOfTransmitters(), node.getNumOfSignals(),
+            node.getClientNodeSwitches(), node.getClientNodeSensors(), node.getClientNodeTransmitters(), node.getClientNodeSignals());
         }
 
         @Override 
@@ -361,6 +389,10 @@ public class BRIDGE {
             message = message.replace("\n", "");
             List<NODE_INSTRUCTION> lista = getForShunt();
             for(NODE_INSTRUCTION n : lista){
+                if(n.getType()=='I'){
+                    message = message + "Ci_" + n.getNodeIndex() + "_SI_" + n.getElementIndex() + "_" + n.getStringValue() + " ";
+                    continue;
+                }
                 message = message + "Cr_" + n.getNodeIndex() + "_" + n.getType() + "_" + 
                 n.getElementIndex() + "_";
                 if(n.getType()=='C')

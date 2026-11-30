@@ -54,17 +54,21 @@ class SHUNT {
                 WiFiServer *bridgeServer;
         };
 
+        SHUNT(NODE *baseNode, int bridgePort, String aesSecretKey = NODE_AES_SECRET_KEY);
         SHUNT(NODE *baseNode, int master, int bridge, int bridgePort, String aesSecretKey = NODE_AES_SECRET_KEY);
+        SHUNT(NODE *baseNode, int master, const std::vector<int> &bridges, int bridgePort, String aesSecretKey = NODE_AES_SECRET_KEY);
         ~SHUNT();
 
         shuntNode *getNode();
         int getMasterIndex() const;
         int getBridgeIndex() const;
+        std::vector<int> getBridgeIndices() const;
 
     private:
         shuntNode *node;
         int master;
         int bridge;
+        std::vector<int> bridges;
 };
 
 #endif

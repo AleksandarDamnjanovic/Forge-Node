@@ -33,3 +33,8 @@ In all of cases argument index is index of the node that is affected. name is ac
 25. **removeDelegateReading**(index, varRef) *removes a variable reference (`$<nodeIdx>$<varName>`) from a DELEGATE node's `<reading>`*
 26. **addDelegateWriting**(index, varType, varRef) *adds a writable variable (`<varType> $<nodeIdx>$<varName>`) to a DELEGATE node's `<writing>`*
 27. **removeDelegateWriting**(index, varRef) *removes a writable variable reference (`$<nodeIdx>$<varName>`) from a DELEGATE node's `<writing>`*
+28. **addCounterProgram**(index, name, direction, epoh, targetVar, tick, functionName=None) *creates a new `counter` program on the node with provided index (`direction` is `1` for `1 -> 0` or `0` for `0 -> 1`, `epoh` is wait duration in seconds, `targetVar` is switch control/force or `fun` variable, `tick` is millisecond timestamp variable, and `functionName` is optional `fun` variable)*
+29. **removeCounterProgram**(index, name) *removes a `counter` program by provided name from the node with provided index*
+30. **getSignalReadings**(index, name) *returns the latest signal string (up to 10 characters, no spaces) from the signal by provided name on the node with provided index*
+31. **addSignal**(index, name, sigIndex, readingsVar) *adds a `signal("name", sigIndex, readingsVar)` inside `<sensors>` on the node with provided index*
+32. **removeSignal**(index, name) *removes a signal by provided name from the node with provided index*

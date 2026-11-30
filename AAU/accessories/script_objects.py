@@ -48,6 +48,33 @@ class serial():
     def setSwitchTime(self, t):
         self.__switchTime = t
 
+class counter():
+    def __init__(self, name, direction, epoh, targetVar, tick, funName= None):
+        self.__name = name
+        self.__direction = int(direction)
+        self.__epoh = epoh
+        self.__targetVar = targetVar
+        self.__tick = tick
+        self.__funName = funName
+
+    def getName(self):
+        return self.__name
+
+    def getDirection(self):
+        return self.__direction
+
+    def getEpoh(self):
+        return self.__epoh
+
+    def getTargetVar(self):
+        return self.__targetVar
+
+    def getTick(self):
+        return self.__tick
+
+    def getFunName(self):
+        return self.__funName
+
 class valCondition():
     def __init__(self, name, conditions, result, funName= None):
         self.__name = name
@@ -179,6 +206,31 @@ class sensor:
     
     def getReadings(self):
         return self.__readings
+
+class signal:
+    def __init__(self, name, index, readings, value=""):
+        self.__name = name
+        self.__index = int(index)
+        self.__readings = readings
+        self.setValue(value)
+
+    def getName(self):
+        return self.__name
+
+    def getIndex(self):
+        return self.__index
+
+    def getReadings(self):
+        return self.__readings
+
+    def getValue(self):
+        return self.__value
+
+    def setValue(self, value):
+        clean = "" if value is None else str(value).replace("\"", "").replace(" ", "").strip()
+        if clean.lower() == "null":
+            clean = ""
+        self.__value = clean[:10]
 
 class variable:
     def __init__(self, type, name, value):

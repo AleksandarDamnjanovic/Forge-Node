@@ -42,7 +42,9 @@ class NODE{
             float *sensors,
             int numOfSwitches,
             int numOfSensors,
-            int numOfTransmitters);
+            int numOfTransmitters,
+            String *signals = NULL,
+            int numOfSignals = 0);
 
         virtual ~NODE() {}
 
@@ -50,13 +52,16 @@ class NODE{
         boolean getSwitchStateByIndex(int index);
         String getTransmitterByIndex(int index);
         float getSensorByIndex(int index);
+        String getSignalByIndex(int index);
         int *getSwitches();
         boolean *getSwitchStates();
         String *getTransmitters();
         float *getSensors();
+        String *getSignals();
         int getNumOfSwitches();
         int getNumOfSensors();
         int getNumOfTransmitters();
+        int getNumOfSignals();
         String compileMessage();
         int getNodeIndex();
         int getType();
@@ -72,16 +77,19 @@ class NODE{
         void setSwitchState(int index, int value);
         void setTransmitterValue(int index, String value);
         void setSensorValue(int index, float value);
+        void setSignalValue(int index, String value);
         void sensorRead(int index);
 
     private:
         int numOfSwitches;
         int numOfSensors;
         int numOfTransmitters;
+        int numOfSignals;
         boolean *switchStates;
         int *switches;
         String *transmitters;
         float *sensors;
+        String *signals;
         int type;
         int slaveTo;
         int nodeIndex;

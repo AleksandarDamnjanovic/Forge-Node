@@ -209,9 +209,21 @@ function parseVariableLine(line) {
 
 function parseSensorLine(line) {
   const clean = line.replace(/;$/, "").trim();
+  if (clean.startsWith("signal")) {
+    const sm = clean.match(/^signal\s*\(\s*"([^"]*)"\s*,\s*([^,]+)\s*,\s*([^)]+)\s*\)/);
+    if (!sm) return null;
+    return {
+      senType: "signal",
+      name: sm[1].trim(),
+      index: parseInt(sm[2].trim(), 10) || 0,
+      epoch: "NULL",
+      readings: sm[3].trim(),
+    };
+  }
   const match = clean.match(/^sensor\s*\(\s*"([^"]*)"\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\s*\)/);
   if (!match) return null;
   return {
+    senType: "sensor",
     name: match[1].trim(),
     index: parseInt(match[2].trim(), 10) || 0,
     epoch: match[3].trim(),
@@ -344,6 +356,32 @@ function parseProgramsSection(rawProg) {
           epoch: parts[2],
           time: parts[3],
           lastIndex: parts[4],
+        });
+      }
+    } else if (chunk.includes("counter")) {
+      let funName = "";
+      const fnMatch = chunk.match(/^(\$[a-zA-Z0-9_]+)\s*=\s*counter/);
+      if (fnMatch) {
+        funName = fnMatch[1];
+      }
+      const cIdx = chunk.indexOf("counter(");
+      if (cIdx === -1) continue;
+      let inner = chunk.slice(cIdx + "counter(".length).trim();
+      if (inner.endsWith(")")) {
+        inner = inner.slice(0, -1).trim();
+      }
+      const parts = inner.split(",").map((p) => p.trim());
+      if (parts.length >= 5) {
+        const rawName = parts[0].replace(/^"|"$/g, "");
+        const dirNum = parseInt(parts[1], 10);
+        programs.push({
+          progType: "counter",
+          funName,
+          name: rawName,
+          direction: dirNum === 0 ? 0 : 1,
+          epoch: parts[2],
+          targetVar: parts[3],
+          tick: parts[4],
         });
       }
     } else if (chunk.includes("timeLim")) {
@@ -549,8 +587,12 @@ function parseFnScript(text) {
         .filter(Boolean);
       for (const mLine of metaLines) {
         if (mLine.startsWith("master")) {
-          const nums = mLine.match(/[0-9]+/g);
-          if (nums && nums.length > 0) master = parseInt(nums[0], 10);
+          if (/\bnull\b/i.test(mLine)) {
+            master = null;
+          } else {
+            const nums = mLine.match(/[0-9]+/g);
+            if (nums && nums.length > 0) master = parseInt(nums[0], 10);
+          }
         } else if (mLine.startsWith("slaves")) {
           const nums = mLine.match(/[0-9]+/g);
           if (nums) slaves = nums.map((n) => parseInt(n, 10));
@@ -671,6 +713,8 @@ function serializeFnScript(model) {
       out += `    <meta>\n`;
       if (node.meta.master !== null && node.meta.master !== "" && !isNaN(node.meta.master)) {
         out += `        master = ${node.meta.master}\n`;
+      } else if (node.type === "BRIDGE") {
+        out += `        master = null\n`;
       }
       if (node.meta.slaves && node.meta.slaves.length > 0) {
         out += `        slaves = [${node.meta.slaves.join(", ")}]\n`;
@@ -703,8 +747,12 @@ function serializeFnScript(model) {
 
     out += `    <sensors>\n`;
     for (const s of node.sensors) {
-      const ep = !s.epoch || s.epoch.trim() === "" ? "NULL" : s.epoch.trim();
-      out += `        sensor("${s.name}", ${s.index}, ${ep}, ${s.readings})\n`;
+      if (s.senType === "signal") {
+        out += `        signal("${s.name}", ${s.index}, ${s.readings})\n`;
+      } else {
+        const ep = !s.epoch || s.epoch.trim() === "" ? "NULL" : s.epoch.trim();
+        out += `        sensor("${s.name}", ${s.index}, ${ep}, ${s.readings})\n`;
+      }
     }
     out += `    </sensors>\n\n`;
 
@@ -738,6 +786,10 @@ function serializeFnScript(model) {
       } else if (p.progType === "serial") {
         const prefix = p.funName && p.funName.trim() !== "" ? `${p.funName.trim()} = ` : "";
         out += `        ${prefix}serial("${p.name}", ${p.switches}, ${p.epoch}, ${p.time}, ${p.lastIndex});\n`;
+      } else if (p.progType === "counter") {
+        const prefix = p.funName && p.funName.trim() !== "" ? `${p.funName.trim()} = ` : "";
+        const dirVal = Number(p.direction) === 0 ? 0 : 1;
+        out += `        ${prefix}counter("${p.name}", ${dirVal}, ${p.epoch}, ${p.targetVar}, ${p.tick});\n`;
       } else if (p.progType === "timeLim") {
         out += `        timeLim(${p.functionVar}, ${p.startVar}, ${p.endVar});\n`;
       }
@@ -1066,12 +1118,12 @@ function validateFnModel(model) {
       continue;
     }
 
-    if ((node.type === "BRIDGE" || node.type === "SLAVE") && !node.meta.master) {
+    if (node.type === "SLAVE" && !node.meta.master) {
       diagnostics.push({
         severity: "warn",
         nodeIndex: nIdx,
         section: "Meta",
-        message: `${node.type} node usually specifies a "master = <id>" inside <meta>.`,
+        message: `SLAVE node usually specifies a "master = <id>" inside <meta>.`,
       });
     }
     if ((node.type === "SHUNT" || node.type === "BRIDGE") && (!node.meta.slaves || node.meta.slaves.length === 0)) {
@@ -1171,8 +1223,33 @@ function validateFnModel(model) {
     }
 
     for (const s of node.sensors) {
-      checkVarExists(s.epoch, "Sensors", `Sensor "${s.name}" epoch`, true);
-      checkVarExists(s.readings, "Sensors", `Sensor "${s.name}" readings`, false);
+      if (s.senType === "signal") {
+        checkVarExists(s.readings, "Sensors", `Signal "${s.name}" variable`, false);
+        if (s.readings && localVars.has(s.readings)) {
+          const sv = localVars.get(s.readings);
+          if (sv.type !== "string") {
+            diagnostics.push({
+              severity: "error",
+              nodeIndex: nIdx,
+              section: "Sensors",
+              message: `Signal "${s.name}" variable "${s.readings}" must be of type "string" (found "${sv.type}").`,
+            });
+          } else {
+            const cleanVal = String(sv.value ?? "").replace(/^"|"$/g, "");
+            if (/\s/.test(cleanVal) || cleanVal.length > 10) {
+              diagnostics.push({
+                severity: "error",
+                nodeIndex: nIdx,
+                section: "Sensors",
+                message: `Signal "${s.name}" variable "${s.readings}" value ("${cleanVal}") must contain no spaces and at most 10 characters.`,
+              });
+            }
+          }
+        }
+      } else {
+        checkVarExists(s.epoch, "Sensors", `Sensor "${s.name}" epoch`, true);
+        checkVarExists(s.readings, "Sensors", `Sensor "${s.name}" readings`, false);
+      }
     }
 
     const usedForceVars = new Map();
@@ -1232,6 +1309,45 @@ function validateFnModel(model) {
         if (String(p.epoch).startsWith("$")) checkVarExists(p.epoch, "Programs", `serial "${p.name}" epoch`);
         if (String(p.time).startsWith("$")) checkVarExists(p.time, "Programs", `serial "${p.name}" time`);
         if (String(p.lastIndex).startsWith("$")) checkVarExists(p.lastIndex, "Programs", `serial "${p.name}" lastIndex`);
+      } else if (p.progType === "counter") {
+        if (!p.name || !String(p.name).trim()) {
+          diagnostics.push({
+            severity: "error",
+            nodeIndex: nIdx,
+            section: "Programs",
+            message: `counter program is missing a program name.`,
+          });
+        }
+        if (p.funName) checkVarExists(p.funName, "Programs", `counter "${p.name}" function var`);
+        const dirNum = Number(p.direction);
+        if (dirNum !== 0 && dirNum !== 1) {
+          diagnostics.push({
+            severity: "error",
+            nodeIndex: nIdx,
+            section: "Programs",
+            message: `counter "${p.name}" direction must be 1 (1 → 0) or 0 (0 → 1).`,
+          });
+        }
+        if (String(p.epoch).startsWith("$")) {
+          checkVarExists(p.epoch, "Programs", `counter "${p.name}" epoch`);
+        }
+        checkVarExists(p.targetVar, "Programs", `counter "${p.name}" target variable`);
+        checkVarExists(p.tick, "Programs", `counter "${p.name}" tick variable`);
+
+        if (p.targetVar && localVars.has(p.targetVar)) {
+          const tv = localVars.get(p.targetVar);
+          const isSwitchVar = (node.elements || []).some(
+            (el) => el.elType === "switch" && (el.value === p.targetVar || el.force === p.targetVar)
+          );
+          if (!isSwitchVar && tv.type !== "fun") {
+            diagnostics.push({
+              severity: "error",
+              nodeIndex: nIdx,
+              section: "Programs",
+              message: `counter "${p.name}" target variable "${p.targetVar}" must be a switch variable (control or force) or a "fun" variable.`,
+            });
+          }
+        }
       } else if (p.progType === "timeLim") {
         checkVarExists(p.functionVar, "Programs", `timeLim function`);
         checkVarExists(p.startVar, "Programs", `timeLim start`);
@@ -1470,46 +1586,61 @@ function computeFnModelDiff(oldModel, newModel) {
       }
     }
 
-    // 2. Sensors diff
-    const oldSensorsMap = new Map((oldNode.sensors || []).map((s) => [s.name, s]));
-    const newSensorsMap = new Map((newNode.sensors || []).map((s) => [s.name, s]));
+    // 2. Sensors & Signals diff
+    const oldSensorsMap = new Map(
+      (oldNode.sensors || []).map((s) => [`${s.senType === "signal" ? "signal" : "sensor"}:${s.name}`, s])
+    );
+    const newSensorsMap = new Map(
+      (newNode.sensors || []).map((s) => [`${s.senType === "signal" ? "signal" : "sensor"}:${s.name}`, s])
+    );
 
-    for (const [sName, oldS] of oldSensorsMap.entries()) {
-      const newS = newSensorsMap.get(sName);
+    for (const [sKey, oldS] of oldSensorsMap.entries()) {
+      const isSig = oldS.senType === "signal";
+      const sName = oldS.name;
+      const newS = newSensorsMap.get(sKey);
       if (!newS) {
         removeProgElemSensorChanges.push({
           nodeIndex: nIdx,
-          category: "Sensor Deleted",
-          summary: `${nodeLabel}: Delete sensor "${sName}"`,
-          command: `removeSensor(${nIdx}, "${sName}")`,
+          category: isSig ? "Signal Deleted" : "Sensor Deleted",
+          summary: `${nodeLabel}: Delete ${isSig ? "signal" : "sensor"} "${sName}"`,
+          command: isSig ? `removeSignal(${nIdx}, "${sName}")` : `removeSensor(${nIdx}, "${sName}")`,
         });
       } else if (
         Number(oldS.index) !== Number(newS.index) ||
-        String(oldS.epoch || "NULL").trim() !== String(newS.epoch || "NULL").trim() ||
+        (!isSig && String(oldS.epoch || "NULL").trim() !== String(newS.epoch || "NULL").trim()) ||
         String(oldS.readings).trim() !== String(newS.readings).trim()
       ) {
         removeProgElemSensorChanges.push({
           nodeIndex: nIdx,
-          category: "Sensor Updated",
-          summary: `${nodeLabel}: Remove previous sensor "${sName}" before update`,
-          command: `removeSensor(${nIdx}, "${sName}")`,
+          category: isSig ? "Signal Updated" : "Sensor Updated",
+          summary: `${nodeLabel}: Remove previous ${isSig ? "signal" : "sensor"} "${sName}" before update`,
+          command: isSig ? `removeSignal(${nIdx}, "${sName}")` : `removeSensor(${nIdx}, "${sName}")`,
         });
         addProgElemSensorChanges.push({
           nodeIndex: nIdx,
-          category: "Sensor Updated",
-          summary: `${nodeLabel}: Update sensor "${newS.name}" (#${newS.index}, ${newS.epoch || "NULL"}, ${newS.readings})`,
-          command: `addSensor(${nIdx}, "${newS.name}", ${newS.index}, ${newS.epoch || "NULL"}, ${newS.readings})`,
+          category: isSig ? "Signal Updated" : "Sensor Updated",
+          summary: isSig
+            ? `${nodeLabel}: Update signal "${newS.name}" (#${newS.index}, ${newS.readings})`
+            : `${nodeLabel}: Update sensor "${newS.name}" (#${newS.index}, ${newS.epoch || "NULL"}, ${newS.readings})`,
+          command: isSig
+            ? `addSignal(${nIdx}, "${newS.name}", ${newS.index}, ${newS.readings})`
+            : `addSensor(${nIdx}, "${newS.name}", ${newS.index}, ${newS.epoch || "NULL"}, ${newS.readings})`,
         });
       }
     }
 
-    for (const [sName, newS] of newSensorsMap.entries()) {
-      if (!oldSensorsMap.has(sName)) {
+    for (const [sKey, newS] of newSensorsMap.entries()) {
+      if (!oldSensorsMap.has(sKey)) {
+        const isSig = newS.senType === "signal";
         addProgElemSensorChanges.push({
           nodeIndex: nIdx,
-          category: "Sensor Created",
-          summary: `${nodeLabel}: Add sensor "${newS.name}" (#${newS.index}, ${newS.epoch || "NULL"}, ${newS.readings})`,
-          command: `addSensor(${nIdx}, "${newS.name}", ${newS.index}, ${newS.epoch || "NULL"}, ${newS.readings})`,
+          category: isSig ? "Signal Created" : "Sensor Created",
+          summary: isSig
+            ? `${nodeLabel}: Add signal "${newS.name}" (#${newS.index}, ${newS.readings})`
+            : `${nodeLabel}: Add sensor "${newS.name}" (#${newS.index}, ${newS.epoch || "NULL"}, ${newS.readings})`,
+          command: isSig
+            ? `addSignal(${nIdx}, "${newS.name}", ${newS.index}, ${newS.readings})`
+            : `addSensor(${nIdx}, "${newS.name}", ${newS.index}, ${newS.epoch || "NULL"}, ${newS.readings})`,
         });
       }
     }
@@ -1660,6 +1791,57 @@ function computeFnModelDiff(oldModel, newModel) {
           category: "Program Created",
           summary: `${nodeLabel}: Add serial program "${pName}"`,
           command: buildAddSerialCmd(newP),
+        });
+      }
+    }
+
+    const buildCounterSig = (p) =>
+      `${(p.funName || "").trim()}|${p.name}|${Number(p.direction) === 0 ? 0 : 1}|${p.epoch}|${p.targetVar}|${p.tick}`;
+    const buildAddCounterCmd = (p) => {
+      const fun = p.funName && p.funName.trim() !== "" ? p.funName.trim() : "None";
+      const dirVal = Number(p.direction) === 0 ? 0 : 1;
+      return `addCounterProgram(${nIdx}, "${p.name}", ${dirVal}, ${p.epoch}, ${p.targetVar}, ${p.tick}, ${fun})`;
+    };
+
+    const oldCntMap = new Map(
+      (oldNode.programs || []).filter((p) => p.progType === "counter").map((p) => [p.name, p])
+    );
+    const newCntMap = new Map(
+      (newNode.programs || []).filter((p) => p.progType === "counter").map((p) => [p.name, p])
+    );
+
+    for (const [pName, oldP] of oldCntMap.entries()) {
+      const newP = newCntMap.get(pName);
+      if (!newP) {
+        removeProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Deleted",
+          summary: `${nodeLabel}: Delete counter program "${pName}"`,
+          command: `removeCounterProgram(${nIdx}, "${pName}")`,
+        });
+      } else if (buildCounterSig(oldP) !== buildCounterSig(newP)) {
+        removeProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Updated",
+          summary: `${nodeLabel}: Remove previous counter program "${pName}" before update`,
+          command: `removeCounterProgram(${nIdx}, "${pName}")`,
+        });
+        addProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Updated",
+          summary: `${nodeLabel}: Update counter program "${pName}"`,
+          command: buildAddCounterCmd(newP),
+        });
+      }
+    }
+
+    for (const [pName, newP] of newCntMap.entries()) {
+      if (!oldCntMap.has(pName)) {
+        addProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Created",
+          summary: `${nodeLabel}: Add counter program "${pName}"`,
+          command: buildAddCounterCmd(newP),
         });
       }
     }

@@ -50,7 +50,11 @@ NODE_INSTRUCTION::NODE_INSTRUCTION(String raw) {
     char *tok2 = strtok_r(NULL, "_", &saveptr);
     if (tok2 == NULL || tok2[0] == '\0')
         return;
-    this->type = tok2[0];
+    if (strcmp(tok2, "SI") == 0) {
+        this->type = 'I';
+    } else {
+        this->type = tok2[0];
+    }
 
     char *tok3 = strtok_r(NULL, "_", &saveptr);
     if (tok3 == NULL)
@@ -70,6 +74,15 @@ NODE_INSTRUCTION::NODE_INSTRUCTION(String raw) {
         case 'T':
             if (tok4 != NULL)
                 this->stringValue = String(tok4);
+            break;
+        case 'I':
+            if (tok4 != NULL) {
+                String sig = String(tok4);
+                sig.trim();
+                sig.replace(" ", "");
+                if (sig.length() > 10) sig = sig.substring(0, 10);
+                this->stringValue = sig;
+            }
             break;
         case 'S':
         default:
@@ -93,7 +106,7 @@ std::vector<NODE_INSTRUCTION> NODE_INSTRUCTION::getListOfInstructions(String raw
     while (tok != NULL) {
         String t = String(tok);
         t.trim();
-        if (t.startsWith("I_") || t.startsWith("Cr_")) {
+        if (t.startsWith("I_") || t.startsWith("Cr_") || t.startsWith("Ci_")) {
             NODE_INSTRUCTION inst(t);
             if (inst.getNodeIndex() > 0)
                 lista.push_back(inst);

@@ -21,6 +21,8 @@ import sys, os
 from accessories.ks_logger import logit
 import traceback
 
+wakeupEvent = threading.Event()
+
 # 📎 function that does all the work
 def rerun():
     
@@ -39,6 +41,7 @@ def rerun():
         finally:
             support.START = False
         logit(f"epoh until next rerun: {epoh}", 0)
+        wakeupEvent.set()
 
         return epoh
         
@@ -134,7 +137,7 @@ def on_message(client, data, message):
 def sendMessages():
     for n in support.nodes:
         ind = n.getNodeIndex()
-        if n.getType() == "MASTER" or n.getType() == "SHUNT":
+        if n.getType() == "MASTER" or n.getType() == "SHUNT" or n.isBridgeSuperior():
             message = support.factory.getMessagesByIndex(ind)
             if len(message)>0:
                 message = message[0]
@@ -157,8 +160,14 @@ class running(threading.Thread):
     def run(self):
         while True:
             if support.START == False:
-                epoh= rerun()
-                time.sleep(epoh)
+                epoh = rerun()
+                wakeupEvent.clear()
+                while True:
+                    wokeEarly = wakeupEvent.wait(timeout=max(0.1, float(epoh)))
+                    if not wokeEarly:
+                        break
+                    wakeupEvent.clear()
+                    epoh = support.factory.getFactoryEpoh()
             else:
                 time.sleep(0.1)
 
@@ -182,7 +191,7 @@ if __name__ == "__main__":
     th.start()
 
     for n in support.nodes:
-        if n.getType() == "BRIDGE" or n.getType() == "SLAVE":
+        if n.getType() == "SLAVE" or (n.getType() == "BRIDGE" and not n.isBridgeSuperior()):
             continue
         ind = n.getNodeIndex()
         client = mqttClient.Client()

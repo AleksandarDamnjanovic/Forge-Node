@@ -234,6 +234,10 @@ public class FileTransferController {
             "^\\s*([0-9]+)\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*\"([^\"]*)\"\\s*,\\s*\\[\\s*(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE)\\s*\\]\\s*\\)\\s*$"
     );
 
+    private static final Pattern FN_COUNTER_PATTERN = Pattern.compile(
+            "^\\s*(?:(\\$[a-zA-Z0-9_]+)\\s*=\\s*)?counter\\s*\\(\\s*\"([^\"]+)\"\\s*,\\s*(0|1)\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+|[0-9]+)\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+)\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+)\\s*\\)\\s*$"
+    );
+
     private static boolean hasTagPair(String block, String tag) {
         String open = "<" + tag + ">";
         String close = "</" + tag + ">";
@@ -317,6 +321,20 @@ public class FileTransferController {
             for (String tag : List.of("variables", "sensors", "elements", "programs")) {
                 if (!hasTagPair(unit, tag)) {
                     return "Invalid .fn script: node #" + nodeId + " is missing <" + tag + ">...</" + tag + ">";
+                }
+            }
+            int progStart = unit.indexOf("<programs>") + "<programs>".length();
+            int progEnd = unit.indexOf("</programs>");
+            String progBlock = unit.substring(progStart, progEnd);
+            for (String rawStmt : progBlock.split(";")) {
+                String stmt = rawStmt.trim();
+                if (stmt.isEmpty()) {
+                    continue;
+                }
+                if (stmt.contains("counter(") || stmt.matches("(?s).*\\bcounter\\s*\\(.*")) {
+                    if (!FN_COUNTER_PATTERN.matcher(stmt).matches()) {
+                        return "Invalid .fn script: malformed counter(...) program in node #" + nodeId;
+                    }
                 }
             }
             nodeCount++;

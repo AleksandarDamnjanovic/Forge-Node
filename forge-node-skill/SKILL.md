@@ -30,7 +30,7 @@ Whenever user asks to do something with its home or company automation that is b
   - 1 is node index
   - "First floor" is location explanation in HRF that should be used by agent in order to determine location
   - "1f" is short node name
-  - MASTER is type of node (node types can be `MASTER`, `SHUNT`, `BRIDGE`, `SLAVE`, or `DELEGATE`)
+  - MASTER is type of node (node types can be `MASTER`, `SHUNT`, `BRIDGE`, `SLAVE`, or `DELEGATE`). Note: a `BRIDGE` node with `master = null` in `<meta>` operates as a **Bridge Superior** (connecting directly to MQTT without a `SHUNT` and delegating messages to its `slaves = [...]`).
 - delegate node example:
   ```fn
   12("Temperature control", "tempControl", [DELEGATE]){
@@ -54,6 +54,11 @@ Whenever user asks to do something with its home or company automation that is b
   - 0 is index of the sensor on physical node itself
   - $e1 is epoch variable
   - $res01 is reading variable. if agent needs to read value from the sensor, it is going to read value from this variable
+- signal example: signal("doorCode", 0, $sig01)
+  - signal is declaration keyword (declared inside `<sensors>...</sensors>`)
+  - "doorCode" is HRF signal name
+  - 0 is index of the signal on the node itself
+  - $sig01 is a `string` variable holding the latest signal transmitted from the node to AAU (`Ci_<nodeIdx>_SI_<sigIdx>_<message>`, max 10 characters, no spaces). AAU stores the signal value in the node object and `$sig01` without processing it directly unless a program in `<programs>` (such as a `valCondition` comparing `$sig01`) reacts to it, or a `DELEGATE` node / administrator reads it.
 - switch example: switch("light0", 0, $c1, $f1)
   - switch is declaration keyword
   - "light0" is HRF switch name.
@@ -101,6 +106,13 @@ Whenever user asks to do something with its home or company automation that is b
   - $switchEp is epoch variable
   - $time is timestamp variable. Integer variable, always initialized with 0 value.
   - $lastIndex is integer variable that holds the last active switch of this program by the index from $listOfSwitches
+- counter program. Example: counter("autoOff", 1, $epoch, $var, $tick); (or `$fun = counter("autoOff", 1, $epoch, $var, $tick);`)
+  - counter is declaration keyword
+  - "autoOff" is HRF name of the counter program
+  - 1 (or 0) is direction: `1` means when `$var` becomes `1`, wait `$epoch` seconds and turn `$var` back to `0` (or `""` if `$var` is a switch force variable); `0` means when `$var` becomes `0`, wait `$epoch` seconds and turn `$var` to `1` (or `""` if `$var` is a switch force variable).
+  - $epoch is integer variable holding the pause in seconds before the counter executes.
+  - $var is the target variable to affect (must be a switch control variable, a switch force variable, or a `fun` variable).
+  - $tick is an integer variable (initialized to `0`) recording the starting moment in system milliseconds.
 
 ## App functions
 App can take 16 different commands with or without arguments in order to process user's request. Arguments are provided in the way `command` `firstArgument` `secondArgument`; examples `write-variable 1 \$var1 25`, `change-list-value 3 \$newVal 2`. Down is provided list of functions(commands) with arguments.
@@ -166,6 +178,19 @@ App can take 16 different commands with or without arguments in order to process
 9. **remove-serial-program** removes serial program.
     1. index of node
     2. name of the program
+
+9a. **add-counter-program** creates new counter program.
+    1. index of node where the program is located
+    2. name of program in human readable form
+    3. direction (`1` for `1 -> 0` turning off, `0` for `0 -> 1` turning on)
+    4. epoch variable (seconds to wait before switching)
+    5. target variable (`$var`, must be a switch control variable, switch force variable, or `fun` variable)
+    6. tick variable (`$tick`, integer variable initialized to `0` holding start time in milliseconds)
+    7. function variable if the counter is named/gated by a `fun` variable. Default value is `None`
+
+9b. **remove-counter-program** removes counter program.
+    1. index of node
+    2. name of the counter program
 
 10. **read-var** reads variable
     1. node index

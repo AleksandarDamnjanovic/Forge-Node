@@ -29,6 +29,18 @@ public class SHUNT {
     private shuntNode node;
     private int master;
     private int bridge;
+    private int[] bridges;
+
+    public SHUNT(NODE node, int bridgePort){
+        this(node, bridgePort, "");
+    }
+
+    public SHUNT(NODE node, int bridgePort, String aesSecretKey){
+        this.node = new shuntNode(node, bridgePort, aesSecretKey);
+        this.master = node != null ? node.getNodeIndex() : -1;
+        this.bridge = -1;
+        this.bridges = new int[0];
+    }
 
     public SHUNT(NODE node, int master, int bridge, int bridgePort){
         this(node, master, bridge, bridgePort, "");
@@ -38,6 +50,18 @@ public class SHUNT {
         this.node = new shuntNode(node, bridgePort, aesSecretKey);
         this.master = master;
         this.bridge = bridge;
+        this.bridges = bridge >= 0 ? new int[]{bridge} : new int[0];
+    }
+
+    public SHUNT(NODE node, int master, int[] bridges, int bridgePort){
+        this(node, master, bridges, bridgePort, "");
+    }
+
+    public SHUNT(NODE node, int master, int[] bridges, int bridgePort, String aesSecretKey){
+        this.node = new shuntNode(node, bridgePort, aesSecretKey);
+        this.master = master;
+        this.bridges = bridges != null ? bridges : new int[0];
+        this.bridge = this.bridges.length > 0 ? this.bridges[0] : -1;
     }
 
     public void setupClient(String name, String password, String ip, int port, String keystorePath,
@@ -61,6 +85,10 @@ public class SHUNT {
         return  this.bridge;
     }
 
+    public int[] getBridgeIndices(){
+        return this.bridges;
+    }
+
     public class shuntNode extends NODE{
 
         private List<NODE_INSTRUCTION> instructions;
@@ -78,8 +106,8 @@ public class SHUNT {
         }
 
         public shuntNode(NODE node, int bridgePort, String aesSecretKey){
-            super(node.getNodeIndex(), node.getNumOfSwitches(), node.getNumOfSensors(), node.getNumOfTransmitters(),
-            node.getClientNodeSwitches(), node.getClientNodeSensors(), node.getClientNodeTransmitters());
+            super(node.getNodeIndex(), node.getNumOfSwitches(), node.getNumOfSensors(), node.getNumOfTransmitters(), node.getNumOfSignals(),
+            node.getClientNodeSwitches(), node.getClientNodeSensors(), node.getClientNodeTransmitters(), node.getClientNodeSignals());
             instructions = new ArrayList<>();
             confirmations = new ArrayList<>();
             towardsBridge = new ArrayList<>();
@@ -102,7 +130,7 @@ public class SHUNT {
         public String exchangeBridgePayload(String encryptedIncomingFromBridge){
             String key = getAesKey();
             String decrypted = CRYPTO.decrypt(encryptedIncomingFromBridge, key).trim();
-            if(decrypted.startsWith("Cr"))
+            if(decrypted.startsWith("Cr") || decrypted.startsWith("Ci"))
                 appendBridgeConfirmations(decrypted);
             String plainForBridge = generateMessageForTheBridge();
             return CRYPTO.encrypt(plainForBridge, key);
@@ -114,6 +142,10 @@ public class SHUNT {
             message = message.replace("\n", "");
             synchronized(lock){
                 for(NODE_INSTRUCTION n : this.confirmations){
+                    if(n.getType()=='I'){
+                        message = message + "Ci_" + n.getNodeIndex() + "_SI_" + n.getElementIndex() + "_" + n.getStringValue() + " ";
+                        continue;
+                    }
                     message = message + "Cr_" + n.getNodeIndex() + "_" + n.getType() + "_" + 
                     n.getElementIndex() + "_";
                     if(n.getType()=='C')
@@ -129,22 +161,25 @@ public class SHUNT {
 
         @Override 
         public void processInstructions(String rawMessage){
-            if(rawMessage == null || rawMessage.startsWith("Cr"))
+            if(rawMessage == null || rawMessage.startsWith("Cr") || rawMessage.startsWith("Ci"))
                 return;
             this.instructions= NODE_INSTRUCTION.getListOfInstructions(rawMessage);
-            synchronized(lock){
-                this.towardsBridge.clear();
-            }
             for(int i = 0; i < instructions.size(); i++){
-                if(this.instructions.get(i).getNodeIndex() != this.getNodeIndex()){
+                NODE_INSTRUCTION incoming = this.instructions.get(i);
+                if(incoming.getNodeIndex() != this.getNodeIndex()){
                     synchronized(lock){
-                        this.towardsBridge.add(this.instructions.get(i));
+                        this.towardsBridge.removeIf(existing ->
+                            existing.getNodeIndex() == incoming.getNodeIndex()
+                            && existing.getType() == incoming.getType()
+                            && existing.getElementIndex() == incoming.getElementIndex()
+                        );
+                        this.towardsBridge.add(incoming);
                     }
                 }else{
-                    if(this.instructions.get(i).getType()=='C')
-                        this.writeSwitch(this.instructions.get(i).getElementIndex(), (this.instructions.get(i).getIntValue()==1? true : false));
-                    else if(this.instructions.get(i).getType()=='T')
-                        this.writeTransmitter(this.instructions.get(i).getElementIndex(), this.instructions.get(i).getStringValue());
+                    if(incoming.getType()=='C')
+                        this.writeSwitch(incoming.getElementIndex(), (incoming.getIntValue()==1? true : false));
+                    else if(incoming.getType()=='T')
+                        this.writeTransmitter(incoming.getElementIndex(), incoming.getStringValue());
                 }
             }
         }
@@ -212,7 +247,6 @@ public class SHUNT {
                     else if (n.getType()=='T')
                         message = message + n.getStringValue() + " ";
                 }
-                this.towardsBridge.clear();
                 message = message + "\n";
             }
            

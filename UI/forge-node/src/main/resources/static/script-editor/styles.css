@@ -816,6 +816,7 @@ body {
 .badge-list { background: rgba(163, 113, 247, 0.16); color: var(--purple); }
 .badge-valCondition { background: rgba(47, 129, 247, 0.16); color: #79c0ff; }
 .badge-serial { background: rgba(57, 197, 207, 0.16); color: var(--cyan); }
+.badge-counter { background: rgba(248, 81, 73, 0.16); color: #ff7b72; }
 .badge-timeLim { background: rgba(219, 109, 40, 0.16); color: var(--orange); }
 
 .grid-4 {

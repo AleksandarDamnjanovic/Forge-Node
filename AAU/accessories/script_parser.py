@@ -65,9 +65,12 @@ def parseNodes(factory, __nodes, __globalVars):
                         m = m.strip()
                         if m != "":
                             if m.startswith("master"):
-                                text = re.findall("[0-9]+", m)
-                                if len(text) > 0:
-                                    slaveOf = int(text[0])
+                                if "null" in m.lower():
+                                    slaveOf = None
+                                else:
+                                    text = re.findall("[0-9]+", m)
+                                    if len(text) > 0:
+                                        slaveOf = int(text[0])
                             elif m.startswith("slaves"):
                                 text = re.findall("[0-9]+", m)
                                 for t in text:
@@ -123,7 +126,7 @@ def parseNodes(factory, __nodes, __globalVars):
 
             __nodes.append(node(unitIndex, unitName, unitTopic, list(), list(), list(), list(),
                                 list(), list(), list(), list(), list(), unitType, slaveOf, masterOf,
-                                delegateEpoh, delegateReading, delegateWriting))
+                                delegateEpoh, delegateReading, delegateWriting, list(), list()))
             continue
 
         try:
@@ -150,6 +153,7 @@ def parseNodes(factory, __nodes, __globalVars):
 
         vars= list()
         sens= list()
+        signals = list()
         elLists = list()
         elTrigger = list()
         elSwitch = list()
@@ -157,6 +161,7 @@ def parseNodes(factory, __nodes, __globalVars):
         serials = list()
         funNames= list()
         timeLims = list()
+        counters = list()
 
         for var in variables.splitlines():
 
@@ -175,9 +180,12 @@ def parseNodes(factory, __nodes, __globalVars):
         for sen in sensors.splitlines():
 
             try:
-                sens.append(parseSensor(sen))
+                if sen.startswith("signal"):
+                    signals.append(parseSignal(sen))
+                else:
+                    sens.append(parseSensor(sen))
             except Exception as e:
-                logit(f"Sensor parsing error in node {unitIndex}!!!", 1)
+                logit(f"Sensor/Signal parsing error in node {unitIndex}!!!", 1)
                 logit("AAU terminated!!!", 1)
                 quit()
         
@@ -217,6 +225,11 @@ def parseNodes(factory, __nodes, __globalVars):
                     if a.getFunName() != None:
                         funNames.append(a.getFunName())
                     serials.append(a)
+                elif p.__contains__("counter"):
+                    a = parseCounter(p)
+                    if a.getFunName() != None:
+                        funNames.append(a.getFunName())
+                    counters.append(a)
                 elif p.__contains__("timeLim"):
                     timeLims.append(parseTimeLims(p))
         except Exception as e:
@@ -225,7 +238,8 @@ def parseNodes(factory, __nodes, __globalVars):
             quit()
 
         __nodes.append(node(unitIndex, unitName, unitTopic, vars, sens, elLists, elTrigger,
-                                 elSwitch, valConditions, serials, funNames, timeLims, unitType, slaveOf, masterOf))
+                                 elSwitch, valConditions, serials, funNames, timeLims, unitType, slaveOf, masterOf,
+                                 None, None, None, counters, signals))
 
 def parseVariables(line):
     varType= None
@@ -297,6 +311,15 @@ def parseSensor(text):
             break
         
     return sensor(name, index, epoh, result)  
+
+def parseSignal(text):
+    name = re.search(r"\"[^\"]+\"", text)[0].replace("\"", "")
+    idx1 = str(text).index(",")
+    idx2 = str(text).index(",", idx1 + 1)
+    index = int(text[idx1 + 1:idx2].replace(",", "").replace(" ", "").strip())
+    idx3 = str(text).index(")", idx2 + 1)
+    result = text[idx2 + 1:idx3].replace(",", "").replace(" ", "").strip()
+    return signal(name, index, result)
 
 def parseElList(text):
     if not str(text).startswith("list"):
@@ -473,3 +496,35 @@ def parseTimeLims(text):
     start = allVars[1] if len(allVars) > 1 else None
     end = allVars[2] if len(allVars) > 2 else None
     return timeLim(fun, start, end)
+
+def parseCounter(text):
+    fn = re.search(r"=[\s]*counter", text)
+    funName = None
+    if fn != None:
+        fnMatch = re.search(r"\$[a-zA-Z0-9_]+", text[:fn.start()])
+        if fnMatch != None:
+            funName = fnMatch[0]
+
+    index = text.index("counter(") + 8
+    body = text[index:]
+    closeIdx = body.rfind(")")
+    if closeIdx != -1:
+        body = body[:closeIdx]
+    body = body.strip()
+
+    firstComma = body.index(",")
+    firstArg = body[:firstComma].strip()
+    if firstArg.startswith("\"") and firstArg.endswith("\"") and len(firstArg) >= 2:
+        name = firstArg[1:-1]
+    elif "\"" in firstArg:
+        q = re.search(r"\"([^\"]+)\"", firstArg)
+        name = q.group(1) if q else firstArg.replace("\"", "")
+    else:
+        name = firstArg
+
+    rest = [part.strip() for part in body[firstComma + 1:].split(",") if part.strip() != ""]
+    direction = int(rest[0])
+    epoh = rest[1]
+    targetVar = rest[2]
+    tick = rest[3]
+    return counter(name, direction, epoh, targetVar, tick, funName)

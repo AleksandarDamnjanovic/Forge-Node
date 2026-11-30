@@ -98,3 +98,25 @@ List of available AU commands:
 27. **remove-delegate-writing** removes a writable variable reference (`$<nodeIdx>$<varName>`) from a `DELEGATE` node's `<writing>`
     1. delegate node index
     2. variable reference (e.g. `$3$arf`)
+28. **add-counter-program** creates a new `counter` program on a node
+    1. node index
+    2. program name in human readable form
+    3. direction (`1` for `1 -> 0` turning off, `0` for `0 -> 1` turning on)
+    4. epoch variable (pause in seconds)
+    5. target variable (`$var`, switch control/force variable or `fun` variable)
+    6. tick variable (`$tick`, integer variable initialized to `0` holding start moment in milliseconds)
+    7. optional `fun` variable name (or `None`)
+29. **remove-counter-program** removes a `counter` program by name from a node
+    1. node index
+    2. counter program name
+30. **get-signal-readings** returns the latest signal string (up to 10 characters, no spaces) from a signal on a node
+    1. node index
+    2. signal name
+31. **add-signal** adds a `signal("name", sigIndex, readingsVar)` inside `<sensors>` on a node
+    1. node index
+    2. signal name
+    3. signal hardware index (`0, 1, 2...`)
+    4. string variable holding the signal value (e.g. `$sig01`)
+32. **remove-signal** removes a signal by name from a node
+    1. node index
+    2. signal name

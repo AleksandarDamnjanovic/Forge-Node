@@ -53,8 +53,10 @@ Example of entire Variables section
            fun    $myfun    = 0
 </variables>
 ```
-### Sensors
-Sensors are also defined by principle, sensor per line. Values from sensors are used only for readings. `sensor("temp", 0, $e1, $red)` In this example, you can see that sensor is defined by the function of the same name. First argument is the name of the sensor; agent is going to use this name as reference in its work; for example if client says **Give me the temperature in the dining room!**, agent should look for node that has `dining room` or some reference of it in its name and in it, the sensor with name of temperature of `temp`, `temperature` or some other reference. If you want to have multiple words in this name, you can use _ or - or capital and small letters to do so; example would be like `my_room`, `living-room`, `bathroomLight`. Next argument is index of this sensor on micro-controller or some other controlled unit(not in any interest of agent or user; system administrator should worry about this part). Next argument is epoch or name of integer variable that holds value in seconds of how long in between two readings. And finally, name of integer variable where readings are stored. Basically when agent or user want to read value from sensor, this variable is read.
+### Sensors & Signals
+Sensors and Signals are defined inside `<sensors>...</sensors>`, one per line:
+- **sensor("temp", 0, $e1, $red)**: Values from sensors are used only for readings. First argument is the name of the sensor; agent is going to use this name as reference in its work; for example if client says **Give me the temperature in the dining room!**, agent should look for node that has `dining room` or some reference of it in its name and in it, the sensor with name of temperature of `temp`, `temperature` or some other reference. If you want to have multiple words in this name, you can use _ or - or capital and small letters to do so; example would be like `my_room`, `living-room`, `bathroomLight`. Next argument is index of this sensor on micro-controller or some other controlled unit(not in any interest of agent or user; system administrator should worry about this part). Next argument is epoch or name of integer variable that holds value in seconds of how long in between two readings. And finally, name of variable where readings are stored. Basically when agent or user want to read value from sensor, this variable is read.
+- **signal("name", 0, $sigVar)**: A `signal` is transmitted from the node to AAU only (`Ci_<nodeIndex>_SI_<sigIndex>_<message>`) and carries a string of at most 10 characters with no spaces. First argument is the human-readable name of the signal. Second argument is the signal index on the node (`0, 1, 2...`). Third argument is a `string` variable (`$sigVar`) where AAU stores the latest signal value on the node object. AAU does not process the signal directly unless a statement in `<programs>` (such as a `valCondition` comparing `$sigVar`) reacts to a specific value; `DELEGATE` nodes and administrators can also read `$sigVar` to recognize complex events reported by the node.
 
 ### Elements
 Apart from sensors, elements are those members of the node that can be both read from and write to, and in here we have 3 different types of it.
@@ -64,7 +66,7 @@ Apart from sensors, elements are those members of the node that can be both read
 - **list("ACmodes", 0, $acModes, $acModeNames, $ACselectedMode, $fl1)** list is basically same as trigger but with one difference. While value from trigger is taken directly on controlled unit, value of list is taken as index. For example, with trigger you send value of 150 that should be used to set red element of your light; with list you have like 3 different modes of work like in the case of AC [off, heating, cooling]; when you send value 0 with list transmitter, micro controller option off is going to be selected because that option corresponds with index 0 from the provided list. First argument is the name of the list in human readable form. Second argument is index of this transmitter on the controlled unit. Third is the list of select-able elements in indexes or integers like [0, 1, 2]; forth is the same list but now in strings like [off, heating, cooling]. Fifth and sixth arguments are selected index in programmable mode and in force mode.
 
 ### Programs
-Programs are where true power of .fn lies. At the moment, there are three types of programs. `valCondition`, `serial` and `timeLim`. `valCondition` and `serial` can be named, while `timeLim` can't. Type of variable that is used to name a program is fun.
+Programs are where true power of .fn lies. At the moment, there are four types of programs: `valCondition`, `serial`, `counter`, and `timeLim`. `valCondition`, `serial`, and `counter` can be named with a `fun` variable, while `timeLim` can't. Type of variable that is used to name a program is `fun`.
 
 - **valCondition(textName, conditions, result)**;
 ```
@@ -85,6 +87,12 @@ In this case $example is name of this functions. Type of variable is fun and typ
 $fun01= serial("two switches", $listOfSwitches, $switchEp, $sTime, $lastIndex);
 ```
 Function naming applies here too. Function of type serial is written in a single line with ; at the end.
+
+- **counter(textName, direction, epoh, targetVar, tick);**
+        The `counter` program affects switch variables (control and force variables for switches) and `fun` variables. First argument is the program name in human readable form. Second argument is direction (`1` or `0`): `1` (true) means from `1` to `0` (turning off after `$epoh` seconds whenever `$targetVar` becomes `1`), while `0` (false / reversed) means from `0` to `1` (turning on after `$epoh` seconds whenever `$targetVar` becomes `0`). When `$targetVar` is a switch's force variable (a `string`), expiration clears it back to `""` (empty string) to release the force override. Third argument is the pause in seconds (`$epoh`) that the system waits before executing. Fourth argument is the target variable (`$targetVar`) to be affected. Fifth argument (`$tick`) is an integer variable (initialized to `0`) that records the starting moment in system milliseconds when `$targetVar` enters the trigger state. `counter` can also be named with a `fun` variable so it can be controlled in totality by `timeLim` or `valCondition`:
+```
+$funCounter = counter("auto off light", 1, $epoch, $c1, $tick);
+```
 
 - **timeLim(function, start, end);**
 ```

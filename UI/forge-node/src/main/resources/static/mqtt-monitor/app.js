@@ -624,8 +624,24 @@ function parseWorkingFn(scriptText) {
 
     const sensorsBlock = extractTag(unit, "sensors");
     const sensors = [];
+    const signals = [];
     for (const rawLine of sensorsBlock.split(/\r?\n/)) {
       const line = rawLine.trim().replace(/;$/, "");
+      if (line.startsWith("signal")) {
+        const sm = line.match(/^signal\s*\(\s*"([^"]*)"\s*,\s*([^,]+)\s*,\s*([^)]+)\s*\)/);
+        if (sm) {
+          const sigIndex = parseInt(sm[2].trim(), 10) || 0;
+          const readingsVar = sm[3].trim();
+          signals.push({
+            name: sm[1].trim(),
+            index: sigIndex,
+            readingsVar,
+            liveValue: varMap[readingsVar] ? varMap[readingsVar].liveValue : "",
+            updatedAt: null,
+          });
+        }
+        continue;
+      }
       const m = line.match(/^sensor\s*\(\s*"([^"]*)"\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\s*\)/);
       if (m) {
         const sIndex = parseInt(m[2].trim(), 10) || 0;
@@ -695,6 +711,7 @@ function parseWorkingFn(scriptText) {
       variables,
       varMap,
       sensors,
+      signals,
       elements,
     });
   }
@@ -1281,7 +1298,21 @@ function processIncomingMqttMessage(topic, payload, direction = "in") {
       const val = parts.slice(4).join("_");
 
       if (nodeObj) {
-        if (kind === "S" || kind === "R") {
+        if (kind === "SI") {
+          const cleanSigVal = String(val ?? "").replace(/\s+/g, "").slice(0, 10);
+          const sig = (nodeObj.signals || []).find((s) => s.index === itemIdx);
+          if (sig) {
+            sig.liveValue = cleanSigVal;
+            sig.updatedAt = nowStr;
+            if (nodeObj.varMap[sig.readingsVar]) {
+              nodeObj.varMap[sig.readingsVar].liveValue = cleanSigVal;
+              nodeObj.varMap[sig.readingsVar].updatedAt = nowStr;
+            }
+            decodedSummaries.push(`Signal "${sig.name}" (#${itemIdx}) = "${cleanSigVal}"`);
+          } else {
+            decodedSummaries.push(`Signal #${itemIdx} = "${cleanSigVal}"`);
+          }
+        } else if (kind === "S" || kind === "R") {
           const sen = nodeObj.sensors.find((s) => s.index === itemIdx);
           if (sen && val !== "") {
             sen.liveValue = val;
@@ -1482,6 +1513,23 @@ async function publishMessage(topic, payload) {
   } catch (e) {
     showToast(`Publish error: ${e.message}`);
   }
+}
+
+async function sendNodeSignal(nodeIndex, sigIndex) {
+  const node = state.nodes.find((n) => n.index === Number(nodeIndex));
+  if (!node) return;
+  const inp = document.getElementById(`sigInput_${nodeIndex}_${sigIndex}`);
+  const rawVal = inp ? String(inp.value ?? "").trim() : "";
+  if (!rawVal) {
+    showToast("Signal message cannot be empty");
+    return;
+  }
+  if (/\s/.test(rawVal) || rawVal.length > 10) {
+    showToast("Signal message must contain no spaces and be at most 10 characters");
+    return;
+  }
+  const payload = `Ci_${node.index}_SI_${sigIndex}_${rawVal}`;
+  await publishMessage(node.topic, payload);
 }
 
 function renderAll() {
@@ -1983,6 +2031,44 @@ function renderSingleNodeMonitor(ws, node, pulseTopic = null) {
                   )
                   .join("")}
               </div>`
+        }
+        ${
+          Array.isArray(node.signals) && node.signals.length > 0
+            ? `
+          <div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--border);">
+            <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:8px;">
+              Node Signals (${node.signals.length}) — Transmitted Node → AAU via <code>Ci_${escapeHtml(node.index)}_SI_&lt;idx&gt;_&lt;message&gt;</code> (≤10 chars, no spaces)
+            </div>
+            <div class="telemetry-grid">
+              ${node.signals
+                .map(
+                  (sig) => `
+                <div class="telemetry-box">
+                  <div class="telemetry-box-top">
+                    <span class="telemetry-name">${escapeHtml(sig.name)}</span>
+                    <span class="subcard-badge badge-list">signal #${sig.index}</span>
+                  </div>
+                  <div class="telemetry-value" style="color:var(--warning);">${escapeHtml(sig.liveValue === "" ? '""' : sig.liveValue)}</div>
+                  <div class="telemetry-meta" style="flex-direction:column;align-items:stretch;gap:6px;">
+                    <div style="display:flex;justify-content:space-between;font-size:11px;">
+                      <span>var: <code>${escapeHtml(sig.readingsVar)}</code></span>
+                      <span>${sig.updatedAt ? "⏱ " + escapeHtml(sig.updatedAt) : "initial"}</span>
+                    </div>
+                    <div style="display:flex;gap:6px;align-items:center;">
+                      <input type="text" maxlength="10" class="input input-sm input-mono" id="sigInput_${node.index}_${sig.index}" value="${escapeHtml(sig.liveValue)}" placeholder="≤10 chars, no spaces" style="padding:3px 6px;font-size:11px;" />
+                      <button class="btn btn-xs btn-primary" onclick="sendNodeSignal(${node.index}, ${sig.index})">
+                        📡 Send Signal (Ci_)
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              `
+                )
+                .join("")}
+            </div>
+          </div>
+        `
+            : ""
         }
       </div>
     </div>

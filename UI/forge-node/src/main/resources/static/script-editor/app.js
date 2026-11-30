@@ -190,7 +190,11 @@ function renderTopology() {
     const row = document.createElement("div");
     row.className = "topo-row";
     const masterPart =
-      n.meta.master !== null && n.meta.master !== "" ? `↑ master: #${n.meta.master}` : "";
+      n.meta.master !== null && n.meta.master !== ""
+        ? `↑ master: #${n.meta.master}`
+        : n.type === "BRIDGE"
+        ? `↑ master: null (Bridge Superior · Direct MQTT)`
+        : "";
     const slavesPart =
       n.meta.slaves && n.meta.slaves.length > 0
         ? `↓ slaves: [${n.meta.slaves.map((s) => "#" + s).join(", ")}]`
@@ -337,8 +341,10 @@ function renderWorkspace() {
             : `
         <div class="meta-grid">
           <div class="field-group">
-            <label class="field-label">Master Node ID <span>(optional)</span></label>
-            <input type="number" min="1" class="input input-mono input-sm" id="inpMetaMaster" value="${node.meta.master !== null ? escapeHtml(node.meta.master) : ""}" placeholder="None" />
+            <label class="field-label">
+              <span>Master Node ID <span>(${node.type === "BRIDGE" ? "leave empty for <code>master = null</code> / Bridge Superior" : "optional"})</span></span>
+            </label>
+            <input type="number" min="1" class="input input-mono input-sm" id="inpMetaMaster" value="${node.meta.master !== null ? escapeHtml(node.meta.master) : ""}" placeholder="${node.type === "BRIDGE" ? "null (Bridge Superior — Direct MQTT)" : "None"}" />
           </div>
           <div class="field-group">
             <label class="field-label">
@@ -770,27 +776,38 @@ function renderVariablesCardHtml(node) {
 
 function renderSensorsCardHtml(node) {
   const rowsHtml = node.sensors
-    .map(
-      (s, i) => `
+    .map((s, i) => {
+      const isSignal = s.senType === "signal";
+      return `
       <tr>
+        <td style="width:105px;">
+          <select class="select select-sm input-mono sen-type" data-idx="${i}">
+            <option value="sensor" ${!isSignal ? "selected" : ""}>sensor</option>
+            <option value="signal" ${isSignal ? "selected" : ""}>signal</option>
+          </select>
+        </td>
         <td class="col-sen-name">
-          <input type="text" class="input input-sm sen-name" data-idx="${i}" value="${escapeHtml(s.name)}" placeholder="temp" />
+          <input type="text" class="input input-sm sen-name" data-idx="${i}" value="${escapeHtml(s.name)}" placeholder="${isSignal ? "doorCode" : "temp"}" />
         </td>
         <td class="col-sen-idx">
           <input type="number" min="0" class="input input-sm input-mono sen-index" data-idx="${i}" value="${escapeHtml(s.index)}" />
         </td>
         <td class="col-sen-epoch">
-          <input type="text" list="nodeVarsWithNullList" class="input input-sm input-mono sen-epoch" data-idx="${i}" value="${escapeHtml(s.epoch)}" placeholder="$e1 or NULL" />
+          ${
+            isSignal
+              ? `<span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">— (Node → AAU only, ≤10 chars)</span>`
+              : `<input type="text" list="nodeVarsWithNullList" class="input input-sm input-mono sen-epoch" data-idx="${i}" value="${escapeHtml(s.epoch)}" placeholder="$e1 or NULL" />`
+          }
         </td>
         <td class="col-sen-readings">
-          <input type="text" list="nodeVarsList" class="input input-sm input-mono sen-readings" data-idx="${i}" value="${escapeHtml(s.readings)}" placeholder="$res01" />
+          <input type="text" list="nodeVarsList" class="input input-sm input-mono sen-readings" data-idx="${i}" value="${escapeHtml(s.readings)}" placeholder="${isSignal ? "$sig01" : "$res01"}" />
         </td>
         <td class="col-sen-del">
-          <button class="btn-icon danger sen-del" data-idx="${i}" title="Delete sensor">✕</button>
+          <button class="btn-icon danger sen-del" data-idx="${i}" title="Delete ${isSignal ? "signal" : "sensor"}">✕</button>
         </td>
       </tr>
-    `
-    )
+    `;
+    })
     .join("");
 
   return `
@@ -798,30 +815,34 @@ function renderSensorsCardHtml(node) {
       <div class="card-header">
         <div class="card-title-group">
           <span class="card-tag">&lt;sensors&gt;</span>
-          <span class="card-title">Sensors (${node.sensors.length})</span>
-          <span class="card-subtitle">sensor("name", hwIndex, epochVar|NULL, readingsVar)</span>
+          <span class="card-title">Sensors &amp; Signals (${node.sensors.length})</span>
+          <span class="card-subtitle">sensor("name", hwIndex, epochVar|NULL, readingsVar) · signal("name", hwIndex, stringVar)</span>
         </div>
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-          <label class="checkbox-label" style="font-size:11.5px;font-weight:600;color:var(--text-muted);" title="Automatically create missing variables in <variables> when adding or editing sensors">
+          <label class="checkbox-label" style="font-size:11.5px;font-weight:600;color:var(--text-muted);" title="Automatically create missing variables in <variables> when adding or editing sensors/signals">
             <input type="checkbox" id="chkAutoVarsSensors" ${appState.autoAddVarsSensors ? "checked" : ""} />
             <span>Add necessary variables</span>
           </label>
-          <button class="btn btn-xs btn-primary" id="btnAddSensor">＋ Add Sensor</button>
+          <div style="display:flex;gap:6px;">
+            <button class="btn btn-xs btn-primary" id="btnAddSensor">＋ Add Sensor</button>
+            <button class="btn btn-xs btn-primary" id="btnAddSignal">＋ Add Signal</button>
+          </div>
         </div>
       </div>
       <div class="card-body">
         ${
           node.sensors.length === 0
-            ? `<div class="empty-state">No sensors in this node.</div>`
+            ? `<div class="empty-state">No sensors or signals in this node.</div>`
             : `
           <div class="items-table-wrap">
             <table class="items-table sensors-table">
               <thead>
                 <tr>
-                  <th class="col-sen-name">Sensor Name</th>
+                  <th style="width:105px;">Kind</th>
+                  <th class="col-sen-name">Name</th>
                   <th class="col-sen-idx">HW Index</th>
                   <th class="col-sen-epoch">Epoch Variable (or <code>NULL</code>)</th>
-                  <th class="col-sen-readings">Readings Variable</th>
+                  <th class="col-sen-readings">Target Variable</th>
                   <th class="col-sen-del"></th>
                 </tr>
               </thead>
@@ -1039,6 +1060,46 @@ function renderProgramsCardHtml(node) {
             </div>
           </div>
         `;
+      } else if (p.progType === "counter") {
+        const dirVal = Number(p.direction) === 0 ? 0 : 1;
+        return `
+          <div class="subcard">
+            <div class="subcard-top">
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span class="subcard-badge badge-counter">counter</span>
+                <span style="font-size:11px;color:var(--text-muted)">Assign to fun (optional):</span>
+                <input type="text" list="nodeFunVarsList" class="input input-sm input-mono prog-cnt-fun" data-idx="${i}" style="max-width:140px;" value="${escapeHtml(p.funName || "")}" placeholder="$funVar" />
+                <span style="font-size:11px;color:var(--text-muted)">Affects switch variables (control/force) or <code>fun</code> variables</span>
+              </div>
+              <button class="btn-icon danger prog-del" data-idx="${i}" title="Delete program">✕</button>
+            </div>
+            <div class="grid-5">
+              <div class="field-group">
+                <label class="field-label">Program Name</label>
+                <input type="text" class="input input-sm prog-cnt-name" data-idx="${i}" value="${escapeHtml(p.name)}" placeholder="autoOff" />
+              </div>
+              <div class="field-group">
+                <label class="field-label">Direction (<code>1</code> or <code>0</code>)</label>
+                <select class="select select-sm input-mono prog-cnt-dir" data-idx="${i}">
+                  <option value="1" ${dirVal === 1 ? "selected" : ""}>1 (1 → 0 / Turn Off)</option>
+                  <option value="0" ${dirVal === 0 ? "selected" : ""}>0 (0 → 1 / Turn On)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label class="field-label">Epoch Var (Seconds)</label>
+                <input type="text" list="nodeVarsList" class="input input-sm input-mono prog-cnt-epoch" data-idx="${i}" value="${escapeHtml(p.epoch)}" placeholder="$epoch" />
+              </div>
+              <div class="field-group">
+                <label class="field-label">Target Var (Switch / <code>fun</code>)</label>
+                <input type="text" list="nodeVarsList" class="input input-sm input-mono prog-cnt-target" data-idx="${i}" value="${escapeHtml(p.targetVar)}" placeholder="$c1, $f1, or $fun" />
+              </div>
+              <div class="field-group">
+                <label class="field-label">Tick Var (Milliseconds)</label>
+                <input type="text" list="nodeVarsList" class="input input-sm input-mono prog-cnt-tick" data-idx="${i}" value="${escapeHtml(p.tick)}" placeholder="$tick" />
+              </div>
+            </div>
+          </div>
+        `;
       } else {
         const localVarOpts = node.variables
           .filter((v) => v.type !== "fun")
@@ -1154,7 +1215,7 @@ function renderProgramsCardHtml(node) {
         <div class="card-title-group">
           <span class="card-tag">&lt;programs&gt;</span>
           <span class="card-title">Automation Programs (${node.programs.length})</span>
-          <span class="card-subtitle">valCondition, serial &amp; timeLim</span>
+          <span class="card-subtitle">valCondition, serial, counter &amp; timeLim</span>
         </div>
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
           <label class="checkbox-label" style="font-size:11.5px;font-weight:600;color:var(--text-muted);" title="Automatically create missing variables in <variables> when adding or editing programs">
@@ -1164,6 +1225,7 @@ function renderProgramsCardHtml(node) {
           <div style="display:flex;gap:6px;">
             <button class="btn btn-xs btn-primary" id="btnAddValCondition">＋ valCondition</button>
             <button class="btn btn-xs btn-primary" id="btnAddSerial">＋ serial</button>
+            <button class="btn btn-xs btn-primary" id="btnAddCounter">＋ counter</button>
             <button class="btn btn-xs btn-primary" id="btnAddTimeLim">＋ timeLim</button>
           </div>
         </div>
@@ -1543,7 +1605,7 @@ function bindWorkspaceEvents(node) {
     });
   });
 
-  // Sensors Events
+  // Sensors & Signals Events
   const chkAutoVarsSensors = document.getElementById("chkAutoVarsSensors");
   if (chkAutoVarsSensors) {
     chkAutoVarsSensors.addEventListener("change", (e) => {
@@ -1551,12 +1613,16 @@ function bindWorkspaceEvents(node) {
       if (appState.autoAddVarsSensors) {
         let added = 0;
         for (const s of node.sensors) {
-          if (s.epoch && s.epoch !== "NULL" && ensureVariable(node, s.epoch, "int", "10", true)) added++;
-          if (s.readings && ensureVariable(node, s.readings, "float", "0.0", true)) added++;
+          if (s.senType === "signal") {
+            if (s.readings && ensureVariable(node, s.readings, "string", "", true)) added++;
+          } else {
+            if (s.epoch && s.epoch !== "NULL" && ensureVariable(node, s.epoch, "int", "10", true)) added++;
+            if (s.readings && ensureVariable(node, s.readings, "float", "0.0", true)) added++;
+          }
         }
         if (added > 0) {
           markDirtyAndSync();
-          showToast(`Auto-created ${added} missing sensor variable${added > 1 ? "s" : ""}`);
+          showToast(`Auto-created ${added} missing sensor/signal variable${added > 1 ? "s" : ""}`);
         }
       }
     });
@@ -1565,13 +1631,14 @@ function bindWorkspaceEvents(node) {
   const btnAddSensor = document.getElementById("btnAddSensor");
   if (btnAddSensor) {
     btnAddSensor.addEventListener("click", () => {
-      const hwIdx = node.sensors.length;
+      const hwIdx = node.sensors.filter((s) => s.senType !== "signal").length;
       const resName = `$res0${hwIdx + 1}`;
       if (appState.autoAddVarsSensors) {
         ensureVariable(node, "$e1", "int", "10", true);
         ensureVariable(node, resName, "float", "0.0", true);
       }
       node.sensors.push({
+        senType: "sensor",
         name: hwIdx === 0 ? "temp" : `sensor${hwIdx}`,
         index: hwIdx,
         epoch: "$e1",
@@ -1580,6 +1647,39 @@ function bindWorkspaceEvents(node) {
       markDirtyAndSync();
     });
   }
+
+  const btnAddSignal = document.getElementById("btnAddSignal");
+  if (btnAddSignal) {
+    btnAddSignal.addEventListener("click", () => {
+      const sigIdx = node.sensors.filter((s) => s.senType === "signal").length;
+      const sigVarName = `$sig0${sigIdx + 1}`;
+      if (appState.autoAddVarsSensors) {
+        ensureVariable(node, sigVarName, "string", "", true);
+      }
+      node.sensors.push({
+        senType: "signal",
+        name: sigIdx === 0 ? "signal0" : `signal${sigIdx}`,
+        index: sigIdx,
+        epoch: "NULL",
+        readings: sigVarName,
+      });
+      markDirtyAndSync();
+    });
+  }
+
+  document.querySelectorAll(".sen-type").forEach((el) => {
+    el.addEventListener("change", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      const nextKind = e.target.value === "signal" ? "signal" : "sensor";
+      node.sensors[idx].senType = nextKind;
+      if (nextKind === "signal") {
+        node.sensors[idx].epoch = "NULL";
+      } else if (!node.sensors[idx].epoch || node.sensors[idx].epoch === "NULL") {
+        node.sensors[idx].epoch = "$e1";
+      }
+      markDirtyAndSync();
+    });
+  });
 
   document.querySelectorAll(".sen-name").forEach((el) => {
     el.addEventListener("input", (e) => {
@@ -1617,9 +1717,11 @@ function bindWorkspaceEvents(node) {
       syncWithoutFullWorkspaceRerender();
     });
     el.addEventListener("change", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
       const val = e.target.value.trim();
+      const isSig = node.sensors[idx] && node.sensors[idx].senType === "signal";
       if (appState.autoAddVarsSensors && val) {
-        if (ensureVariable(node, val, "float", "0.0", true)) {
+        if (ensureVariable(node, val, isSig ? "string" : "float", isSig ? "" : "0.0", true)) {
           markDirtyAndSync();
           showToast(`Auto-added variable ${val}`);
         }
@@ -1856,6 +1958,10 @@ function bindWorkspaceEvents(node) {
             if (p.epoch && ensureVariable(node, p.epoch, "int", "10", false)) added++;
             if (p.time && ensureVariable(node, p.time, "int", "0", false)) added++;
             if (p.lastIndex && ensureVariable(node, p.lastIndex, "int", "0", false)) added++;
+          } else if (p.progType === "counter") {
+            if (p.epoch && String(p.epoch).startsWith("$") && ensureVariable(node, p.epoch, "int", "10", false)) added++;
+            if (p.targetVar && ensureVariable(node, p.targetVar, "int", "0", true)) added++;
+            if (p.tick && ensureVariable(node, p.tick, "int", "0", false)) added++;
           } else if (p.progType === "timeLim") {
             if (p.functionVar && ensureVariable(node, p.functionVar, "fun", "0", false)) added++;
             if (p.startVar && ensureVariable(node, p.startVar, "string", "19:20", false)) added++;
@@ -1908,6 +2014,32 @@ function bindWorkspaceEvents(node) {
         epoch: "$switchEp",
         time: "$time",
         lastIndex: "$lastIndex",
+      });
+      markDirtyAndSync();
+    });
+  }
+
+  const btnAddCounter = document.getElementById("btnAddCounter");
+  if (btnAddCounter) {
+    btnAddCounter.addEventListener("click", () => {
+      const cntIdx = node.programs.filter((p) => p.progType === "counter").length + 1;
+      const tickVarName = cntIdx === 1 ? "$tick" : `$tick${cntIdx}`;
+      const epochVarName = cntIdx === 1 ? "$cntEp" : `$cntEp${cntIdx}`;
+      const firstSw = (node.elements || []).find((el) => el.elType === "switch");
+      const defaultTarget = firstSw ? firstSw.value : "$c1";
+      if (appState.autoAddVarsPrograms) {
+        ensureVariable(node, defaultTarget, "int", "0", true);
+        ensureVariable(node, epochVarName, "int", "10", false);
+        ensureVariable(node, tickVarName, "int", "0", false);
+      }
+      node.programs.push({
+        progType: "counter",
+        funName: "",
+        name: `counter ${cntIdx}`,
+        direction: 1,
+        epoch: epochVarName,
+        targetVar: defaultTarget,
+        tick: tickVarName,
       });
       markDirtyAndSync();
     });
@@ -2202,6 +2334,85 @@ function bindWorkspaceEvents(node) {
     el.addEventListener("change", (e) => {
       const val = e.target.value.trim();
       if (appState.autoAddVarsPrograms && val) {
+        if (ensureVariable(node, val, "int", "0", false)) {
+          markDirtyAndSync();
+          showToast(`Auto-added variable ${val}`);
+        }
+      }
+    });
+  });
+
+  // Counter inputs
+  document.querySelectorAll(".prog-cnt-fun").forEach((el) => {
+    el.addEventListener("input", (e) => {
+      node.programs[parseInt(e.target.dataset.idx, 10)].funName = e.target.value.trim();
+      syncWithoutFullWorkspaceRerender();
+    });
+    el.addEventListener("change", (e) => {
+      const val = e.target.value.trim();
+      if (appState.autoAddVarsPrograms && val) {
+        if (ensureVariable(node, val, "fun", "0", false)) {
+          markDirtyAndSync();
+          showToast(`Auto-added fun variable ${val}`);
+        }
+      }
+    });
+  });
+
+  document.querySelectorAll(".prog-cnt-name").forEach((el) => {
+    el.addEventListener("input", (e) => {
+      node.programs[parseInt(e.target.dataset.idx, 10)].name = e.target.value;
+      syncWithoutFullWorkspaceRerender();
+    });
+  });
+
+  document.querySelectorAll(".prog-cnt-dir").forEach((el) => {
+    el.addEventListener("change", (e) => {
+      node.programs[parseInt(e.target.dataset.idx, 10)].direction = parseInt(e.target.value, 10) === 0 ? 0 : 1;
+      syncWithoutFullWorkspaceRerender();
+    });
+  });
+
+  document.querySelectorAll(".prog-cnt-epoch").forEach((el) => {
+    el.addEventListener("input", (e) => {
+      node.programs[parseInt(e.target.dataset.idx, 10)].epoch = e.target.value.trim();
+      syncWithoutFullWorkspaceRerender();
+    });
+    el.addEventListener("change", (e) => {
+      const val = e.target.value.trim();
+      if (appState.autoAddVarsPrograms && val && val.startsWith("$")) {
+        if (ensureVariable(node, val, "int", "10", false)) {
+          markDirtyAndSync();
+          showToast(`Auto-added variable ${val}`);
+        }
+      }
+    });
+  });
+
+  document.querySelectorAll(".prog-cnt-target").forEach((el) => {
+    el.addEventListener("input", (e) => {
+      node.programs[parseInt(e.target.dataset.idx, 10)].targetVar = e.target.value.trim();
+      syncWithoutFullWorkspaceRerender();
+    });
+    el.addEventListener("change", (e) => {
+      const val = e.target.value.trim();
+      if (appState.autoAddVarsPrograms && val && val.startsWith("$")) {
+        if (ensureVariable(node, val, "int", "0", true)) {
+          markDirtyAndSync();
+          showToast(`Auto-added variable ${val}`);
+        }
+      }
+    });
+  });
+
+  document.querySelectorAll(".prog-cnt-tick").forEach((el) => {
+    el.addEventListener("input", (e) => {
+      node.programs[parseInt(e.target.dataset.idx, 10)].tick = e.target.value.trim();
+      syncWithoutFullWorkspaceRerender();
+    });
+    el.addEventListener("change", (e) => {
+      const val = e.target.value.trim();
+      if (appState.autoAddVarsPrograms && val && val.startsWith("$")) {
         if (ensureVariable(node, val, "int", "0", false)) {
           markDirtyAndSync();
           showToast(`Auto-added variable ${val}`);

@@ -21,7 +21,9 @@ SHUNT::shuntNode::shuntNode(NODE *baseNode, int bridgePort, String aesSecretKey)
            baseNode->getSensors(),
            baseNode->getNumOfSwitches(),
            baseNode->getNumOfSensors(),
-           baseNode->getNumOfTransmitters()) {
+           baseNode->getNumOfTransmitters(),
+           baseNode->getSignals(),
+           baseNode->getNumOfSignals()) {
     this->bridgingControl = false;
     this->bridgePort = bridgePort;
     this->aesKey = aesSecretKey;
@@ -50,6 +52,9 @@ String SHUNT::shuntNode::getResponse() {
         } else if (n.getType() == 'R') {
             snprintf(part, sizeof(part), "Cr_%d_R_%d_%0.1f ", n.getNodeIndex(), n.getElementIndex(), n.getFloatValue());
             message += String(part);
+        } else if (n.getType() == 'I') {
+            snprintf(part, sizeof(part), "Ci_%d_SI_%d_%s ", n.getNodeIndex(), n.getElementIndex(), n.getStringValue().c_str());
+            message += String(part);
         }
     }
 
@@ -59,15 +64,23 @@ String SHUNT::shuntNode::getResponse() {
 
 void SHUNT::shuntNode::processMessage(String rawMessage) {
     rawMessage.trim();
-    if (rawMessage.length() == 0 || rawMessage.startsWith("Cr"))
+    if (rawMessage.length() == 0 || rawMessage.startsWith("Cr") || rawMessage.startsWith("Ci"))
         return;
 
     this->instructions = NODE_INSTRUCTION::getListOfInstructions(rawMessage);
-    this->towardsBridge.clear();
 
     for (size_t i = 0; i < this->instructions.size(); i++) {
         const NODE_INSTRUCTION &inst = this->instructions[i];
         if (inst.getNodeIndex() != this->getNodeIndex()) {
+            for (size_t j = 0; j < this->towardsBridge.size(); ) {
+                if (this->towardsBridge[j].getNodeIndex() == inst.getNodeIndex() &&
+                    this->towardsBridge[j].getType() == inst.getType() &&
+                    this->towardsBridge[j].getElementIndex() == inst.getElementIndex()) {
+                    this->towardsBridge.erase(this->towardsBridge.begin() + j);
+                } else {
+                    j++;
+                }
+            }
             this->towardsBridge.push_back(inst);
         } else {
             if (inst.getType() == 'C') {
@@ -92,7 +105,7 @@ void SHUNT::shuntNode::startBridging() {
 String SHUNT::shuntNode::exchangeBridgePayload(String encryptedIncomingFromBridge) {
     String decrypted = CRYPTO::decrypt(encryptedIncomingFromBridge, this->aesKey);
     decrypted.trim();
-    if (decrypted.startsWith("Cr")) {
+    if (decrypted.startsWith("Cr") || decrypted.startsWith("Ci")) {
         appendBridgeConfirmations(decrypted);
     }
 
@@ -137,7 +150,6 @@ String SHUNT::shuntNode::generateMessageForTheBridge() {
             message += "_" + n.getStringValue() + " ";
         }
     }
-    this->towardsBridge.clear();
     message += "\n";
     return message;
 }
@@ -175,10 +187,26 @@ String SHUNT::shuntNode::getAesKey() const {
     return this->aesKey;
 }
 
+SHUNT::SHUNT(NODE *baseNode, int bridgePort, String aesSecretKey) {
+    this->node = new shuntNode(baseNode, bridgePort, aesSecretKey);
+    this->master = baseNode != NULL ? baseNode->getNodeIndex() : -1;
+    this->bridge = -1;
+}
+
 SHUNT::SHUNT(NODE *baseNode, int master, int bridge, int bridgePort, String aesSecretKey) {
     this->node = new shuntNode(baseNode, bridgePort, aesSecretKey);
     this->master = master;
     this->bridge = bridge;
+    if (bridge >= 0) {
+        this->bridges.push_back(bridge);
+    }
+}
+
+SHUNT::SHUNT(NODE *baseNode, int master, const std::vector<int> &bridges, int bridgePort, String aesSecretKey) {
+    this->node = new shuntNode(baseNode, bridgePort, aesSecretKey);
+    this->master = master;
+    this->bridges = bridges;
+    this->bridge = bridges.empty() ? -1 : bridges[0];
 }
 
 SHUNT::~SHUNT() {
@@ -198,4 +226,8 @@ int SHUNT::getMasterIndex() const {
 
 int SHUNT::getBridgeIndex() const {
     return this->bridge;
+}
+
+std::vector<int> SHUNT::getBridgeIndices() const {
+    return this->bridges;
 }

@@ -139,6 +139,35 @@ def addTimeLimProgram(index, funName, start, end):
         logit(f"Error in function addTimeLimProgram in script.py. Error text: {e}", 2)
         return "ERROR"
 
+# 📎 this function removes counter program by provided name from node with provided index
+def removeCounterProgram(index, name):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        result = n.removeCounterProgram(name)
+        if result:
+            return "UPDATED"
+        else:
+            return "ERROR"
+    except Exception as e:
+        logit(f"Error in function removeCounterProgram in script.py. Error text: {e}", 2)
+        return "ERROR"
+
+# 📎 this function creates a new counter program and adds it to the node with provided index
+def addCounterProgram(index, name, direction, epoh, targetVar, tick, functionName = None):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        c = counter(name, int(direction), epoh, targetVar, tick, funName=functionName)
+        result = n.addCounterProgram(c)
+        if result:
+            if functionName != None:
+                n.addFunctionName(functionName)
+            return "UPDATED"
+        else:
+            return "ERROR"
+    except Exception as e:
+        logit(f"Error in function addCounterProgram in script.py. Error text: {e}", 2)
+        return "ERROR"
+
 # 📎 this functon needs 2 arguments; index of the node and name of val condtion program
 def removeValConditionProgram(index, name):
     try:
@@ -424,6 +453,40 @@ def removeSensor(index, name):
     except Exception as e:
         logit(f"Error in removeSensor on node {index}: {e}", 2)
         return "ERROR"
+
+def addSignal(index, name, hwIndex, readings):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None:
+            return "ERROR"
+        sig = signal(str(name), int(hwIndex), str(readings).strip())
+        return "UPDATED" if n.addSignal(sig) else "ERROR"
+    except Exception as e:
+        logit(f"Error in addSignal on node {index}: {e}", 2)
+        return "ERROR"
+
+def removeSignal(index, name):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None:
+            return "ERROR"
+        return "UPDATED" if n.removeSignalByName(str(name)) else "ERROR"
+    except Exception as e:
+        logit(f"Error in removeSignal on node {index}: {e}", 2)
+        return "ERROR"
+
+def getSignalReadings(index, signalName):
+    n = support.factory.getNodeByIndex(int(index))
+    sig = n.getSignalByName(signalName) if n != None else None
+    if sig == None:
+        text = f"signal with name of {signalName} on node with index {index} not existing"
+        logit(text, 2)
+        return text
+    readings = sig.getReadings()
+    val = n.getVariableValueByName(readings)
+    if val is None:
+        return sig.getValue()
+    return val
 
 def addSwitch(index, name, hwIndex, valueVar, forceVar):
     try:

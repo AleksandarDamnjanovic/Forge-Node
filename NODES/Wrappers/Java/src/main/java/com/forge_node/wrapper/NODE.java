@@ -17,17 +17,30 @@ public class NODE {
     private int numOfSwitches;
     private int numOfSensors;
     private int numOfTransmitters;
+    private int numOfSignals;
 
     private boolean clientNodeSwitches[];
     private float clientNodeSensors[];
     private String clientNodeTransmitters[];
+    private String clientNodeSignals[];
+
+    private static String sanitizeSignal(String value) {
+        if (value == null) return "";
+        String clean = value.replace("\"", "").replace(" ", "").trim();
+        return clean.length() > 10 ? clean.substring(0, 10) : clean;
+    }
 
     public NODE(int nodeIndex, int numOfSwitches, int numOfSensors, int numOfTransmitters){
+        this(nodeIndex, numOfSwitches, numOfSensors, numOfTransmitters, 0);
+    }
+
+    public NODE(int nodeIndex, int numOfSwitches, int numOfSensors, int numOfTransmitters, int numOfSignals){
 
         this.nodeIndex = nodeIndex;
         this.numOfSwitches = numOfSwitches;
         this.numOfSensors = numOfSensors;
         this.numOfTransmitters = numOfTransmitters;
+        this.numOfSignals = Math.max(0, numOfSignals);
 
         boolean switches[]= new boolean[this.numOfSwitches];
         for(int i = 0 ; i < this.getNumOfSwitches(); i++)
@@ -41,23 +54,41 @@ public class NODE {
         for(int i = 0 ; i < this.getNumOfTransmitters(); i++)
             transmitters[i] = "";
 
+        String signals[] = new String[this.numOfSignals];
+        for(int i = 0 ; i < this.numOfSignals; i++)
+            signals[i] = "";
+
         this.clientNodeSwitches = switches;
         this.clientNodeSensors = sensors;
         this.clientNodeTransmitters= transmitters;
+        this.clientNodeSignals = signals;
 
     }
 
     public NODE(int nodeIndex, int numOfSwitches, int numOfSensors, int numOfTransmitters,
         boolean clientNodeSwitches[], float clientNodeSensors[], String clientNodeTransmitters[]){
+        this(nodeIndex, numOfSwitches, numOfSensors, numOfTransmitters, 0,
+            clientNodeSwitches, clientNodeSensors, clientNodeTransmitters, new String[0]);
+    }
+
+    public NODE(int nodeIndex, int numOfSwitches, int numOfSensors, int numOfTransmitters, int numOfSignals,
+        boolean clientNodeSwitches[], float clientNodeSensors[], String clientNodeTransmitters[], String clientNodeSignals[]){
 
         this.nodeIndex = nodeIndex;
         this.numOfSwitches = numOfSwitches;
         this.numOfSensors = numOfSensors;
         this.numOfTransmitters = numOfTransmitters;
+        this.numOfSignals = clientNodeSignals != null ? Math.max(numOfSignals, clientNodeSignals.length) : Math.max(0, numOfSignals);
 
         this.clientNodeSwitches = clientNodeSwitches;
         this.clientNodeSensors = clientNodeSensors;
         this.clientNodeTransmitters= clientNodeTransmitters;
+        if (clientNodeSignals != null) {
+            this.clientNodeSignals = clientNodeSignals;
+        } else {
+            this.clientNodeSignals = new String[this.numOfSignals];
+            for (int i = 0; i < this.numOfSignals; i++) this.clientNodeSignals[i] = "";
+        }
     }
 
     public String getMessage(){
@@ -68,6 +99,12 @@ public class NODE {
         
         for(int i = 0; i < getNumOfSensors(); i++)
             message = message + "Cr_" + getNodeIndex() + "_R_" + i + "_" + String.format(Locale.US, "%.2f", getSensorValue(i)) + " ";
+
+        for(int i = 0; i < getNumOfSignals(); i++){
+            String sigVal = sanitizeSignal(getSignalValue(i));
+            if(!sigVal.isEmpty())
+                message = message + "Ci_" + getNodeIndex() + "_SI_" + i + "_" + sigVal + " ";
+        }
         
         message = message + "\n";
 
@@ -106,6 +143,10 @@ public class NODE {
         return numOfTransmitters;
     }
 
+    public int getNumOfSignals() {
+        return numOfSignals;
+    }
+
     public boolean[] getClientNodeSwitches() {
         return clientNodeSwitches;
     }
@@ -116,6 +157,10 @@ public class NODE {
 
     public String[] getClientNodeTransmitters() {
         return clientNodeTransmitters;
+    }
+
+    public String[] getClientNodeSignals() {
+        return clientNodeSignals;
     }
 
     public void writeSwitch(int index, boolean value){
@@ -131,6 +176,11 @@ public class NODE {
     public void writeTransmitter(int index, String value){
         if(index < this.getNumOfTransmitters()  && index > -1)
             this.getClientNodeTransmitters()[index]= value;
+    }
+
+    public void writeSignal(int index, String value){
+        if(this.clientNodeSignals != null && index < this.getNumOfSignals() && index > -1)
+            this.clientNodeSignals[index] = sanitizeSignal(value);
     }
 
     public boolean getSwitchValue(int index){
@@ -150,6 +200,13 @@ public class NODE {
     public String getTransmitterValue(int index){
         if(index < this.getNumOfTransmitters() && index > -1)
             return this.getClientNodeTransmitters()[index];
+        else
+            return "";
+    }
+
+    public String getSignalValue(int index){
+        if(this.clientNodeSignals != null && index < this.getNumOfSignals() && index > -1)
+            return this.clientNodeSignals[index];
         else
             return "";
     }

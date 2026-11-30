@@ -26,6 +26,8 @@ class SHUNT:
                 baseNode.switches,
                 baseNode.sensors,
                 baseNode.transmitters,
+                getattr(baseNode, "numOfSignals", 0),
+                getattr(baseNode, "signals", None),
             )
             this.instructions = []
             this.towardsBridge = []
@@ -51,18 +53,27 @@ class SHUNT:
                         message += f"Cr_{n.getNodeIndex()}_C_{n.getElementIndex()}_{n.getIntValue()} "
                     elif n.getType() == "R":
                         message += f"Cr_{n.getNodeIndex()}_R_{n.getElementIndex()}_{n.getFloatValue():.2f} "
+                    elif n.getType() == "SI":
+                        message += f"Ci_{n.getNodeIndex()}_SI_{n.getElementIndex()}_{n.getStringValue()} "
                 this.confirmations = []
             return message + "\n"
 
         def processInstructions(this, rawMessage: str):
-            if not rawMessage or rawMessage.strip().startswith("Cr"):
+            if not rawMessage or rawMessage.strip().startswith("Cr") or rawMessage.strip().startswith("Ci"):
                 return
             this.instructions = NODE_INSTRUCTION.getListOfInstructions(rawMessage)
-            with this.lock:
-                this.towardsBridge.clear()
             for inst in this.instructions:
                 if inst.getNodeIndex() != this.index:
                     with this.lock:
+                        this.towardsBridge = [
+                            existing
+                            for existing in this.towardsBridge
+                            if not (
+                                existing.getNodeIndex() == inst.getNodeIndex()
+                                and existing.getType() == inst.getType()
+                                and existing.getElementIndex() == inst.getElementIndex()
+                            )
+                        ]
                         this.towardsBridge.append(inst)
                 else:
                     if inst.getType() == "C" and 0 <= inst.getElementIndex() < this.numOfSwitches:
@@ -81,7 +92,6 @@ class SHUNT:
                         message += f"_{n.getIntValue()} "
                     elif n.getType() == "T":
                         message += f"_{n.getStringValue()} "
-                this.towardsBridge.clear()
             return message + "\n"
 
         def appendBridgeConfirmations(this, rawMessage: str):
@@ -102,7 +112,7 @@ class SHUNT:
         def exchangeBridgePayload(this, encryptedIncomingFromBridge: str) -> str:
             key = this.getAesKey()
             decrypted = CRYPTO.decrypt(encryptedIncomingFromBridge, key).strip()
-            if decrypted.startswith("Cr"):
+            if decrypted.startswith("Cr") or decrypted.startswith("Ci"):
                 this.appendBridgeConfirmations(decrypted)
             plain_for_bridge = this.generateMessageForTheBridge()
             return CRYPTO.encrypt(plain_for_bridge, key)
@@ -141,10 +151,27 @@ class SHUNT:
             t = threading.Thread(target=_run, daemon=True)
             t.start()
 
-    def __init__(this, node: NODE, master: int, bridge: int, bridgePort: int, aesSecretKey: str = ""):
-        this.node = SHUNT.shuntNode(node, bridgePort, aesSecretKey)
-        this.master = master
-        this.bridge = bridge
+    def __init__(this, node: NODE, master: int = None, bridge = None, bridgePort: int = 10001, aesSecretKey: str = ""):
+        # Support SHUNT(node, bridgePort, aesSecretKey) as well as SHUNT(node, master, bridge|bridges, bridgePort, aesSecretKey)
+        if bridge is None and isinstance(master, int) and master > 100:
+            actualPort = master
+            actualKey = bridgePort if isinstance(bridgePort, str) else aesSecretKey
+            this.node = SHUNT.shuntNode(node, actualPort, actualKey)
+            this.master = node.index
+            this.bridges = []
+            this.bridge = -1
+        else:
+            this.node = SHUNT.shuntNode(node, bridgePort, aesSecretKey)
+            this.master = master if master is not None else node.index
+            if isinstance(bridge, (list, tuple, set)):
+                this.bridges = [int(b) for b in bridge]
+                this.bridge = this.bridges[0] if this.bridges else -1
+            elif isinstance(bridge, int):
+                this.bridges = [bridge]
+                this.bridge = bridge
+            else:
+                this.bridges = []
+                this.bridge = -1
 
     def getNode(this):
         return this.node
@@ -154,3 +181,6 @@ class SHUNT:
 
     def getBridgeIndex(this) -> int:
         return this.bridge
+
+    def getBridgeIndices(this) -> list[int]:
+        return list(this.bridges)

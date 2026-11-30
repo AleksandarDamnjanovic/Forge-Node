@@ -227,6 +227,25 @@ def parseCommand(text):
                     counter = counter + 1
             message = f"{message}{index}, {name})"
 
+        # 📖 adds a counter program: index, name, direction (1 or 0), epoh, targetVar, tick, [functionName=None]
+        elif(s[0]=="add-counter-program"):
+            args = [s[i] for i in range(1, s.__len__()) if s[i] != ""]
+            index = int(args[0])
+            name = args[1]
+            direction = int(args[2])
+            epoh = args[3]
+            targetVar = args[4]
+            tick = args[5]
+            functionName = args[6] if len(args) >= 7 else "None"
+            message = f"addCounterProgram({index}, {name}, {direction}, {epoh}, {targetVar}, {tick}, {functionName})"
+
+        # 📖 removes a counter program: index, name
+        elif(s[0]=="remove-counter-program"):
+            args = [s[i] for i in range(1, s.__len__()) if s[i] != ""]
+            index = int(args[0])
+            name = args[1]
+            message = f"removeCounterProgram({index}, {name})"
+
         # 📖 the most complicated case because of variable number of arguments. first argument is node index, secon
         # 📖 argument is name of program, third is number of conditions, forth is number of results and then
         # 📖 for every condition + 5 arguments where first is name of variable, second is type of variable, third is
@@ -393,6 +412,29 @@ def parseCommand(text):
                         varValue = s[i]
                     counter = counter + 1
             message = f"{message}{index}, {name}, {varValue})"
+
+        # 📖 returns readings from a signal: index, signalName
+        elif(s[0]=="get-signal-readings" or s[0]=="get-signal-reading"):
+            args = [s[i] for i in range(1, s.__len__()) if s[i] != ""]
+            index = int(args[0])
+            name = args[1]
+            message = f"getSignalReadings({index}, {name})"
+
+        # 📖 adds a signal inside <sensors>: index, name, sigIndex, readingsVar
+        elif(s[0]=="add-signal"):
+            args = [s[i] for i in range(1, s.__len__()) if s[i] != ""]
+            index = int(args[0])
+            name = args[1]
+            sigIndex = int(args[2])
+            readingsVar = args[3]
+            message = f"addSignal({index}, {name}, {sigIndex}, {readingsVar})"
+
+        # 📖 removes a signal from <sensors>: index, name
+        elif(s[0]=="remove-signal"):
+            args = [s[i] for i in range(1, s.__len__()) if s[i] != ""]
+            index = int(args[0])
+            name = args[1]
+            message = f"removeSignal({index}, {name})"
 
         else:
             raise Exception()

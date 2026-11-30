@@ -383,6 +383,49 @@ def processAdmin(text):
                 message = "--message not properly formated--"
                 return message
 
+        elif text.__contains__("removeCounterProgram"):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\_\-\+]+")
+            try:
+                if tokens.__len__() != 3:
+                    raise Exception("incorect number of arguments")
+                index = int(tokens[1])
+                name = tokens[2]
+                if index != None:
+                    if support.factory.getNodeByIndex(index) != None:
+                        message = script.removeCounterProgram(index, name)
+                    else:
+                        logit(f"index {index} received by querry, is out of limits", 2)
+                        message = "--no result--"
+            except Exception as e:
+                logit(f"received message {text} in function removeCounterProgram is not properly formated\r\n\t{e}", 2)
+                message = "--message not properly formated--"
+                return message
+
+        elif text.__contains__("addCounterProgram"):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\_\-\+]+")
+            try:
+                if tokens.__len__() != 7 and tokens.__len__() != 8:
+                    raise Exception("incorect number of arguments")
+                index = int(tokens[1])
+                name = tokens[2]
+                direction = int(tokens[3])
+                epoh = tokens[4]
+                targetVar = tokens[5]
+                tick = tokens[6]
+                funName = tokens[7] if tokens.__len__() == 8 else None
+                if funName == "None" or funName == "":
+                    funName = None
+                if index != None:
+                    if support.factory.getNodeByIndex(index) != None:
+                        message = script.addCounterProgram(index, name, direction, epoh, targetVar, tick, functionName=funName)
+                    else:
+                        logit(f"index {index} received by querry, is out of limits", 2)
+                        message = "--no result--"
+            except Exception as e:
+                logit(f"received message {text} in function addCounterProgram is not properly formated\r\n\t{e}", 2)
+                message = "--message not properly formated--"
+                return message
+
         # 📎 this function removes val condition program from the node with provided index by function name
         # 📎 first argument is node index and second argument is val condition program name that should be removed
         elif text.__contains__("removeValConditionProgram"):
@@ -606,6 +649,44 @@ def processAdmin(text):
                 message = script.removeSensor(ind, tokens[2])
             else:
                 message = "--no result--"
+
+        elif text.__contains__("addSignal("):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\"\'\-\_\+]+")
+            if tokens.__len__() != 5:
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.addSignal(ind, tokens[2], tokens[3], tokens[4])
+            else:
+                message = "--no result--"
+
+        elif text.__contains__("removeSignal("):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\"\'\-\_\+]+")
+            if tokens.__len__() != 3:
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.removeSignal(ind, tokens[2])
+            else:
+                message = "--no result--"
+
+        elif text.__contains__("getSignalReadings"):
+            tokens = _extractAdminTokens(text, r"[0-9a-zA-Z\.\_\-\+]+")
+            try:
+                if tokens.__len__() != 3:
+                    raise Exception("Incorect number of arguments")
+                index = int(tokens[1])
+                signalName = tokens[2]
+                if support.factory.getNodeByIndex(index) != None:
+                    message = script.getSignalReadings(index, signalName)
+                else:
+                    message = "--no result--"
+            except Exception as e:
+                logit(f"received message {text} in function getSignalReadings is not properly formated\r\n\t{e}", 2)
+                message = "--message not properly formated--"
+                return message
 
         elif text.__contains__("addSwitch("):
             tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\"\'\-\_\+]+")

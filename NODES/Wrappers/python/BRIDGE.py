@@ -26,6 +26,8 @@ class BRIDGE:
                 baseNode.switches,
                 baseNode.sensors,
                 baseNode.transmitters,
+                getattr(baseNode, "numOfSignals", 0),
+                getattr(baseNode, "signals", None),
             )
             this.parentBridge = parentBridge
 
@@ -37,6 +39,8 @@ class BRIDGE:
                     message += f"Cr_{n.getNodeIndex()}_C_{n.getElementIndex()}_{n.getIntValue()} "
                 elif n.getType() == "R":
                     message += f"Cr_{n.getNodeIndex()}_R_{n.getElementIndex()}_{n.getFloatValue():.2f} "
+                elif n.getType() == "SI":
+                    message += f"Ci_{n.getNodeIndex()}_SI_{n.getElementIndex()}_{n.getStringValue()} "
             this.parentBridge.clearForShunt()
             return message + "\n"
 
@@ -72,16 +76,42 @@ class BRIDGE:
             for n in confirmations:
                 this.parentBridge.addForShuntConfirmation(n)
 
-    def __init__(this, node: NODE, shuntIP: str, shuntPORT: int, bridgePORT: int, aesSecretKey: str = ""):
+    def __init__(this, node: NODE, shuntIP = None, shuntPORT: int = 0, bridgePORT: int = 10001, aesSecretKey: str = ""):
         this.lock = threading.Lock()
         this.forSlaves = []
         this.forShunt = []
         this.node = BRIDGE.bridgeNODE(node, this)
-        this.shuntIP = shuntIP
-        this.shuntPORT = shuntPORT
-        this.bridgePORT = bridgePORT
+        if isinstance(shuntIP, int) and shuntPORT == 0:
+            this.shuntIP = ""
+            this.shuntPORT = 0
+            this.bridgePORT = int(shuntIP)
+        else:
+            cleanIp = "" if shuntIP is None else str(shuntIP).strip()
+            if cleanIp.lower() == "null":
+                cleanIp = ""
+            this.shuntIP = cleanIp
+            this.shuntPORT = int(shuntPORT or 0) if cleanIp else 0
+            this.bridgePORT = int(bridgePORT)
         this.control = False
         this.aesKey = aesSecretKey or ""
+        this.client = None
+
+    @classmethod
+    def superior(cls, node: NODE, bridgePORT: int = 10001):
+        return cls(node, None, 0, bridgePORT, "")
+
+    def isSuperior(this) -> bool:
+        return not this.shuntIP or this.shuntPORT <= 0
+
+    def getNode(this):
+        return this.node
+
+    def setupClient(this, name: str, password: str, ip: str, port: int, certPath: str):
+        from support import Client
+        this.client = Client(this.node, name, password, ip, port, certPath)
+
+    def getClient(this):
+        return this.client
 
     def setControl(this, value: bool):
         with this.lock:
@@ -156,6 +186,9 @@ class BRIDGE:
         return message
 
     def initializeShuntHandler(this):
+        if this.isSuperior():
+            return
+
         def _run():
             while this.getControl():
                 try:

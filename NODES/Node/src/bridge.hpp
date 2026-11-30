@@ -38,8 +38,11 @@ class BRIDGE {
                 BRIDGE *parentBridge;
         };
 
+        BRIDGE(NODE *baseNode, int bridgePORT);
         BRIDGE(NODE *baseNode, String shuntIP, int shuntPORT, int bridgePORT, String aesSecretKey = NODE_AES_SECRET_KEY);
         ~BRIDGE();
+
+        bool isSuperior() const;
 
         void setControl(bool value);
         bool getControl() const;
