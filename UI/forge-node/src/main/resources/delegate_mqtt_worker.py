@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""
+Forge Node — Lightweight per-delegate MQTT stdio worker.
+Reads publish payloads (one line per message) from stdin, publishes to --topic,
+and writes received MQTT messages on --topic as JSON lines to stdout.
+"""
+
+import argparse
+import glob
+import json
+import os
+import ssl
+import sys
+import threading
+
+_extra_site_dirs = (
+    glob.glob(os.path.expanduser("~/.local/lib/python*/site-packages"))
+    + glob.glob(os.path.expanduser("~/.var/app/*/data/python/lib/python*/site-packages"))
+)
+for _p in _extra_site_dirs:
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import paho.mqtt.client as mqttClient
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--host", required=True)
+    parser.add_argument("--port", type=int, default=8883)
+    parser.add_argument("--user", default="")
+    parser.add_argument("--password", default="")
+    parser.add_argument("--ca", default="")
+    parser.add_argument("--topic", required=True)
+    args = parser.parse_args()
+
+    client = mqttClient.Client()
+    if args.user:
+        client.username_pw_set(args.user, args.password)
+
+    if args.ca and os.path.isfile(args.ca):
+        ctx = ssl._create_unverified_context()
+        ctx.load_verify_locations(cafile=args.ca)
+        client.tls_set_context(ctx)
+        client.tls_insecure_set(True)
+    else:
+        ctx = ssl._create_unverified_context()
+        client.tls_set_context(ctx)
+        client.tls_insecure_set(True)
+
+    def on_connect(c, userdata, flags, rc):
+        if rc == 0:
+            c.subscribe(args.topic)
+            emit({"type": "status", "connected": True, "rc": rc})
+        else:
+            emit({"type": "status", "connected": False, "rc": rc})
+
+    def on_message(c, userdata, msg):
+        try:
+            payload = msg.payload.decode("utf-8", errors="replace")
+        except Exception:
+            payload = ""
+        emit({"type": "message", "topic": msg.topic, "payload": payload})
+
+    client.on_connect = on_connect
+    client.on_message = on_message
+
+    client.connect(args.host, args.port, keepalive=60)
+    client.loop_start()
+
+    try:
+        for line in sys.stdin:
+            payload = line.rstrip("\r\n")
+            if payload:
+                client.publish(args.topic, payload)
+    except Exception:
+        pass
+    finally:
+        client.loop_stop()
+        client.disconnect()
+
+
+if __name__ == "__main__":
+    main()

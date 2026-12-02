@@ -17,8 +17,9 @@ Forge-Node is a complete, self-contained system. It includes the following main 
 - **Web UI**  
   A modern web interface (located in `UI/forge-node`) that gives you a convenient graphical way to monitor and control the system. When running via Docker it is exposed by default on port 10011.
 
-- **Android Application**  
-  A native Android app (in the `Android` folder) that lets you interact with your Forge-Node system from your phone. Useful for quick checks and control when you’re away from a computer.
+- **Android Applications**  
+  - **`AdminAndroid`**: Native Android administration app for managing scripts, monitoring MQTT, and configuring Forge Node from your phone.
+  - **`DelegateAndroid` (`FN Delegate`)**: User-facing Android app that authenticates against a `DELEGATE` node's credentials in `working.fn` via `/api/delegate/*` and dynamically renders only the switches, sensors, and controls permitted by that delegate's script.
 
 - **AI Skill**  
   A ready-to-use skill (tested with Hermes and OpenCode) that enables AI agents to understand and operate the system through the AU’s TCP interface. Works well even with smaller models such as Gemma 4B.

@@ -34,6 +34,7 @@ def rerun():
         try:
             support.factory.clearMessages()
             script.refresh()
+            support.factory.processStreamControls()
             support.factory.packMessages()
             support.factory.calculateFactoryEpoh()
             epoh = support.factory.getFactoryEpoh()
@@ -191,7 +192,7 @@ if __name__ == "__main__":
     th.start()
 
     for n in support.nodes:
-        if n.getType() == "SLAVE" or (n.getType() == "BRIDGE" and not n.isBridgeSuperior()):
+        if n.getType() == "SLAVE" or n.getType() == "STREAM" or (n.getType() == "BRIDGE" and not n.isBridgeSuperior()):
             continue
         ind = n.getNodeIndex()
         client = mqttClient.Client()

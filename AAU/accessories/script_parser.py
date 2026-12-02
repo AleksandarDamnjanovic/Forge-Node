@@ -39,7 +39,7 @@ def parseNodes(factory, __nodes, __globalVars):
     for unit in x:
 
         try:
-            if not (unit.__contains__("MASTER")) and not (unit.__contains__("SLAVE")) and not (unit.__contains__("SHUNT")) and not (unit.__contains__("BRIDGE")) and not (unit.__contains__("DELEGATE")):
+            if not (unit.__contains__("MASTER")) and not (unit.__contains__("SLAVE")) and not (unit.__contains__("SHUNT")) and not (unit.__contains__("BRIDGE")) and not (unit.__contains__("DELEGATE")) and not (unit.__contains__("STREAM")):
                 continue 
             start = unit.index(")")
             nameIndexType = unit[0:start]
@@ -48,14 +48,20 @@ def parseNodes(factory, __nodes, __globalVars):
             unitName = unitNameTopic[0].replace("\"", "")
             unitTopic = unitNameTopic[1].replace("\"", "")
             nameIndexType = nameIndexType[nameIndexType.index(unitName)+ len(unitName):len(nameIndexType)]
-            unitType = re.search("(MASTER)|(SLAVE)|(SHUNT)|(BRIDGE)|(DELEGATE)", nameIndexType)[0]
+            unitType = re.search("(MASTER)|(SLAVE)|(SHUNT)|(BRIDGE)|(DELEGATE)|(STREAM)", nameIndexType)[0]
             slaveOf = None
             masterOf = list()
             delegateEpoh = 1
             delegateReading = list()
+            delegateReadingMeta = dict()
             delegateWriting = list()
+            delegateUsername = ""
+            delegatePassword = ""
+            streamUser = ""
+            streamPassword = ""
+            streamControls = list()
 
-            if unitType == "SHUNT" or unitType == "BRIDGE" or unitType == "SLAVE" or unitType == "DELEGATE" or str(unit).__contains__("<meta>"):
+            if unitType == "SHUNT" or unitType == "BRIDGE" or unitType == "SLAVE" or unitType == "DELEGATE" or unitType == "STREAM" or str(unit).__contains__("<meta>"):
                 if str(unit).__contains__("<meta>") and str(unit).__contains__("</meta>"):
                     b = str(unit).index("<meta>")
                     e = str(unit).index("</meta>")
@@ -81,14 +87,61 @@ def parseNodes(factory, __nodes, __globalVars):
                                 text = re.findall("[0-9]+", m)
                                 if len(text) > 0:
                                     delegateEpoh = int(text[0])
+                            elif m.startswith("username") and "=" in m:
+                                val = m.split("=", 1)[1].strip()
+                                if len(val) >= 2 and val.startswith('"') and val.endswith('"'):
+                                    val = val[1:-1]
+                                delegateUsername = val
+                            elif m.startswith("password") and "=" in m:
+                                val = m.split("=", 1)[1].strip()
+                                if len(val) >= 2 and val.startswith('"') and val.endswith('"'):
+                                    val = val[1:-1]
+                                delegatePassword = val
+                                streamPassword = val
+                            elif m.startswith("user") and "=" in m:
+                                val = m.split("=", 1)[1].strip()
+                                if len(val) >= 2 and val.startswith('"') and val.endswith('"'):
+                                    val = val[1:-1]
+                                streamUser = val
+                            elif unitType == "STREAM" and m.startswith("$"):
+                                parts = m.split()
+                                if len(parts) >= 2:
+                                    cVar = parts[0].strip()
+                                    rawMode = parts[1].strip().lower()
+                                    cMode = "continuous" if rawMode.startswith("continu") else "once"
+                                    cExt = parts[2].strip() if len(parts) >= 3 else ".bin"
+                                    streamControls.append({"varName": cVar, "mode": cMode, "extension": cExt})
 
         except Exception as e:
             logit("Script parsing error!!! Headers or meta, not formed properly!!!", 1)
             logit("AAU terminated!!!", 1)
             quit()
 
+        if unitType == "STREAM":
+            streamVars = list()
+            for sc in streamControls:
+                v = varObj(unitIndex, sc["varName"], "int", 0, False)
+                streamVars.append(v)
+            __nodes.append(node(unitIndex, unitName, unitTopic, streamVars, list(), list(), list(),
+                                list(), list(), list(), list(), list(), unitType, slaveOf, masterOf,
+                                1, list(), list(), list(), list(),
+                                "", "", dict(), streamUser, streamPassword, streamControls))
+            continue
+
         if unitType == "DELEGATE":
             try:
+                def extract_unit_label(raw_line):
+                    quoted = re.findall(r'"([^"]*)"', raw_line)
+                    stripped = re.sub(r'"[^"]*"', '', raw_line).strip()
+                    u = ""
+                    lbl = ""
+                    if len(quoted) >= 2:
+                        u = quoted[0]
+                        lbl = quoted[1]
+                    elif len(quoted) == 1:
+                        lbl = quoted[0]
+                    return stripped, u, lbl
+
                 if str(unit).__contains__("<reading>") and str(unit).__contains__("</reading>"):
                     b = str(unit).index("<reading>")
                     e = str(unit).index("</reading>")
@@ -96,9 +149,15 @@ def parseNodes(factory, __nodes, __globalVars):
                     for line in rawReading.splitlines():
                         line = line.strip()
                         if line != "":
-                            for tok in line.split():
-                                tok = tok.strip()
-                                if tok != "":
+                            stripped, u, lbl = extract_unit_label(line)
+                            toks = [t.strip() for t in stripped.split() if t.strip() != ""]
+                            if len(toks) == 1:
+                                ref = toks[0]
+                                delegateReading.append(ref)
+                                if u or lbl:
+                                    delegateReadingMeta[ref] = {"unit": u, "label": lbl}
+                            else:
+                                for tok in toks:
                                     delegateReading.append(tok)
                 else:
                     raise Exception("Missing <reading> section in DELEGATE node")
@@ -108,15 +167,17 @@ def parseNodes(factory, __nodes, __globalVars):
                     e = str(unit).index("</writing>")
                     rawWriting = unit[b+9:e]
                     for line in rawWriting.splitlines():
-                        line = " ".join(line.strip().split())
+                        line = line.strip()
                         if line != "":
-                            parts = line.split(" ")
+                            stripped, u, lbl = extract_unit_label(line)
+                            clean = " ".join(stripped.split())
+                            parts = clean.split(" ") if clean else []
                             if len(parts) >= 2:
                                 wType = parts[0].strip()
                                 wRef = parts[1].strip()
-                                delegateWriting.append({"type": wType, "ref": wRef})
+                                delegateWriting.append({"type": wType, "ref": wRef, "unit": u, "label": lbl})
                             elif len(parts) == 1 and parts[0].startswith("$"):
-                                delegateWriting.append({"type": "string", "ref": parts[0].strip()})
+                                delegateWriting.append({"type": "string", "ref": parts[0].strip(), "unit": u, "label": lbl})
                 else:
                     raise Exception("Missing <writing> section in DELEGATE node")
             except Exception as e:
@@ -126,7 +187,8 @@ def parseNodes(factory, __nodes, __globalVars):
 
             __nodes.append(node(unitIndex, unitName, unitTopic, list(), list(), list(), list(),
                                 list(), list(), list(), list(), list(), unitType, slaveOf, masterOf,
-                                delegateEpoh, delegateReading, delegateWriting, list(), list()))
+                                delegateEpoh, delegateReading, delegateWriting, list(), list(),
+                                delegateUsername, delegatePassword, delegateReadingMeta))
             continue
 
         try:

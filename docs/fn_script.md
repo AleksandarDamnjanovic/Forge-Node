@@ -10,22 +10,41 @@ As you can see, the first argument in the header is there to help agent to deter
 
 ### Delegate Nodes (`[DELEGATE]`)
 A `DELEGATE` node is a specialized node that reads variable values from AAU every `epoh` seconds and has delegated permission to write to specific variables on AAU. Instead of `<variables>`, `<sensors>`, `<elements>`, and `<programs>`, a `DELEGATE` node contains:
-- `<meta>`: defines `epoh=<seconds>` (reading interval in seconds).
-- `<reading>`: holds a newline-separated list of existing variable references from other nodes in `$<nodeIndex>$<varName>` format to be read from AAU.
-- `<writing>`: holds a newline-separated list of `<type> $<nodeIndex>$<varName>` entries (e.g. `string $3$arf`) that this delegate node has permission to write to. The data type (`int`, `float`, `string`, `array`, `fun`) provides type validation over what values the user can input. Every variable listed in `<writing>` is **also** read on every `epoh`, just like the variables in `<reading>`.
+- `<meta>`: defines `epoh=<seconds>` (reading interval in seconds) and optional `username="..."` and `password="<sha256-hex>"` credentials for authenticating `FN Delegate` (`DelegateAndroid`) clients against the `/api/delegate` channel.
+- `<reading>`: holds a newline-separated list of existing variable references from other nodes in `$<nodeIndex>$<varName>` format (with optional `"<unit>" "<label>"` or `"<label>"` display metadata for `FN Delegate`) to be read from AAU. AAU enforces this list on `TL_` telemetry requests so a delegate cannot read variables outside its `<reading>` scope.
+- `<writing>`: holds a newline-separated list of `<type> $<nodeIndex>$<varName>` entries (with optional `"<unit>" "<label>"` or `"<label>"` display metadata) that this delegate node has permission to write to. The data type (`int`, `float`, `string`, `array`, `fun`) provides type validation over what values the user can input. Every variable listed in `<writing>` is **also** read on every `epoh`, just like the variables in `<reading>`.
 
 Example of a `DELEGATE` node:
 ```
 12("Temperature control", "tempControl", [DELEGATE]){
     <meta>
         epoh=3
+        username="livingroom_user"
+        password="2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
     </meta>
     <reading>
-        $2$eff1
+        $2$eff1 "°C" "Temperature in living room"
     </reading>
     <writing>
-        string $3$arf
+        int $3$targetTemp "°C" "Target temperature"
     </writing>
+}
+```
+
+### Stream Nodes (`[STREAM]`)
+A `STREAM` node defines high-bandwidth media/data channels managed by the standalone `UI/fn-streamer` service. Its `<meta>` block contains:
+- `user="..."` and `password="<sha256-hex>"`: credentials used by the stream node to authenticate to `UI/fn-streamer`.
+- Control variable entries in `$<varName> <once|continuous> <extension>` format (defaulting to `0`). When an authorized `DELEGATE` sets a control variable to `1`, AAU instructs `UI/forge-node` -> `UI/fn-streamer` to open that channel (`/stream/<topic>/<varName>` for `once`, `/ws/ingest/<topic>/<varName>` & `/ws/feed/<topic>/<varName>` for `continuous`). For `once`, AAU immediately resets the control variable to `0`; for `continuous`, it stays `1` until set back to `0`.
+
+Example of a `STREAM` node:
+```
+43("my video and pictures", "first_stream", [STREAM]){
+    <meta>
+        user="hahaha"
+        password="2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        $firstStreamControl once .jpg
+        $secondStreamControl continuous .mp4
+    </meta>
 }
 ```
 ### Variables

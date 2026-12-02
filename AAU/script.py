@@ -56,7 +56,7 @@ def writeNode(index, text):
     NODES = content.split("}")
     newContent = ""
     for i in range(0, NODES.__len__()):
-        if not (NODES[i].__contains__("MASTER")) and not (NODES[i].__contains__("SLAVE")) and not (NODES[i].__contains__("SHUNT")) and not (NODES[i].__contains__("BRIDGE")) and not (NODES[i].__contains__("DELEGATE")):
+        if not (NODES[i].__contains__("MASTER")) and not (NODES[i].__contains__("SLAVE")) and not (NODES[i].__contains__("SHUNT")) and not (NODES[i].__contains__("BRIDGE")) and not (NODES[i].__contains__("DELEGATE")) and not (NODES[i].__contains__("STREAM")):
             continue
         und = int(re.search("[0-9]+", NODES[i])[0])
         if und == int(index):

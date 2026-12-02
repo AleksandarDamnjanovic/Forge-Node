@@ -6,6 +6,9 @@ import sys, os
 import support
 from accessories.script_parser import parseNodes
 import time
+import threading
+import json
+import urllib.request
 from accessories.ks_logger import logit
 
 class nodeFactory:
@@ -14,6 +17,7 @@ class nodeFactory:
         self.__globalVars = list()
         self.__messages = list()
         self.__packedMessages = dict()
+        self.__lastStreamStates = dict()
         self.restartEpoh()
 
     def appendToGlobalVariables(self, variable):
@@ -118,8 +122,20 @@ class nodeFactory:
             if n.getNodeIndex() != index:
                 continue
             varText = ""
+            if n.getType() == "STREAM":
+                if n.getStreamUser():
+                    varText = f'{varText}\t\tuser="{n.getStreamUser()}"\n'
+                if n.getStreamPassword():
+                    varText = f'{varText}\t\tpassword="{n.getStreamPassword()}"\n'
+                for sc in n.getStreamControls():
+                    varText = f"{varText}\t\t{sc.get('varName')} {sc.get('mode', 'once')} {sc.get('extension', '.bin')}\n"
+                return varText
             if n.getType() == "DELEGATE":
                 varText = f"{varText}\t\tepoh={n.getDelegateEpoh()}\n"
+                if n.getDelegateUsername():
+                    varText = f'{varText}\t\tusername="{n.getDelegateUsername()}"\n'
+                if n.getDelegatePassword():
+                    varText = f'{varText}\t\tpassword="{n.getDelegatePassword()}"\n'
                 return varText
             if n.getSlaveOf() != None:
                 varText = f"{varText}\t\tmaster = {n.getSlaveOf()}\n"
@@ -137,8 +153,15 @@ class nodeFactory:
             if n.getNodeIndex() != index:
                 continue
             varText = ""
+            metaMap = n.getDelegateReadingMeta() if hasattr(n, "getDelegateReadingMeta") else {}
             for item in n.getDelegateReading():
-                varText = f"{varText}\t\t{item}\n"
+                meta = metaMap.get(item, {})
+                u = str(meta.get("unit", "")).strip()
+                lbl = str(meta.get("label", "")).strip()
+                if u or lbl:
+                    varText = f'{varText}\t\t{item} "{u}" "{lbl}"\n'
+                else:
+                    varText = f"{varText}\t\t{item}\n"
             return varText
         return ""
 
@@ -149,7 +172,13 @@ class nodeFactory:
                 continue
             varText = ""
             for item in n.getDelegateWriting():
-                varText = f"{varText}\t\t{item.get('type', 'string')} {item.get('ref', '')}\n"
+                u = str(item.get("unit", "")).strip()
+                lbl = str(item.get("label", "")).strip()
+                base = f"{item.get('type', 'string')} {item.get('ref', '')}"
+                if u or lbl:
+                    varText = f'{varText}\t\t{base} "{u}" "{lbl}"\n'
+                else:
+                    varText = f"{varText}\t\t{base}\n"
             return varText
         return ""
 
@@ -462,13 +491,80 @@ class nodeFactory:
         return valid, demandUpdate
 
     # 📎 processes delegate poll requests (TL_<nodeIndex>_<varName>) and returns RD_<nodeIndex>_<value> responses
+    def _notifyStreamerAsync(self, payload_dict):
+        def _send():
+            ui_base = os.environ.get("FN_UI_URL", "http://127.0.0.1:10001").rstrip("/")
+            url = f"{ui_base}/api/streamer/internal/channel"
+            data = json.dumps(payload_dict).encode("utf-8")
+            req = urllib.request.Request(
+                url,
+                data=data,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=3) as resp:
+                    resp.read()
+            except Exception as e:
+                logit(f"Failed to notify UI/fn-streamer channel state: {e}", 2)
+        threading.Thread(target=_send, daemon=True).start()
+
+    def processStreamControls(self):
+        for n in self.__nodes:
+            if n.getType() != "STREAM":
+                continue
+            for sc in n.getStreamControls():
+                varName = sc.get("varName")
+                mode = sc.get("mode", "once")
+                ext = sc.get("extension", ".bin")
+                key = (n.getNodeIndex(), varName)
+                prev = self.__lastStreamStates.get(key, 0)
+                raw_val = n.getVariableValueByName(varName)
+                try:
+                    cur = int(raw_val) if raw_val is not None else 0
+                except Exception:
+                    cur = 0
+
+                if prev == 0 and cur == 1:
+                    logit(f"STREAM node {n.getNodeIndex()} ({n.getTopic()}) opening {varName} [{mode} {ext}]", 0)
+                    self._notifyStreamerAsync({
+                        "nodeIndex": n.getNodeIndex(),
+                        "topic": n.getTopic(),
+                        "varName": varName,
+                        "state": 1,
+                        "mode": mode,
+                        "extension": ext,
+                    })
+                    if mode == "once":
+                        n.setVariableValueByName(varName, 0)
+                        self.__lastStreamStates[key] = 0
+                    else:
+                        self.__lastStreamStates[key] = 1
+                elif prev == 1 and cur == 0:
+                    logit(f"STREAM node {n.getNodeIndex()} ({n.getTopic()}) closing {varName}", 0)
+                    self._notifyStreamerAsync({
+                        "nodeIndex": n.getNodeIndex(),
+                        "topic": n.getTopic(),
+                        "varName": varName,
+                        "state": 0,
+                        "mode": mode,
+                        "extension": ext,
+                    })
+                    self.__lastStreamStates[key] = 0
+
     def processTelemetry(self, text, topic=None):
+        delegateNode = None
         if topic is not None:
             for n in self.__nodes:
                 if n.getTopic() == topic and n.getType() == "DELEGATE":
+                    delegateNode = n
                     n.setPresence(True)
                     n.setPresenceTimeStamp(round(time.time()))
                     break
+
+        allowedReading = None
+        if delegateNode is not None:
+            allowedReading = {str(item).strip() for item in delegateNode.getDelegateReading()}
 
         tokens = [t.strip() for t in str(text).split(" ") if t.strip() != ""]
         responses = list()
@@ -486,6 +582,11 @@ class nodeFactory:
             if rawVarName == "":
                 continue
             varName = rawVarName if rawVarName.startswith("$") else f"${rawVarName}"
+            if allowedReading is not None:
+                expectedRef = f"${targetIdx}{varName}"
+                if expectedRef not in allowedReading:
+                    logit(f"Delegate node {delegateNode.getNodeIndex()} attempted unauthorized read: {tok}", 2)
+                    continue
             targetNode = self.getNodeByIndex(targetIdx)
             val = None
             if targetNode is not None:

@@ -1,0 +1,17 @@
+services:
+  fn-streamer:
+    build:
+      context: ..
+      dockerfile: fn-streamer/Dockerfile
+    image: fn-streamer:latest
+    container_name: fn-streamer
+    restart: unless-stopped
+    environment:
+      - STREAMER_ADMIN_USER=streamer_admin
+      - STREAMER_ADMIN_PASSWORD=change_this_password
+      - STREAMER_PORT=10020
+      - STREAMER_CONF_DIR=/app/conf
+    ports:
+      - "10443:443"
+    volumes:
+      - ./conf:/app/conf

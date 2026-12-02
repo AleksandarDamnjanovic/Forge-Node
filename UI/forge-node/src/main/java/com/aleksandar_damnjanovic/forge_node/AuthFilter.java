@@ -41,9 +41,18 @@ public class AuthFilter extends OncePerRequestFilter {
 			return;
 		}
 
-		if (isPublicPath(path)) {
+		if (isPublicPath(path) || path.startsWith("/api/delegate/")) {
 			filterChain.doFilter(request, response);
 			return;
+		}
+
+		// Allow local AAU process to notify StreamerController of stream control transitions
+		if ("/api/streamer/internal/channel".equals(path)) {
+			String addr = request.getRemoteAddr();
+			if ("127.0.0.1".equals(addr) || "0:0:0:0:0:0:0:1".equals(addr) || "::1".equals(addr)) {
+				filterChain.doFilter(request, response);
+				return;
+			}
 		}
 
 		// Allow AI skill / API key authentication on /api/au/command

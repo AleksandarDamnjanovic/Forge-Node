@@ -8,7 +8,9 @@ from accessories.ks_logger import logit
 class node:
     def __init__(self, nodeIndex, nodeName, unitTopic, variables, sensors, elementLists, elementTriggers,  
                 elementSwitches, valConditions, serials, funNames, timeLimits, unitType, slaveOf, masterOf: list,
-                delegateEpoh = None, delegateReading = None, delegateWriting = None, counters = None, signals = None):
+                delegateEpoh = None, delegateReading = None, delegateWriting = None, counters = None, signals = None,
+                delegateUsername = "", delegatePassword = "", delegateReadingMeta = None,
+                streamUser = "", streamPassword = "", streamControls = None):
         self.__nodeIdex = nodeIndex
         self.__nodeName = nodeName
         self.__unitTopic = unitTopic
@@ -28,7 +30,13 @@ class node:
         self.__masterOf = masterOf
         self.__delegateEpoh = delegateEpoh if delegateEpoh is not None else 1
         self.__delegateReading = delegateReading if delegateReading is not None else list()
+        self.__delegateReadingMeta = delegateReadingMeta if delegateReadingMeta is not None else dict()
         self.__delegateWriting = delegateWriting if delegateWriting is not None else list()
+        self.__delegateUsername = delegateUsername if delegateUsername is not None else ""
+        self.__delegatePassword = delegatePassword if delegatePassword is not None else ""
+        self.__streamUser = streamUser if streamUser is not None else ""
+        self.__streamPassword = streamPassword if streamPassword is not None else ""
+        self.__streamControls = streamControls if streamControls is not None else list()
         self.__presence = False
         self.__presenceTimeStamp = 0
         self.resetEpoh()
@@ -84,11 +92,47 @@ class node:
     def setDelegateEpoh(self, epoh):
         self.__delegateEpoh = int(epoh)
 
+    def getDelegateUsername(self):
+        return self.__delegateUsername
+
+    def setDelegateUsername(self, username):
+        self.__delegateUsername = "" if username is None else str(username)
+
+    def getDelegatePassword(self):
+        return self.__delegatePassword
+
+    def setDelegatePassword(self, password):
+        self.__delegatePassword = "" if password is None else str(password)
+
+    def getStreamUser(self):
+        return self.__streamUser
+
+    def setStreamUser(self, user):
+        self.__streamUser = "" if user is None else str(user)
+
+    def getStreamPassword(self):
+        return self.__streamPassword
+
+    def setStreamPassword(self, password):
+        self.__streamPassword = "" if password is None else str(password)
+
+    def getStreamControls(self):
+        return self.__streamControls
+
+    def setStreamControls(self, controls):
+        self.__streamControls = controls if controls is not None else list()
+
     def getDelegateReading(self):
         return self.__delegateReading
 
     def setDelegateReading(self, readingList: list):
         self.__delegateReading = readingList
+
+    def getDelegateReadingMeta(self):
+        return self.__delegateReadingMeta
+
+    def setDelegateReadingMeta(self, readingMeta: dict):
+        self.__delegateReadingMeta = readingMeta if readingMeta is not None else dict()
 
     def addDelegateReading(self, varRef):
         if varRef not in self.__delegateReading:
@@ -587,7 +631,7 @@ class node:
    # 📎 processes messages for entire node
     def processNode(self):
         self.resetEpoh()
-        if self.__unitType == "DELEGATE":
+        if self.__unitType == "DELEGATE" or self.__unitType == "STREAM":
             return
 
         for tl in self.__timeLims:

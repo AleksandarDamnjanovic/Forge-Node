@@ -102,6 +102,60 @@
       background-color: var(--success);
       box-shadow: 0 0 8px var(--success);
     }
+    .startup-error-banner {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(248, 81, 73, 0.55);
+      background: rgba(248, 81, 73, 0.12);
+      color: var(--danger);
+      font-size: 11.5px;
+    }
+    .startup-error-banner.hidden {
+      display: none !important;
+    }
+    .startup-error-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-weight: 700;
+    }
+    .startup-error-dismiss {
+      background: transparent;
+      border: none;
+      color: var(--danger);
+      cursor: pointer;
+      font-size: 13px;
+      line-height: 1;
+      padding: 2px 4px;
+      border-radius: 4px;
+    }
+    .startup-error-dismiss:hover {
+      background: rgba(248, 81, 73, 0.2);
+    }
+    .startup-error-details {
+      margin: 0;
+      padding: 6px 8px;
+      border-radius: 4px;
+      background: var(--bg-app);
+      border: 1px solid rgba(248, 81, 73, 0.3);
+      color: var(--text-main);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.4;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 140px;
+      overflow-y: auto;
+    }
+    .toast.toast-error {
+      border-color: var(--danger);
+      color: var(--danger);
+      font-weight: 600;
+    }
     @media (max-width: 980px) {
       #hubCardBody {
         grid-template-columns: 1fr 1fr;
@@ -261,6 +315,14 @@
                 ▶ Start local AAU
               </button>
             </div>
+          </div>
+
+          <div id="aauErrorBanner" class="startup-error-banner hidden" role="alert">
+            <div class="startup-error-header">
+              <span id="aauErrorTitle">⚠️ Failed to start Local AAU</span>
+              <button type="button" class="startup-error-dismiss" id="btnDismissAauError" title="Dismiss">✕</button>
+            </div>
+            <pre id="aauErrorDetails" class="startup-error-details"></pre>
           </div>
         </div>
       </div>
@@ -531,8 +593,92 @@
                 </button>
               </div>
             </div>
+
+            <div id="auErrorBanner" class="startup-error-banner hidden" role="alert">
+              <div class="startup-error-header">
+                <span id="auErrorTitle">⚠️ Failed to start AU</span>
+                <button type="button" class="startup-error-dismiss" id="btnDismissAuError" title="Dismiss">✕</button>
+              </div>
+              <pre id="auErrorDetails" class="startup-error-details"></pre>
+            </div>
           </div>
         </div>
+      </div>
+
+      <!-- Row 4: Streamer (fn-streamer) -->
+      <div class="subcard span-2" id="streamerSegment" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div class="subcard-top">
+            <span class="card-title">🎥 Streamer (<code>fn-streamer</code>)</span>
+            <span class="subcard-badge badge-switch">Streaming</span>
+          </div>
+          <p style="color:var(--text-muted);font-size:12px;line-height:1.5;">
+            Connect an external <code>UI/fn-streamer</code> container (disabled by default), push Forge Node's CA &amp; broker certificates, and attach <code>[STREAM]</code> nodes with their authorized <code>[DELEGATE]</code> users.
+          </p>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:10px;padding-top:8px;border-top:1px dashed var(--border);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div class="aau-status-pill" id="streamerStatusPill">
+              <span class="aau-dot" id="streamerStatusDot"></span>
+              <span id="streamerStatusLabel">Streamer: Disconnected</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary btn-sm" id="btnOpenConnectStreamer">
+                🔌 Connect Streamer
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm hidden" id="btnDisconnectStreamer">
+                ⏹ Disconnect
+              </button>
+            </div>
+          </div>
+
+          <div id="streamerAttachRow" class="hidden" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px dashed var(--border);">
+            <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:220px;">
+              <label for="selStreamNodeAttach" style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Stream Node</label>
+              <select id="selStreamNodeAttach" class="select select-sm input-mono" style="flex:1;min-width:180px;"></select>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btnAttachStreamNode">
+              🔗 Attach Nodes
+            </button>
+          </div>
+
+          <div id="streamerErrorBanner" class="startup-error-banner hidden" role="alert">
+            <div class="startup-error-header">
+              <span id="streamerErrorTitle">⚠️ Streamer Error</span>
+              <button type="button" class="startup-error-dismiss" id="btnDismissStreamerError" title="Dismiss">✕</button>
+            </div>
+            <pre id="streamerErrorDetails" class="startup-error-details"></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Connect Streamer Modal -->
+  <div class="modal-backdrop hidden" id="streamerConnectModal">
+    <div class="modal" style="width:440px;max-width:94vw;">
+      <div class="modal-header">
+        <h3>🎥 Connect to fn-streamer</h3>
+        <button type="button" class="btn-icon" id="btnCloseStreamerModal">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="field-group">
+          <label class="field-label" for="inpStreamerUrl">Streamer URL</label>
+          <input type="text" id="inpStreamerUrl" class="input input-sm input-mono" value="https://localhost:10443" placeholder="https://fn-streamer:443" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="inpStreamerUser">Username</label>
+          <input type="text" id="inpStreamerUser" class="input input-sm input-mono" placeholder="STREAMER_ADMIN_USER" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="inpStreamerPass">Password</label>
+          <input type="password" id="inpStreamerPass" class="input input-sm" placeholder="STREAMER_ADMIN_PASSWORD" />
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn btn-secondary" id="btnCancelStreamerModal">Cancel</button>
+        <button type="button" class="btn btn-primary" id="btnSubmitConnectStreamer">Connect &amp; Send Certs</button>
       </div>
     </div>
   </div>
@@ -669,6 +815,15 @@
     const auConfigStatusLabel = document.getElementById("auConfigStatusLabel");
     const auNotConfiguredHint = document.getElementById("auNotConfiguredHint");
 
+    const aauErrorBanner = document.getElementById("aauErrorBanner");
+    const aauErrorTitle = document.getElementById("aauErrorTitle");
+    const aauErrorDetails = document.getElementById("aauErrorDetails");
+    const btnDismissAauError = document.getElementById("btnDismissAauError");
+    const auErrorBanner = document.getElementById("auErrorBanner");
+    const auErrorTitle = document.getElementById("auErrorTitle");
+    const auErrorDetails = document.getElementById("auErrorDetails");
+    const btnDismissAuError = document.getElementById("btnDismissAuError");
+
     let isLocalRunning = false;
     let isAuRunning = false;
     let isAuStarting = false;
@@ -676,14 +831,37 @@
     let activeAuPort = 10010;
     let activeAuApiKey = "";
     let lastAauLogText = "";
+    let lastShownAauError = "";
+    let lastShownAuError = "";
 
-    function showToast(msg) {
+    function showToast(msg, isError = false) {
       const container = document.getElementById("toastContainer");
       const toast = document.createElement("div");
-      toast.className = "toast";
+      toast.className = isError ? "toast toast-error" : "toast";
       toast.textContent = msg;
       container.appendChild(toast);
-      setTimeout(() => toast.remove(), 2800);
+      setTimeout(() => toast.remove(), isError ? 5500 : 2800);
+    }
+
+    function showServiceError(bannerEl, titleEl, detailsEl, title, message) {
+      if (!bannerEl || !detailsEl) return;
+      if (titleEl && title) {
+        titleEl.textContent = "⚠️ " + title;
+      }
+      detailsEl.textContent = message || "Unknown error";
+      bannerEl.classList.remove("hidden");
+    }
+
+    function hideServiceError(bannerEl) {
+      if (!bannerEl) return;
+      bannerEl.classList.add("hidden");
+    }
+
+    if (btnDismissAauError) {
+      btnDismissAauError.addEventListener("click", () => hideServiceError(aauErrorBanner));
+    }
+    if (btnDismissAuError) {
+      btnDismissAuError.addEventListener("click", () => hideServiceError(auErrorBanner));
     }
 
     function updateExposeAuControls() {
@@ -877,6 +1055,8 @@
         return;
       }
       isAuStarting = true;
+      hideServiceError(auErrorBanner);
+      lastShownAuError = "";
       updateExposeAuControls();
       try {
         const res = await fetch("/api/au/start", {
@@ -890,9 +1070,12 @@
         }
         isAuRunning = Boolean(data.auRunning);
         activeAuPort = Number(data.auPort) || port;
+        hideServiceError(auErrorBanner);
         showToast(`AU serving TCP on port ${activeAuPort} (synced with forge-node-skill)`);
       } catch (err) {
-        showToast(err.message);
+        lastShownAuError = err.message;
+        showServiceError(auErrorBanner, auErrorTitle, auErrorDetails, "Failed to start AU", err.message);
+        showToast("Failed to start AU: " + err.message, true);
       } finally {
         isAuStarting = false;
         updateExposeAuControls();
@@ -904,6 +1087,8 @@
         const res = await fetch("/api/au/stop", { method: "POST" });
         const data = await res.json();
         isAuRunning = Boolean(data.auRunning);
+        lastShownAuError = "";
+        hideServiceError(auErrorBanner);
         showToast("AU server stopped");
       } catch (_) {}
       updateExposeAuControls();
@@ -1024,6 +1209,8 @@
       if (chkRemoteAau.checked || isLocalRunning) return;
       btnStartLocalAau.disabled = true;
       btnStartLocalAau.textContent = "Starting…";
+      hideServiceError(aauErrorBanner);
+      lastShownAauError = "";
       try {
         const res = await fetch("/api/aau/start", { method: "POST" });
         const data = await res.json();
@@ -1031,9 +1218,12 @@
           throw new Error(data.error || "Failed to start local AAU");
         }
         isLocalRunning = Boolean(data.localAauRunning);
+        hideServiceError(aauErrorBanner);
         showToast("Local AAU (AAU/base.py) started");
       } catch (err) {
-        showToast(err.message);
+        lastShownAauError = err.message;
+        showServiceError(aauErrorBanner, aauErrorTitle, aauErrorDetails, "Failed to start Local AAU", err.message);
+        showToast("Failed to start Local AAU: see warning in AAU panel", true);
       } finally {
         btnStartLocalAau.textContent = "▶ Start local AAU";
         updateAauControls();
@@ -1045,6 +1235,8 @@
         const res = await fetch("/api/aau/stop", { method: "POST" });
         const data = await res.json();
         isLocalRunning = Boolean(data.localAauRunning);
+        lastShownAauError = "";
+        hideServiceError(aauErrorBanner);
         showToast("Local AAU stopped");
       } catch (_) {}
       updateAauControls();
@@ -1059,6 +1251,15 @@
             chkRemoteAau.checked = Boolean(data.remoteAau);
           }
           isLocalRunning = Boolean(data.localAauRunning);
+          const errMsg = typeof data.lastError === "string" ? data.lastError.trim() : "";
+          if (isLocalRunning) {
+            lastShownAauError = "";
+            hideServiceError(aauErrorBanner);
+          } else if (errMsg && errMsg !== lastShownAauError) {
+            lastShownAauError = errMsg;
+            showServiceError(aauErrorBanner, aauErrorTitle, aauErrorDetails, "Local AAU failed to start or stopped", errMsg);
+            showToast("Local AAU failed: see warning in AAU panel", true);
+          }
         }
       } catch (_) {}
       updateAauControls();
@@ -1082,6 +1283,15 @@
           isAuConfigured = Boolean(data.auConfigured);
           if (data.auPort) activeAuPort = Number(data.auPort);
           if (data.apiKey) activeAuApiKey = String(data.apiKey);
+          const errMsg = typeof data.lastError === "string" ? data.lastError.trim() : "";
+          if (isAuRunning) {
+            lastShownAuError = "";
+            hideServiceError(auErrorBanner);
+          } else if (errMsg && errMsg !== lastShownAuError) {
+            lastShownAuError = errMsg;
+            showServiceError(auErrorBanner, auErrorTitle, auErrorDetails, "AU failed to start or stopped", errMsg);
+            showToast("AU failed: see warning in Expose AU panel", true);
+          }
         }
       } catch (_) {}
       updateExposeAuControls();
@@ -2467,6 +2677,170 @@
         });
       }
     }
+
+    // --- Streamer (fn-streamer) Controls ---
+    const streamerStatusDot = document.getElementById("streamerStatusDot");
+    const streamerStatusLabel = document.getElementById("streamerStatusLabel");
+    const btnOpenConnectStreamer = document.getElementById("btnOpenConnectStreamer");
+    const btnDisconnectStreamer = document.getElementById("btnDisconnectStreamer");
+    const streamerAttachRow = document.getElementById("streamerAttachRow");
+    const selStreamNodeAttach = document.getElementById("selStreamNodeAttach");
+    const btnAttachStreamNode = document.getElementById("btnAttachStreamNode");
+    const streamerErrorBanner = document.getElementById("streamerErrorBanner");
+    const streamerErrorTitle = document.getElementById("streamerErrorTitle");
+    const streamerErrorDetails = document.getElementById("streamerErrorDetails");
+    const btnDismissStreamerError = document.getElementById("btnDismissStreamerError");
+    const streamerConnectModal = document.getElementById("streamerConnectModal");
+    const btnCloseStreamerModal = document.getElementById("btnCloseStreamerModal");
+    const btnCancelStreamerModal = document.getElementById("btnCancelStreamerModal");
+    const btnSubmitConnectStreamer = document.getElementById("btnSubmitConnectStreamer");
+    const inpStreamerUrl = document.getElementById("inpStreamerUrl");
+    const inpStreamerUser = document.getElementById("inpStreamerUser");
+    const inpStreamerPass = document.getElementById("inpStreamerPass");
+
+    if (btnDismissStreamerError) {
+      btnDismissStreamerError.addEventListener("click", () => hideServiceError(streamerErrorBanner));
+    }
+
+    async function refreshStreamerStatus() {
+      try {
+        const res = await fetch("/api/streamer/status", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        const isConn = Boolean(data.connected);
+        const nodes = Array.isArray(data.streamNodes) ? data.streamNodes : [];
+        const attached = Array.isArray(data.attachedIndices) ? data.attachedIndices : [];
+
+        if (isConn) {
+          streamerStatusDot.classList.add("running");
+          const certTag = data.certsSent ? " · Certs synced" : "";
+          const attTag = attached.length ? ` · Attached (${attached.length})` : "";
+          streamerStatusLabel.textContent = `Streamer: Connected${certTag}${attTag}`;
+          streamerStatusLabel.style.color = "var(--success)";
+          btnOpenConnectStreamer.classList.add("hidden");
+          btnDisconnectStreamer.classList.remove("hidden");
+          streamerAttachRow.classList.remove("hidden");
+          streamerAttachRow.style.display = "flex";
+        } else {
+          streamerStatusDot.classList.remove("running");
+          streamerStatusLabel.textContent = "Streamer: Disconnected";
+          streamerStatusLabel.style.color = "var(--text-muted)";
+          btnOpenConnectStreamer.classList.remove("hidden");
+          btnDisconnectStreamer.classList.add("hidden");
+          streamerAttachRow.classList.add("hidden");
+          streamerAttachRow.style.display = "none";
+        }
+
+        if (selStreamNodeAttach) {
+          const prevVal = selStreamNodeAttach.value;
+          selStreamNodeAttach.innerHTML = "";
+          if (nodes.length === 0) {
+            const opt = document.createElement("option");
+            opt.value = "";
+            opt.textContent = "No [STREAM] nodes in working.fn";
+            selStreamNodeAttach.appendChild(opt);
+          } else {
+            const allOpt = document.createElement("option");
+            allOpt.value = "ALL";
+            allOpt.textContent = `All [STREAM] nodes (${nodes.length})`;
+            selStreamNodeAttach.appendChild(allOpt);
+            for (const n of nodes) {
+              const opt = document.createElement("option");
+              opt.value = String(n.index);
+              opt.textContent = `#${n.index} ${n.name} (${n.topic})`;
+              selStreamNodeAttach.appendChild(opt);
+            }
+          }
+          if (prevVal) selStreamNodeAttach.value = prevVal;
+        }
+      } catch (_) {}
+    }
+
+    if (btnOpenConnectStreamer) {
+      btnOpenConnectStreamer.addEventListener("click", () => {
+        streamerConnectModal.classList.remove("hidden");
+      });
+    }
+    if (btnCloseStreamerModal) {
+      btnCloseStreamerModal.addEventListener("click", () => streamerConnectModal.classList.add("hidden"));
+    }
+    if (btnCancelStreamerModal) {
+      btnCancelStreamerModal.addEventListener("click", () => streamerConnectModal.classList.add("hidden"));
+    }
+    if (btnSubmitConnectStreamer) {
+      btnSubmitConnectStreamer.addEventListener("click", async () => {
+        btnSubmitConnectStreamer.disabled = true;
+        btnSubmitConnectStreamer.textContent = "Connecting…";
+        hideServiceError(streamerErrorBanner);
+        try {
+          const res = await fetch("/api/streamer/connect", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              url: inpStreamerUrl.value.trim(),
+              username: inpStreamerUser.value.trim(),
+              password: inpStreamerPass.value
+            })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            throw new Error(data.error || "Failed to connect to fn-streamer");
+          }
+          streamerConnectModal.classList.add("hidden");
+          showToast(data.certsSent ? "Connected to fn-streamer & pushed certificates" : "Connected to fn-streamer");
+          refreshStreamerStatus();
+        } catch (err) {
+          showServiceError(streamerErrorBanner, streamerErrorTitle, streamerErrorDetails, "Failed to connect Streamer", err.message);
+          showToast("Streamer connection failed", true);
+        } finally {
+          btnSubmitConnectStreamer.disabled = false;
+          btnSubmitConnectStreamer.textContent = "Connect & Send Certs";
+        }
+      });
+    }
+    if (btnDisconnectStreamer) {
+      btnDisconnectStreamer.addEventListener("click", async () => {
+        await fetch("/api/streamer/disconnect", { method: "POST" }).catch(() => {});
+        hideServiceError(streamerErrorBanner);
+        showToast("Streamer disconnected");
+        refreshStreamerStatus();
+      });
+    }
+    if (btnAttachStreamNode) {
+      btnAttachStreamNode.addEventListener("click", async () => {
+        const val = selStreamNodeAttach.value;
+        if (!val) {
+          showToast("No [STREAM] node selected", true);
+          return;
+        }
+        btnAttachStreamNode.disabled = true;
+        btnAttachStreamNode.textContent = "Attaching…";
+        hideServiceError(streamerErrorBanner);
+        try {
+          const payload = val === "ALL" ? {} : { nodeIndex: Number(val) };
+          const res = await fetch("/api/streamer/attach", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            throw new Error(data.error || "Failed to attach stream nodes");
+          }
+          showToast(`Attached ${data.streamCount} stream node(s) & ${data.delegateCount} authorized delegate(s)`);
+          refreshStreamerStatus();
+        } catch (err) {
+          showServiceError(streamerErrorBanner, streamerErrorTitle, streamerErrorDetails, "Failed to attach Stream Nodes", err.message);
+          showToast("Attach failed", true);
+        } finally {
+          btnAttachStreamNode.disabled = false;
+          btnAttachStreamNode.textContent = "🔗 Attach Nodes";
+        }
+      });
+    }
+
+    refreshStreamerStatus();
+    setInterval(refreshStreamerStatus, 4000);
   </script>
 </body>
 </html>

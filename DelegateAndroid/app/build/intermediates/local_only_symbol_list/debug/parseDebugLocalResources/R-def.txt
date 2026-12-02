@@ -1,0 +1,7 @@
+R_DEF: Internal format may change without notice
+local
+drawable ic_control_node
+drawable ic_delegate
+drawable ic_sensor_node
+drawable ic_switch_node
+string app_name

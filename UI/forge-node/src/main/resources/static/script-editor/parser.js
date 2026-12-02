@@ -555,7 +555,8 @@ function parseFnScript(text) {
       !unit.includes("SLAVE") &&
       !unit.includes("SHUNT") &&
       !unit.includes("BRIDGE") &&
-      !unit.includes("DELEGATE")
+      !unit.includes("DELEGATE") &&
+      !unit.includes("STREAM")
     ) {
       continue;
     }
@@ -571,13 +572,17 @@ function parseFnScript(text) {
     const unitName = quoted[0] ? quoted[0].slice(1, -1) : `Node ${unitIndex}`;
     const unitTopic = quoted[1] ? quoted[1].slice(1, -1) : `${unitIndex}f`;
 
-    const typeMatch = headerPart.match(/(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE)/);
+    const typeMatch = headerPart.match(/(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE|STREAM)/);
     const unitType = typeMatch ? typeMatch[1] : "MASTER";
 
     const metaRaw = extractTagContent(unit, "meta");
     let master = null;
     let slaves = [];
     let epoh = 3;
+    let username = "";
+    let password = "";
+    let streamUser = "";
+    let streamControls = [];
     const hasMetaBlock = metaRaw !== null;
 
     if (metaRaw !== null) {
@@ -599,27 +604,89 @@ function parseFnScript(text) {
         } else if (mLine.startsWith("epoh")) {
           const nums = mLine.match(/[0-9]+/g);
           if (nums && nums.length > 0) epoh = parseInt(nums[0], 10);
+        } else if (mLine.startsWith("username") && mLine.includes("=")) {
+          let val = mLine.slice(mLine.indexOf("=") + 1).trim();
+          if (val.length >= 2 && val.startsWith('"') && val.endsWith('"')) {
+            val = val.slice(1, -1);
+          }
+          username = val;
+        } else if (mLine.startsWith("password") && mLine.includes("=")) {
+          let val = mLine.slice(mLine.indexOf("=") + 1).trim();
+          if (val.length >= 2 && val.startsWith('"') && val.endsWith('"')) {
+            val = val.slice(1, -1);
+          }
+          password = val;
+        } else if (mLine.startsWith("user") && mLine.includes("=")) {
+          let val = mLine.slice(mLine.indexOf("=") + 1).trim();
+          if (val.length >= 2 && val.startsWith('"') && val.endsWith('"')) {
+            val = val.slice(1, -1);
+          }
+          streamUser = val;
+        } else if (unitType === "STREAM" && mLine.startsWith("$")) {
+          const parts = mLine.split(/\s+/);
+          if (parts.length >= 2) {
+            const cVar = parts[0].trim();
+            const rawMode = parts[1].trim().toLowerCase();
+            const cMode = rawMode.startsWith("continu") ? "continuous" : "once";
+            const cExt = parts[2] ? parts[2].trim() : ".bin";
+            streamControls.push({ varName: cVar, mode: cMode, extension: cExt });
+          }
         }
       }
     }
 
+    const extractQuotedUnitLabel = (rawLine) => {
+      const quoted = [];
+      const re = /"([^"]*)"/g;
+      let m;
+      while ((m = re.exec(rawLine)) !== null) {
+        quoted.push(m[1]);
+      }
+      const stripped = rawLine.replace(/"[^"]*"/g, "").trim();
+      let u = "";
+      let lbl = "";
+      if (quoted.length >= 2) {
+        u = quoted[0];
+        lbl = quoted[1];
+      } else if (quoted.length === 1) {
+        lbl = quoted[0];
+      }
+      return { stripped, unit: u, label: lbl };
+    };
+
     const readingRaw = extractTagContent(unit, "reading") || "";
-    const delegateReading = readingRaw
-      .split(/\r?\n/)
-      .flatMap((l) => l.trim().split(/\s+/))
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const delegateReading = [];
+    const delegateReadingMeta = {};
+    for (const rawLine of readingRaw.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const { stripped, unit: u, label: lbl } = extractQuotedUnitLabel(line);
+      const toks = stripped.split(/\s+/).map((s) => s.trim()).filter(Boolean);
+      if (toks.length === 1) {
+        const ref = toks[0];
+        delegateReading.push(ref);
+        if (u || lbl) {
+          delegateReadingMeta[ref] = { unit: u, label: lbl };
+        }
+      } else {
+        for (const tok of toks) {
+          delegateReading.push(tok);
+        }
+      }
+    }
 
     const writingRaw = extractTagContent(unit, "writing") || "";
     const delegateWriting = [];
     for (const rawLine of writingRaw.split(/\r?\n/)) {
-      const line = rawLine.trim().replace(/\s+/g, " ");
+      const line = rawLine.trim();
       if (!line) continue;
-      const parts = line.split(" ");
+      const { stripped, unit: u, label: lbl } = extractQuotedUnitLabel(line);
+      const clean = stripped.replace(/\s+/g, " ");
+      const parts = clean ? clean.split(" ") : [];
       if (parts.length >= 2) {
-        delegateWriting.push({ type: parts[0].trim(), ref: parts[1].trim() });
+        delegateWriting.push({ type: parts[0].trim(), ref: parts[1].trim(), unit: u, label: lbl });
       } else if (parts.length === 1 && parts[0].startsWith("$")) {
-        delegateWriting.push({ type: "string", ref: parts[0].trim() });
+        delegateWriting.push({ type: "string", ref: parts[0].trim(), unit: u, label: lbl });
       }
     }
 
@@ -651,8 +718,13 @@ function parseFnScript(text) {
         master,
         slaves,
         epoh,
+        username,
+        password,
+        streamUser,
+        streamControls,
       },
       delegateReading,
+      delegateReadingMeta,
       delegateWriting,
       variables,
       sensors,
@@ -670,6 +742,29 @@ function serializeFnScript(model) {
   for (const node of model.nodes) {
     let out = `${node.index}("${node.name}", "${node.topic}", [${node.type}]){\n\n`;
 
+    if (node.type === "STREAM") {
+      out += `    <meta>\n`;
+      const sUser = String(node.meta?.streamUser ?? "").trim();
+      const sPass = String(node.meta?.password ?? "").trim();
+      if (sUser) {
+        out += `        user="${sUser}"\n`;
+      }
+      if (sPass) {
+        out += `        password="${sPass}"\n`;
+      }
+      for (const sc of node.meta?.streamControls || []) {
+        if (!sc || !sc.varName) continue;
+        const vName = String(sc.varName).trim().startsWith("$") ? String(sc.varName).trim() : `$${String(sc.varName).trim()}`;
+        const mode = sc.mode === "continuous" ? "continuous" : "once";
+        const ext = String(sc.extension || ".bin").trim() || ".bin";
+        out += `        ${vName} ${mode} ${ext}\n`;
+      }
+      out += `    </meta>\n\n`;
+      out += `}`;
+      blocks.push(out);
+      continue;
+    }
+
     if (node.type === "DELEGATE") {
       const epVal =
         node.meta && node.meta.epoh !== undefined && node.meta.epoh !== null && !isNaN(node.meta.epoh) && Number(node.meta.epoh) > 0
@@ -677,12 +772,28 @@ function serializeFnScript(model) {
           : 3;
       out += `    <meta>\n`;
       out += `        epoh=${epVal}\n`;
+      const dUser = String(node.meta?.username ?? "").trim();
+      const dPass = String(node.meta?.password ?? "").trim();
+      if (dUser) {
+        out += `        username="${dUser}"\n`;
+      }
+      if (dPass) {
+        out += `        password="${dPass}"\n`;
+      }
       out += `    </meta>\n\n`;
       out += `    <reading>\n`;
+      const rMeta = node.delegateReadingMeta || {};
       for (const item of node.delegateReading || []) {
         const trimmed = String(item ?? "").trim();
         if (trimmed !== "") {
-          out += `        ${trimmed}\n`;
+          const meta = rMeta[trimmed] || {};
+          const u = String(meta.unit ?? "").trim();
+          const lbl = String(meta.label ?? "").trim();
+          if (u || lbl) {
+            out += `        ${trimmed} "${u}" "${lbl}"\n`;
+          } else {
+            out += `        ${trimmed}\n`;
+          }
         }
       }
       out += `    </reading>\n\n`;
@@ -691,8 +802,14 @@ function serializeFnScript(model) {
         if (!item) continue;
         const wType = String(item.type || "string").trim();
         const wRef = String(item.ref || "").trim();
+        const u = String(item.unit ?? "").trim();
+        const lbl = String(item.label ?? "").trim();
         if (wRef !== "") {
-          out += `        ${wType} ${wRef}\n`;
+          if (u || lbl) {
+            out += `        ${wType} ${wRef} "${u}" "${lbl}"\n`;
+          } else {
+            out += `        ${wType} ${wRef}\n`;
+          }
         }
       }
       out += `    </writing>\n\n`;
@@ -883,20 +1000,31 @@ function validateFnTextSyntax(text) {
     }
     const header = unit.slice(0, openBrace).trim();
     const headerMatch = header.match(
-      /^([0-9]+)\s*\(\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,\s*\[\s*(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE)\s*\]\s*\)$/
+      /^([0-9]+)\s*\(\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,\s*\[\s*(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE|STREAM)\s*\]\s*\)$/
     );
     if (!headerMatch) {
       diagnostics.push({
         severity: "error",
         nodeIndex: "-",
         section: "Header",
-        message: `Malformed node header "${header}". Expected: id("Name", "Topic", [MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE])`,
+        message: `Malformed node header "${header}". Expected: id("Name", "Topic", [MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE|STREAM])`,
       });
       continue;
     }
     validUnitCount++;
     const nIdx = parseInt(headerMatch[1], 10);
     const role = headerMatch[4];
+    if (role === "STREAM") {
+      if (extractTagContent(unit, "meta") === null) {
+        diagnostics.push({
+          severity: "error",
+          nodeIndex: nIdx,
+          section: "Meta",
+          message: `STREAM node #${nIdx} is missing required <meta>...</meta> block.`,
+        });
+      }
+      continue;
+    }
     if (role === "DELEGATE") {
       if (extractTagContent(unit, "meta") === null) {
         diagnostics.push({

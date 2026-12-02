@@ -1,0 +1,934 @@
+package com.aleksandar_damnjanovic.forge_node;
+
+import jakarta.annotation.PreDestroy;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import tools.jackson.databind.ObjectMapper;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+@RestController
+@RequestMapping("/api/delegate")
+public class DelegateController {
+
+	private static final long TOKEN_TTL_SECONDS = 24 * 60 * 60;
+	private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+	private static final Pattern HEADER_PATTERN = Pattern.compile(
+			"^([0-9]+)\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*\"([^\"]*)\"\\s*,\\s*\\[\\s*(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE)\\s*\\]\\s*\\)",
+			Pattern.DOTALL
+	);
+
+	private final ObjectMapper objectMapper = new ObjectMapper();
+	private final Map<String, DelegateSession> sessions = new ConcurrentHashMap<>();
+	private final Map<Integer, DelegateMqttBridge> bridges = new ConcurrentHashMap<>();
+	private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2);
+	private volatile Path extractedWorkerScript;
+
+	private static final class DelegateSession {
+		final String token;
+		final int delegateIndex;
+		final String topic;
+		final String username;
+		volatile long expiresAt;
+
+		DelegateSession(String token, int delegateIndex, String topic, String username) {
+			this.token = token;
+			this.delegateIndex = delegateIndex;
+			this.topic = topic;
+			this.username = username;
+			this.expiresAt = Instant.now().getEpochSecond() + TOKEN_TTL_SECONDS;
+		}
+
+		boolean isExpired() {
+			return Instant.now().getEpochSecond() > expiresAt;
+		}
+
+		void touch() {
+			this.expiresAt = Instant.now().getEpochSecond() + TOKEN_TTL_SECONDS;
+		}
+	}
+
+	private static final class TargetNodeInfo {
+		final int index;
+		final String name;
+		final Map<String, String> varTypes = new LinkedHashMap<>();
+		final Set<String> switchVars = new LinkedHashSet<>();
+		final Set<String> sensorVars = new LinkedHashSet<>();
+
+		TargetNodeInfo(int index, String name) {
+			this.index = index;
+			this.name = name;
+		}
+	}
+
+	private static final class DelegateDef {
+		final int index;
+		final String name;
+		final String topic;
+		final int epoh;
+		final String username;
+		final String password;
+		final List<String> readingRefs = new ArrayList<>();
+		final Map<String, String> writingRefTypes = new LinkedHashMap<>();
+		final Map<String, String> itemUnits = new LinkedHashMap<>();
+		final Map<String, String> itemLabels = new LinkedHashMap<>();
+		final List<Map<String, Object>> items = new ArrayList<>();
+
+		DelegateDef(int index, String name, String topic, int epoh, String username, String password) {
+			this.index = index;
+			this.name = name;
+			this.topic = topic;
+			this.epoh = epoh;
+			this.username = username;
+			this.password = password;
+		}
+
+		Map<String, Object> toPublicMap() {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("index", index);
+			m.put("name", name);
+			m.put("topic", topic);
+			m.put("epoh", epoh);
+			m.put("items", items);
+			return m;
+		}
+	}
+
+	private static final class MqttConnectionParams {
+		String host = "127.0.0.1";
+		int port = 8883;
+		String user = "";
+		String password = "";
+		String caPath = "";
+	}
+
+	private final class DelegateMqttBridge {
+		final int delegateIndex;
+		final String topic;
+		final CopyOnWriteArrayList<SseEmitter> emitters = new CopyOnWriteArrayList<>();
+		final Object writeLock = new Object();
+		Process process;
+		BufferedWriter stdinWriter;
+		Thread readerThread;
+		ScheduledFuture<?> pollFuture;
+		volatile List<String> lastRequestedRefs = List.of();
+		volatile int activeEpoh = 3;
+
+		DelegateMqttBridge(int delegateIndex, String topic) {
+			this.delegateIndex = delegateIndex;
+			this.topic = topic;
+		}
+
+		synchronized void addEmitter(SseEmitter emitter, DelegateDef def) {
+			emitters.add(emitter);
+			this.activeEpoh = Math.max(1, def.epoh);
+			ensureConnected();
+			startPollingIfNeeded();
+			emitter.onCompletion(() -> removeEmitter(emitter));
+			emitter.onTimeout(() -> removeEmitter(emitter));
+			emitter.onError((e) -> removeEmitter(emitter));
+			sendEventToEmitter(emitter, "connected", Map.of(
+					"type", "connected",
+					"topic", topic,
+					"delegateIndex", delegateIndex
+			));
+			scheduler.schedule(() -> requestTelemetry(def), 250, TimeUnit.MILLISECONDS);
+		}
+
+		synchronized void removeEmitter(SseEmitter emitter) {
+			emitters.remove(emitter);
+			if (emitters.isEmpty()) {
+				stop();
+			}
+		}
+
+		synchronized void ensureConnected() {
+			if (process != null && process.isAlive()) {
+				return;
+			}
+			try {
+				Path worker = resolveWorkerScript();
+				MqttConnectionParams mqtt = resolveMqttParams();
+				List<String> cmd = new ArrayList<>();
+				cmd.add("python3");
+				cmd.add("-u");
+				cmd.add(worker.toAbsolutePath().toString());
+				cmd.add("--host");
+				cmd.add(mqtt.host);
+				cmd.add("--port");
+				cmd.add(String.valueOf(mqtt.port));
+				cmd.add("--user");
+				cmd.add(mqtt.user);
+				cmd.add("--password");
+				cmd.add(mqtt.password);
+				cmd.add("--ca");
+				cmd.add(mqtt.caPath);
+				cmd.add("--topic");
+				cmd.add(topic);
+
+				ProcessBuilder pb = new ProcessBuilder(cmd);
+				pb.redirectErrorStream(false);
+				process = pb.start();
+				stdinWriter = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
+
+				Process startedProc = process;
+				readerThread = new Thread(() -> readWorkerLoop(startedProc), "delegate-mqtt-" + delegateIndex);
+				readerThread.setDaemon(true);
+				readerThread.start();
+			} catch (Exception e) {
+				broadcast("error", Map.of("type", "error", "error", "Failed to start MQTT worker: " + e.getMessage()));
+			}
+		}
+
+		private void startPollingIfNeeded() {
+			if (pollFuture != null && !pollFuture.isCancelled()) {
+				return;
+			}
+			int period = Math.max(1, activeEpoh);
+			pollFuture = scheduler.scheduleAtFixedRate(() -> {
+				if (emitters.isEmpty()) {
+					return;
+				}
+				DelegateDef latest = findDelegateByIndex(delegateIndex);
+				if (latest != null) {
+					requestTelemetry(latest);
+				}
+			}, period, period, TimeUnit.SECONDS);
+		}
+
+		void requestTelemetry(DelegateDef def) {
+			List<String> refs = new ArrayList<>();
+			StringBuilder cmd = new StringBuilder();
+			for (Map<String, Object> item : def.items) {
+				if (!Boolean.TRUE.equals(item.get("readable"))) {
+					continue;
+				}
+				String ref = String.valueOf(item.get("ref"));
+				int targetId = ((Number) item.get("targetNodeId")).intValue();
+				String varName = String.valueOf(item.get("varName"));
+				if (cmd.length() > 0) {
+					cmd.append(' ');
+				}
+				cmd.append("TL_").append(targetId).append("_$").append(varName);
+				refs.add(ref);
+			}
+			if (cmd.length() > 0) {
+				this.lastRequestedRefs = refs;
+				publishLine(cmd.toString());
+			}
+		}
+
+		boolean publishLine(String payload) {
+			ensureConnected();
+			synchronized (writeLock) {
+				if (stdinWriter == null || process == null || !process.isAlive()) {
+					return false;
+				}
+				try {
+					stdinWriter.write(payload);
+					stdinWriter.newLine();
+					stdinWriter.flush();
+					return true;
+				} catch (Exception e) {
+					return false;
+				}
+			}
+		}
+
+		private void readWorkerLoop(Process proc) {
+			try (BufferedReader reader = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+				String line;
+				while ((line = reader.readLine()) != null) {
+					handleWorkerLine(line);
+				}
+			} catch (Exception ignored) {
+			}
+		}
+
+		@SuppressWarnings("unchecked")
+		private void handleWorkerLine(String line) {
+			try {
+				Map<String, Object> msg = objectMapper.readValue(line, Map.class);
+				String type = String.valueOf(msg.getOrDefault("type", ""));
+				if ("status".equals(type)) {
+					broadcast("status", msg);
+					return;
+				}
+				if ("message".equals(type)) {
+					String payload = String.valueOf(msg.getOrDefault("payload", "")).trim();
+					if (payload.isEmpty()) {
+						return;
+					}
+					if (payload.contains("RD_")) {
+						Map<String, String> values = parseRdResponses(payload, lastRequestedRefs);
+						if (!values.isEmpty()) {
+							broadcast("telemetry", Map.of(
+									"type", "telemetry",
+									"values", values,
+									"raw", payload
+							));
+						}
+					}
+				}
+			} catch (Exception ignored) {
+			}
+		}
+
+		private Map<String, String> parseRdResponses(String payload, List<String> requestedRefs) {
+			Map<String, String> values = new LinkedHashMap<>();
+			String[] tokens = payload.trim().split("\\s+");
+			List<String> rdTokens = new ArrayList<>();
+			for (String tok : tokens) {
+				if (tok.startsWith("RD_")) {
+					rdTokens.add(tok);
+				}
+			}
+			for (int i = 0; i < rdTokens.size() && i < requestedRefs.size(); i++) {
+				String rd = rdTokens.get(i);
+				String[] parts = rd.split("_", 3);
+				if (parts.length == 3) {
+					values.put(requestedRefs.get(i), parts[2]);
+				}
+			}
+			return values;
+		}
+
+		private void broadcast(String eventName, Object data) {
+			for (SseEmitter emitter : emitters) {
+				sendEventToEmitter(emitter, eventName, data);
+			}
+		}
+
+		private void sendEventToEmitter(SseEmitter emitter, String eventName, Object data) {
+			try {
+				String json = objectMapper.writeValueAsString(data);
+				emitter.send(SseEmitter.event().name(eventName).data(json));
+			} catch (Exception e) {
+				emitters.remove(emitter);
+			}
+		}
+
+		synchronized void stop() {
+			if (pollFuture != null) {
+				pollFuture.cancel(true);
+				pollFuture = null;
+			}
+			if (process != null && process.isAlive()) {
+				process.destroy();
+			}
+			process = null;
+			stdinWriter = null;
+		}
+	}
+
+	@PreDestroy
+	public void shutdown() {
+		for (DelegateMqttBridge b : bridges.values()) {
+			b.stop();
+		}
+		bridges.clear();
+		scheduler.shutdownNow();
+	}
+
+	@PostMapping(value = "/login", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<Map<String, Object>> login(@RequestBody(required = false) Map<String, Object> body) {
+		if (body == null) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing request body"));
+		}
+		String username = stringVal(body.get("username"));
+		String password = body.get("password") == null ? "" : String.valueOf(body.get("password"));
+		String requestedTopic = stringVal(body.get("topic"));
+		Integer requestedNodeId = null;
+		if (body.get("nodeId") != null) {
+			try {
+				requestedNodeId = Integer.parseInt(String.valueOf(body.get("nodeId")).trim());
+			} catch (NumberFormatException ignored) {
+			}
+		}
+
+		if (username.isEmpty() || password.isEmpty()) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Username and password are required"));
+		}
+
+		List<DelegateDef> delegates = parseDelegatesFromWorkingFn();
+		DelegateDef matched = null;
+		for (DelegateDef d : delegates) {
+			if (requestedNodeId != null && d.index != requestedNodeId) {
+				continue;
+			}
+			if (!requestedTopic.isEmpty() && !d.topic.equals(requestedTopic)) {
+				continue;
+			}
+			if (d.username.isEmpty() || d.password.isEmpty()) {
+				continue;
+			}
+			if (d.username.equals(username) && verifyDelegatePassword(password, d.password)) {
+				matched = d;
+				break;
+			}
+		}
+
+		if (matched == null) {
+			return ResponseEntity.status(401).body(Map.of("ok", false, "error", "Invalid delegate credentials"));
+		}
+
+		byte[] raw = new byte[32];
+		SECURE_RANDOM.nextBytes(raw);
+		String token = "fnd_" + HexFormat.of().formatHex(raw);
+		sessions.put(token, new DelegateSession(token, matched.index, matched.topic, matched.username));
+
+		return ResponseEntity.ok(Map.of(
+				"ok", true,
+				"token", token,
+				"delegate", matched.toPublicMap()
+		));
+	}
+
+	@PostMapping(value = "/logout", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<Map<String, Object>> logout(HttpServletRequest request) {
+		String token = extractBearerToken(request, null);
+		if (token != null) {
+			sessions.remove(token);
+		}
+		return ResponseEntity.ok(Map.of("ok", true));
+	}
+
+	@GetMapping(value = "/config", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<Map<String, Object>> getConfig(HttpServletRequest request) {
+		DelegateSession session = requireSession(request, null);
+		if (session == null) {
+			return ResponseEntity.status(401).body(Map.of("ok", false, "error", "Unauthorized"));
+		}
+		DelegateDef def = findDelegateByIndex(session.delegateIndex);
+		if (def == null) {
+			return ResponseEntity.status(404).body(Map.of("ok", false, "error", "Delegate node not found in working.fn"));
+		}
+		return ResponseEntity.ok(Map.of(
+				"ok", true,
+				"delegate", def.toPublicMap()
+		));
+	}
+
+	@GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+	public ResponseEntity<SseEmitter> stream(
+			HttpServletRequest request,
+			@RequestParam(value = "token", required = false) String queryToken) {
+		DelegateSession session = requireSession(request, queryToken);
+		if (session == null) {
+			return ResponseEntity.status(401).build();
+		}
+		DelegateDef def = findDelegateByIndex(session.delegateIndex);
+		if (def == null) {
+			return ResponseEntity.status(404).build();
+		}
+		SseEmitter emitter = new SseEmitter(0L);
+		DelegateMqttBridge bridge = bridges.computeIfAbsent(def.index, idx -> new DelegateMqttBridge(idx, def.topic));
+		bridge.addEmitter(emitter, def);
+		return ResponseEntity.ok(emitter);
+	}
+
+	@PostMapping(value = "/read", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<Map<String, Object>> triggerRead(HttpServletRequest request) {
+		DelegateSession session = requireSession(request, null);
+		if (session == null) {
+			return ResponseEntity.status(401).body(Map.of("ok", false, "error", "Unauthorized"));
+		}
+		DelegateDef def = findDelegateByIndex(session.delegateIndex);
+		if (def == null) {
+			return ResponseEntity.status(404).body(Map.of("ok", false, "error", "Delegate node not found"));
+		}
+		DelegateMqttBridge bridge = bridges.computeIfAbsent(def.index, idx -> new DelegateMqttBridge(idx, def.topic));
+		bridge.requestTelemetry(def);
+		return ResponseEntity.ok(Map.of("ok", true));
+	}
+
+	@PostMapping(value = "/write", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<Map<String, Object>> writeVariable(
+			HttpServletRequest request,
+			@RequestBody(required = false) Map<String, Object> body) {
+		DelegateSession session = requireSession(request, null);
+		if (session == null) {
+			return ResponseEntity.status(401).body(Map.of("ok", false, "error", "Unauthorized"));
+		}
+		if (body == null) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing request body"));
+		}
+		String ref = stringVal(body.get("ref"));
+		String value = body.get("value") == null ? "" : String.valueOf(body.get("value")).trim();
+		if (ref.isEmpty() || value.isEmpty()) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Both 'ref' and 'value' are required"));
+		}
+
+		DelegateDef def = findDelegateByIndex(session.delegateIndex);
+		if (def == null) {
+			return ResponseEntity.status(404).body(Map.of("ok", false, "error", "Delegate node not found"));
+		}
+		if (!def.writingRefTypes.containsKey(ref)) {
+			return ResponseEntity.status(403).body(Map.of("ok", false, "error", "Variable is not permitted in <writing>"));
+		}
+
+		int[] parsed = parseRef(ref);
+		if (parsed == null) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Invalid variable reference"));
+		}
+		String varName = ref.substring(ref.indexOf('$', 1) + 1);
+		String riCommand = "RI_" + parsed[0] + "_$" + varName + "_" + value;
+
+		DelegateMqttBridge bridge = bridges.computeIfAbsent(def.index, idx -> new DelegateMqttBridge(idx, def.topic));
+		boolean sent = bridge.publishLine(riCommand);
+		if (!sent) {
+			return ResponseEntity.status(502).body(Map.of("ok", false, "error", "Failed to publish to MQTT broker"));
+		}
+		scheduler.schedule(() -> bridge.requestTelemetry(def), 250, TimeUnit.MILLISECONDS);
+		return ResponseEntity.ok(Map.of("ok", true, "command", riCommand));
+	}
+
+	private DelegateSession requireSession(HttpServletRequest request, String queryToken) {
+		String token = extractBearerToken(request, queryToken);
+		if (token == null || token.isBlank()) {
+			return null;
+		}
+		DelegateSession session = sessions.get(token);
+		if (session == null) {
+			return null;
+		}
+		if (session.isExpired()) {
+			sessions.remove(token);
+			return null;
+		}
+		session.touch();
+		return session;
+	}
+
+	private String extractBearerToken(HttpServletRequest request, String queryToken) {
+		String auth = request.getHeader("Authorization");
+		if (auth != null && auth.regionMatches(true, 0, "Bearer ", 0, 7)) {
+			String b = auth.substring(7).trim();
+			if (!b.isEmpty()) {
+				return b;
+			}
+		}
+		if (queryToken != null && !queryToken.isBlank()) {
+			return queryToken.trim();
+		}
+		return null;
+	}
+
+	private boolean verifyDelegatePassword(String rawPassword, String storedPassword) {
+		String stored = storedPassword.trim();
+		if (stored.matches("(?i)^[0-9a-f]{64}$")) {
+			String hashed = sha256Hex(rawPassword);
+			return MessageDigest.isEqual(
+					hashed.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8),
+					stored.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8)
+			);
+		}
+		return MessageDigest.isEqual(
+				rawPassword.getBytes(StandardCharsets.UTF_8),
+				stored.getBytes(StandardCharsets.UTF_8)
+		);
+	}
+
+	private String sha256Hex(String input) {
+		try {
+			MessageDigest md = MessageDigest.getInstance("SHA-256");
+			byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
+			return HexFormat.of().formatHex(digest);
+		} catch (Exception e) {
+			return "";
+		}
+	}
+
+	private DelegateDef findDelegateByIndex(int index) {
+		for (DelegateDef d : parseDelegatesFromWorkingFn()) {
+			if (d.index == index) {
+				return d;
+			}
+		}
+		return null;
+	}
+
+	private List<DelegateDef> parseDelegatesFromWorkingFn() {
+		Path workingFn = resolveProjectRoot().resolve("AAU").resolve("script").resolve("working.fn");
+		if (!Files.isRegularFile(workingFn)) {
+			return List.of();
+		}
+		String content;
+		try {
+			content = Files.readString(workingFn, StandardCharsets.UTF_8);
+		} catch (Exception e) {
+			return List.of();
+		}
+
+		Map<Integer, TargetNodeInfo> targetNodes = new LinkedHashMap<>();
+		List<DelegateDef> delegates = new ArrayList<>();
+
+		String[] units = content.split("\\}");
+		for (String rawUnit : units) {
+			String unit = rawUnit.trim();
+			if (unit.isEmpty()) {
+				continue;
+			}
+			int braceIdx = unit.indexOf('{');
+			if (braceIdx < 0) {
+				continue;
+			}
+			String header = unit.substring(0, braceIdx).trim();
+			Matcher hm = HEADER_PATTERN.matcher(header);
+			if (!hm.find()) {
+				continue;
+			}
+			int idx = Integer.parseInt(hm.group(1));
+			String name = hm.group(2);
+			String topic = hm.group(3);
+			String type = hm.group(4);
+
+			if ("DELEGATE".equals(type)) {
+				String meta = extractTag(unit, "meta");
+				int epoh = 3;
+				String username = "";
+				String password = "";
+				if (meta != null) {
+					for (String mLine : meta.split("\\R")) {
+						String line = mLine.trim();
+						if (line.startsWith("epoh")) {
+							Matcher nm = Pattern.compile("[0-9]+").matcher(line);
+							if (nm.find()) {
+								epoh = Math.max(1, Integer.parseInt(nm.group()));
+							}
+						} else if (line.startsWith("username") && line.contains("=")) {
+							username = unquote(line.substring(line.indexOf('=') + 1).trim());
+						} else if (line.startsWith("password") && line.contains("=")) {
+							password = unquote(line.substring(line.indexOf('=') + 1).trim());
+						}
+					}
+				}
+
+				DelegateDef def = new DelegateDef(idx, name, topic, epoh, username, password);
+				String reading = extractTag(unit, "reading");
+				if (reading != null) {
+					for (String rLine : reading.split("\\R")) {
+						String line = rLine.trim();
+						if (line.isEmpty()) {
+							continue;
+						}
+						String[] ulMeta = extractUnitAndLabel(line);
+						String stripped = ulMeta[0];
+						String[] toks = stripped.split("\\s+");
+						if (toks.length == 1 && !toks[0].isBlank()) {
+							String ref = toks[0].trim();
+							def.readingRefs.add(ref);
+							if (!ulMeta[1].isEmpty()) def.itemUnits.putIfAbsent(ref, ulMeta[1]);
+							if (!ulMeta[2].isEmpty()) def.itemLabels.putIfAbsent(ref, ulMeta[2]);
+						} else {
+							for (String tok : toks) {
+								if (!tok.isBlank()) {
+									def.readingRefs.add(tok.trim());
+								}
+							}
+						}
+					}
+				}
+				String writing = extractTag(unit, "writing");
+				if (writing != null) {
+					for (String wLine : writing.split("\\R")) {
+						String line = wLine.trim();
+						if (line.isEmpty()) {
+							continue;
+						}
+						String[] ulMeta = extractUnitAndLabel(line);
+						String clean = ulMeta[0].replaceAll("\\s+", " ").trim();
+						if (clean.isEmpty()) {
+							continue;
+						}
+						String[] parts = clean.split(" ");
+						String ref = null;
+						if (parts.length >= 2) {
+							ref = parts[1].trim();
+							def.writingRefTypes.put(ref, parts[0].trim());
+						} else if (parts[0].startsWith("$")) {
+							ref = parts[0].trim();
+							def.writingRefTypes.put(ref, "string");
+						}
+						if (ref != null) {
+							if (!ulMeta[1].isEmpty()) def.itemUnits.put(ref, ulMeta[1]);
+							if (!ulMeta[2].isEmpty()) def.itemLabels.put(ref, ulMeta[2]);
+						}
+					}
+				}
+				delegates.add(def);
+			} else {
+				TargetNodeInfo info = new TargetNodeInfo(idx, name);
+				String vars = extractTag(unit, "variables");
+				if (vars != null) {
+					for (String vLine : vars.split("\\R")) {
+						String clean = vLine.trim();
+						if (clean.isEmpty()) {
+							continue;
+						}
+						Matcher vm = Pattern.compile("(?:global\\s+)?(int|float|double|string|array)\\s+(\\$[A-Za-z0-9_]+)").matcher(clean);
+						if (vm.find()) {
+							info.varTypes.put(vm.group(2), vm.group(1));
+						}
+					}
+				}
+				String elements = extractTag(unit, "elements");
+				if (elements != null) {
+					for (String eLine : elements.split("\\R")) {
+						String clean = eLine.trim();
+						if (clean.startsWith("switch")) {
+							Matcher refM = Pattern.compile("\\$[A-Za-z0-9_]+").matcher(clean);
+							while (refM.find()) {
+								info.switchVars.add(refM.group());
+							}
+						}
+					}
+				}
+				String sensors = extractTag(unit, "sensors");
+				if (sensors != null) {
+					for (String sLine : sensors.split("\\R")) {
+						Matcher refM = Pattern.compile("\\$[A-Za-z0-9_]+").matcher(sLine.trim());
+						while (refM.find()) {
+							info.sensorVars.add(refM.group());
+						}
+					}
+				}
+				targetNodes.put(idx, info);
+			}
+		}
+
+		for (DelegateDef def : delegates) {
+			Set<String> allRefs = new LinkedHashSet<>(def.readingRefs);
+			allRefs.addAll(def.writingRefTypes.keySet());
+			for (String ref : allRefs) {
+				int[] parsed = parseRef(ref);
+				if (parsed == null) {
+					continue;
+				}
+				int targetId = parsed[0];
+				String varWithDollar = ref.substring(ref.indexOf('$', 1));
+				String varName = varWithDollar.substring(1);
+				TargetNodeInfo target = targetNodes.get(targetId);
+
+				boolean readable = def.readingRefs.contains(ref);
+				boolean writable = def.writingRefTypes.containsKey(ref);
+				String dataType = def.writingRefTypes.getOrDefault(
+						ref,
+						target != null ? target.varTypes.getOrDefault(varWithDollar, "string") : "string"
+				);
+
+				String kind = "sensor";
+				if (target != null && target.switchVars.contains(varWithDollar)) {
+					kind = "switch";
+				} else if (writable) {
+					String lower = varName.toLowerCase(Locale.ROOT);
+					if ("int".equals(dataType) && (lower.contains("switch") || lower.contains("light") || lower.contains("relay") || lower.contains("power") || lower.contains("led"))) {
+						kind = "switch";
+					} else {
+						kind = "control";
+					}
+				} else if (target != null && target.sensorVars.contains(varWithDollar)) {
+					kind = "sensor";
+				}
+
+				String scriptLabel = def.itemLabels.getOrDefault(ref, "");
+				String scriptUnit = def.itemUnits.getOrDefault(ref, "");
+
+				Map<String, Object> item = new LinkedHashMap<>();
+				item.put("ref", ref);
+				item.put("targetNodeId", targetId);
+				item.put("targetNodeName", target != null ? target.name : ("Node " + targetId));
+				item.put("varName", varName);
+				item.put("label", scriptLabel.isEmpty() ? formatFriendlyLabel(varName) : scriptLabel);
+				item.put("unit", scriptUnit);
+				item.put("dataType", dataType);
+				item.put("readable", readable);
+				item.put("writable", writable);
+				item.put("kind", kind);
+				def.items.add(item);
+			}
+		}
+
+		return delegates;
+	}
+
+	private String[] extractUnitAndLabel(String rawLine) {
+		List<String> quoted = new ArrayList<>();
+		Matcher qm = Pattern.compile("\"([^\"]*)\"").matcher(rawLine);
+		while (qm.find()) {
+			quoted.add(qm.group(1));
+		}
+		String stripped = rawLine.replaceAll("\"[^\"]*\"", "").trim();
+		String unit = "";
+		String label = "";
+		if (quoted.size() >= 2) {
+			unit = quoted.get(0);
+			label = quoted.get(1);
+		} else if (quoted.size() == 1) {
+			label = quoted.get(0);
+		}
+		return new String[]{stripped, unit, label};
+	}
+
+	private String formatFriendlyLabel(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return "Item";
+		}
+		String spaced = raw
+				.replace('_', ' ')
+				.replaceAll("([a-z])([A-Z])", "$1 $2")
+				.replaceAll("([A-Za-z])([0-9])", "$1 $2")
+				.trim();
+		if (spaced.isEmpty()) {
+			return raw;
+		}
+		return Character.toUpperCase(spaced.charAt(0)) + spaced.substring(1);
+	}
+
+	private int[] parseRef(String ref) {
+		Matcher m = Pattern.compile("^\\$([0-9]+)\\$([A-Za-z0-9_]+)$").matcher(ref);
+		if (!m.matches()) {
+			return null;
+		}
+		return new int[]{Integer.parseInt(m.group(1))};
+	}
+
+	private String extractTag(String unit, String tag) {
+		String open = "<" + tag + ">";
+		String close = "</" + tag + ">";
+		int b = unit.indexOf(open);
+		int e = unit.indexOf(close);
+		if (b < 0 || e < 0 || e <= b + open.length()) {
+			return null;
+		}
+		return unit.substring(b + open.length(), e);
+	}
+
+	private String unquote(String val) {
+		if (val.length() >= 2 && val.startsWith("\"") && val.endsWith("\"")) {
+			return val.substring(1, val.length() - 1);
+		}
+		return val;
+	}
+
+	private synchronized Path resolveWorkerScript() throws Exception {
+		if (extractedWorkerScript != null && Files.isRegularFile(extractedWorkerScript)) {
+			return extractedWorkerScript;
+		}
+		Path temp = Files.createTempFile("forge-node-delegate-worker-", ".py");
+		ClassPathResource res = new ClassPathResource("delegate_mqtt_worker.py");
+		try (InputStream in = res.getInputStream()) {
+			Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
+		}
+		temp.toFile().deleteOnExit();
+		extractedWorkerScript = temp;
+		return temp;
+	}
+
+	private MqttConnectionParams resolveMqttParams() {
+		MqttConnectionParams params = new MqttConnectionParams();
+		Path root = resolveProjectRoot();
+
+		Path aauConf = root.resolve("AAU").resolve("configuration.conf");
+		if (Files.isRegularFile(aauConf)) {
+			Map<String, String> map = parseKeyValues(aauConf);
+			if (!stringVal(map.get("address")).isEmpty()) params.host = map.get("address");
+			if (!stringVal(map.get("port")).isEmpty()) {
+				try { params.port = Integer.parseInt(map.get("port")); } catch (NumberFormatException ignored) {}
+			}
+			if (!stringVal(map.get("user")).isEmpty()) params.user = map.get("user");
+			if (!stringVal(map.get("password")).isEmpty()) params.password = map.get("password");
+			if (!stringVal(map.get("certificate")).isEmpty()) params.caPath = map.get("certificate");
+		}
+
+		Path monitorConf = root.resolve("UI/forge-node/src/main/resources/static/mqtt-monitor/mqtt.conf");
+		if (Files.isRegularFile(monitorConf)) {
+			Map<String, String> map = parseKeyValues(monitorConf);
+			if (!stringVal(map.get("ip")).isEmpty()) params.host = map.get("ip");
+			if (!stringVal(map.get("port")).isEmpty()) {
+				try { params.port = Integer.parseInt(map.get("port")); } catch (NumberFormatException ignored) {}
+			}
+			if (!stringVal(map.get("username")).isEmpty()) params.user = map.get("username");
+			if (!stringVal(map.get("password")).isEmpty()) params.password = map.get("password");
+			if (!stringVal(map.get("ca_cert_path")).isEmpty()) params.caPath = map.get("ca_cert_path");
+		}
+
+		if (params.caPath.isEmpty()) {
+			Path sharedCa = root.resolve("SHARED").resolve("ca.crt");
+			if (Files.isRegularFile(sharedCa)) {
+				params.caPath = sharedCa.toAbsolutePath().normalize().toString();
+			}
+		}
+		return params;
+	}
+
+	private Map<String, String> parseKeyValues(Path path) {
+		Map<String, String> map = new LinkedHashMap<>();
+		try {
+			for (String raw : Files.readAllLines(path, StandardCharsets.UTF_8)) {
+				String line = raw.trim();
+				if (line.isEmpty() || line.startsWith("#") || !line.contains("=")) {
+					continue;
+				}
+				int eq = line.indexOf('=');
+				String k = line.substring(0, eq).trim();
+				String v = unquote(line.substring(eq + 1).trim());
+				map.put(k, v);
+			}
+		} catch (Exception ignored) {
+		}
+		return map;
+	}
+
+	private Path resolveProjectRoot() {
+		Path cwd = Paths.get("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && cwd != null; i++) {
+			if (Files.isDirectory(cwd.resolve("AAU")) || Files.isDirectory(cwd.resolve("SHARED"))) {
+				return cwd;
+			}
+			cwd = cwd.getParent();
+		}
+		return Paths.get("").toAbsolutePath().normalize();
+	}
+
+	private String stringVal(Object val) {
+		return val == null ? "" : String.valueOf(val).trim();
+	}
+}

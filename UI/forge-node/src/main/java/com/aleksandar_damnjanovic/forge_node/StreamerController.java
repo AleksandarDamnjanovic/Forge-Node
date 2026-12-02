@@ -1,0 +1,423 @@
+package com.aleksandar_damnjanovic.forge_node;
+
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.ObjectMapper;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+@RestController
+@RequestMapping("/api/streamer")
+public class StreamerController {
+
+	private static final Pattern HEADER_PATTERN = Pattern.compile(
+			"^([0-9]+)\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*\"([^\"]*)\"\\s*,\\s*\\[\\s*(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE|STREAM)\\s*\\]\\s*\\)",
+			Pattern.DOTALL
+	);
+
+	private final ObjectMapper objectMapper = new ObjectMapper();
+	private final HttpClient httpClient;
+
+	private volatile boolean connected = false;
+	private volatile String streamerUrl = "";
+	private volatile String streamerUser = "";
+	private volatile String streamerPass = "";
+	private volatile boolean certsSent = false;
+	private volatile List<Integer> attachedIndices = new ArrayList<>();
+
+	public StreamerController() {
+		this.httpClient = buildTrustAllHttpClient();
+	}
+
+	private HttpClient buildTrustAllHttpClient() {
+		try {
+			TrustManager[] trustAll = new TrustManager[]{
+					new X509TrustManager() {
+						public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+						public void checkClientTrusted(X509Certificate[] certs, String authType) {}
+						public void checkServerTrusted(X509Certificate[] certs, String authType) {}
+					}
+			};
+			SSLContext sc = SSLContext.getInstance("TLS");
+			sc.init(null, trustAll, new SecureRandom());
+			return HttpClient.newBuilder()
+					.sslContext(sc)
+					.connectTimeout(Duration.ofSeconds(6))
+					.build();
+		} catch (Exception e) {
+			return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).build();
+		}
+	}
+
+	@GetMapping(value = "/status", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<Map<String, Object>> getStatus() {
+		List<Map<String, Object>> streamNodes = parseStreamNodesFromWorkingFn();
+		Map<String, Object> resp = new LinkedHashMap<>();
+		resp.put("ok", true);
+		resp.put("connected", connected);
+		resp.put("streamerUrl", streamerUrl);
+		resp.put("certsSent", certsSent);
+		resp.put("attachedIndices", attachedIndices);
+		resp.put("streamNodes", streamNodes);
+		return ResponseEntity.ok(resp);
+	}
+
+	@PostMapping(value = "/connect", produces = MediaType.APPLICATION_JSON_VALUE)
+	public synchronized ResponseEntity<Map<String, Object>> connect(@RequestBody(required = false) Map<String, Object> body) {
+		if (body == null) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing request body"));
+		}
+		String url = normalizeUrl(str(body.get("url")));
+		String user = str(body.get("username"));
+		String pass = body.get("password") == null ? "" : String.valueOf(body.get("password"));
+
+		if (url.isEmpty() || user.isEmpty() || pass.isEmpty()) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Streamer URL, username, and password are required"));
+		}
+
+		try {
+			HttpResponse<String> connResp = postToStreamer(url + "/api/admin/connect", user, pass, "{}");
+			if (connResp.statusCode() < 200 || connResp.statusCode() >= 300) {
+				String err = extractError(connResp.body(), "Streamer rejected connection (HTTP " + connResp.statusCode() + ")");
+				return ResponseEntity.status(connResp.statusCode()).body(Map.of("ok", false, "error", err));
+			}
+
+			String caCrt = readFirstExistingCert("ca.crt");
+			String brokerCrt = readFirstExistingCert("broker.crt");
+			boolean pushedCerts = false;
+			if (!caCrt.isEmpty() || !brokerCrt.isEmpty()) {
+				String certsJson = objectMapper.writeValueAsString(Map.of("caCrt", caCrt, "brokerCrt", brokerCrt));
+				HttpResponse<String> certResp = postToStreamer(url + "/api/admin/certs", user, pass, certsJson);
+				pushedCerts = certResp.statusCode() >= 200 && certResp.statusCode() < 300;
+			}
+
+			this.connected = true;
+			this.streamerUrl = url;
+			this.streamerUser = user;
+			this.streamerPass = pass;
+			this.certsSent = pushedCerts;
+
+			return ResponseEntity.ok(Map.of(
+					"ok", true,
+					"connected", true,
+					"streamerUrl", url,
+					"certsSent", pushedCerts
+			));
+		} catch (Exception e) {
+			this.connected = false;
+			return ResponseEntity.status(502).body(Map.of("ok", false, "error", "Failed to connect to fn-streamer: " + e.getMessage()));
+		}
+	}
+
+	@PostMapping(value = "/disconnect", produces = MediaType.APPLICATION_JSON_VALUE)
+	public synchronized ResponseEntity<Map<String, Object>> disconnect() {
+		this.connected = false;
+		this.certsSent = false;
+		this.attachedIndices = new ArrayList<>();
+		return ResponseEntity.ok(Map.of("ok", true, "connected", false));
+	}
+
+	@PostMapping(value = "/attach", produces = MediaType.APPLICATION_JSON_VALUE)
+	public synchronized ResponseEntity<Map<String, Object>> attach(@RequestBody(required = false) Map<String, Object> body) {
+		if (!connected) {
+			return ResponseEntity.status(400).body(Map.of("ok", false, "error", "Connect to fn-streamer first"));
+		}
+
+		Set<Integer> targetIndices = new LinkedHashSet<>();
+		if (body != null && body.get("nodeIndex") instanceof Number n) {
+			targetIndices.add(n.intValue());
+		}
+		if (body != null && body.get("nodeIndices") instanceof List<?> list) {
+			for (Object o : list) {
+				if (o instanceof Number n) targetIndices.add(n.intValue());
+			}
+		}
+
+		List<Map<String, Object>> allStreams = parseStreamNodesFromWorkingFn();
+		List<Map<String, Object>> selectedStreams = new ArrayList<>();
+		Set<Integer> selectedIds = new LinkedHashSet<>();
+		for (Map<String, Object> s : allStreams) {
+			int idx = ((Number) s.get("index")).intValue();
+			if (targetIndices.isEmpty() || targetIndices.contains(idx)) {
+				selectedStreams.add(s);
+				selectedIds.add(idx);
+			}
+		}
+
+		if (selectedStreams.isEmpty()) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "No matching [STREAM] nodes found in working.fn"));
+		}
+
+		List<Map<String, Object>> authorizedDelegates = findAuthorizedDelegatesForStreams(selectedIds);
+		try {
+			String payload = objectMapper.writeValueAsString(Map.of(
+					"streamNodes", selectedStreams,
+					"delegates", authorizedDelegates
+			));
+			HttpResponse<String> resp = postToStreamer(streamerUrl + "/api/admin/attach", streamerUser, streamerPass, payload);
+			if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+				return ResponseEntity.status(resp.statusCode()).body(Map.of(
+						"ok", false,
+						"error", extractError(resp.body(), "Failed to attach nodes to fn-streamer")
+				));
+			}
+			this.attachedIndices = new ArrayList<>(selectedIds);
+			return ResponseEntity.ok(Map.of(
+					"ok", true,
+					"attachedIndices", this.attachedIndices,
+					"streamCount", selectedStreams.size(),
+					"delegateCount", authorizedDelegates.size()
+			));
+		} catch (Exception e) {
+			return ResponseEntity.status(502).body(Map.of("ok", false, "error", "Failed to attach nodes: " + e.getMessage()));
+		}
+	}
+
+	@PostMapping(value = "/internal/channel", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<Map<String, Object>> handleInternalChannelEvent(@RequestBody(required = false) Map<String, Object> body) {
+		if (!connected || body == null) {
+			return ResponseEntity.ok(Map.of("ok", false, "ignored", true));
+		}
+		String topic = str(body.get("topic"));
+		String varName = str(body.get("varName"));
+		int state = body.get("state") instanceof Number n ? n.intValue() : 0;
+		String mode = str(body.get("mode"));
+		String extension = str(body.get("extension"));
+
+		String endpoint = state == 1 ? "/api/admin/channel/open" : "/api/admin/channel/close";
+		try {
+			String json = objectMapper.writeValueAsString(Map.of(
+					"topic", topic,
+					"varName", varName,
+					"mode", mode,
+					"extension", extension
+			));
+			HttpResponse<String> resp = postToStreamer(streamerUrl + endpoint, streamerUser, streamerPass, json);
+			return ResponseEntity.status(resp.statusCode()).body(Map.of("ok", resp.statusCode() < 300));
+		} catch (Exception e) {
+			return ResponseEntity.status(502).body(Map.of("ok", false, "error", e.getMessage()));
+		}
+	}
+
+	private HttpResponse<String> postToStreamer(String url, String user, String pass, String jsonBody) throws Exception {
+		HttpRequest req = HttpRequest.newBuilder()
+				.uri(URI.create(url))
+				.timeout(Duration.ofSeconds(8))
+				.header("Content-Type", "application/json")
+				.header("X-Streamer-User", user)
+				.header("X-Streamer-Pass", pass)
+				.POST(HttpRequest.BodyPublishers.ofString(jsonBody == null ? "{}" : jsonBody, StandardCharsets.UTF_8))
+				.build();
+		return httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+	}
+
+	@SuppressWarnings("unchecked")
+	private String extractError(String body, String fallback) {
+		try {
+			Map<String, Object> m = objectMapper.readValue(body, Map.class);
+			if (m != null && m.get("error") != null) return String.valueOf(m.get("error"));
+		} catch (Exception ignored) {
+		}
+		return fallback;
+	}
+
+	private List<Map<String, Object>> parseStreamNodesFromWorkingFn() {
+		String content = readWorkingFn();
+		if (content.isEmpty()) return List.of();
+
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (String rawUnit : content.split("\\}")) {
+			String unit = rawUnit.trim();
+			int braceIdx = unit.indexOf('{');
+			if (braceIdx < 0) continue;
+			Matcher hm = HEADER_PATTERN.matcher(unit.substring(0, braceIdx).trim());
+			if (!hm.find()) continue;
+			if (!"STREAM".equals(hm.group(4))) continue;
+
+			int idx = Integer.parseInt(hm.group(1));
+			String name = hm.group(2);
+			String topic = hm.group(3);
+			String meta = extractTag(unit, "meta");
+			String user = "";
+			String password = "";
+			List<Map<String, String>> controls = new ArrayList<>();
+
+			if (meta != null) {
+				for (String rawLine : meta.split("\\R")) {
+					String line = rawLine.trim();
+					if (line.isEmpty()) continue;
+					if (line.startsWith("user") && line.contains("=")) {
+						user = unquote(line.substring(line.indexOf('=') + 1).trim());
+					} else if (line.startsWith("password") && line.contains("=")) {
+						password = unquote(line.substring(line.indexOf('=') + 1).trim());
+					} else if (line.startsWith("$")) {
+						String[] parts = line.split("\\s+");
+						if (parts.length >= 2) {
+							String mode = parts[1].trim().toLowerCase(Locale.ROOT).startsWith("continu") ? "continuous" : "once";
+							String ext = parts.length >= 3 ? parts[2].trim() : ".bin";
+							controls.add(Map.of("varName", parts[0].trim(), "mode", mode, "extension", ext));
+						}
+					}
+				}
+			}
+
+			Map<String, Object> nodeMap = new LinkedHashMap<>();
+			nodeMap.put("index", idx);
+			nodeMap.put("name", name);
+			nodeMap.put("topic", topic);
+			nodeMap.put("user", user);
+			nodeMap.put("password", password);
+			nodeMap.put("controls", controls);
+			out.add(nodeMap);
+		}
+		return out;
+	}
+
+	private List<Map<String, Object>> findAuthorizedDelegatesForStreams(Set<Integer> streamIds) {
+		String content = readWorkingFn();
+		if (content.isEmpty()) return List.of();
+
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (String rawUnit : content.split("\\}")) {
+			String unit = rawUnit.trim();
+			int braceIdx = unit.indexOf('{');
+			if (braceIdx < 0) continue;
+			Matcher hm = HEADER_PATTERN.matcher(unit.substring(0, braceIdx).trim());
+			if (!hm.find()) continue;
+			if (!"DELEGATE".equals(hm.group(4))) continue;
+
+			int idx = Integer.parseInt(hm.group(1));
+			String meta = extractTag(unit, "meta");
+			String username = "";
+			String password = "";
+			if (meta != null) {
+				for (String rawLine : meta.split("\\R")) {
+					String line = rawLine.trim();
+					if (line.startsWith("username") && line.contains("=")) {
+						username = unquote(line.substring(line.indexOf('=') + 1).trim());
+					} else if (line.startsWith("password") && line.contains("=")) {
+						password = unquote(line.substring(line.indexOf('=') + 1).trim());
+					}
+				}
+			}
+			if (username.isEmpty() || password.isEmpty()) continue;
+
+			Set<String> allowed = new LinkedHashSet<>();
+			collectStreamRefs(extractTag(unit, "reading"), streamIds, allowed);
+			collectStreamRefs(extractTag(unit, "writing"), streamIds, allowed);
+
+			if (!allowed.isEmpty()) {
+				out.add(Map.of(
+						"index", idx,
+						"username", username,
+						"password", password,
+						"allowedRefs", new ArrayList<>(allowed)
+				));
+			}
+		}
+		return out;
+	}
+
+	private void collectStreamRefs(String block, Set<Integer> streamIds, Set<String> out) {
+		if (block == null) return;
+		Matcher m = Pattern.compile("\\$([0-9]+)\\$([A-Za-z0-9_]+)").matcher(block);
+		while (m.find()) {
+			int nodeId = Integer.parseInt(m.group(1));
+			if (streamIds.contains(nodeId)) {
+				out.add(m.group());
+			}
+		}
+	}
+
+	private String readWorkingFn() {
+		Path p = resolveProjectRoot().resolve("AAU").resolve("script").resolve("working.fn");
+		if (!Files.isRegularFile(p)) return "";
+		try {
+			return Files.readString(p, StandardCharsets.UTF_8);
+		} catch (Exception e) {
+			return "";
+		}
+	}
+
+	private String readFirstExistingCert(String fileName) {
+		Path root = resolveProjectRoot();
+		for (Path p : List.of(
+				root.resolve("SHARED").resolve(fileName),
+				root.resolve("AAU").resolve("certs").resolve(fileName),
+				root.resolve("AU").resolve("certs").resolve(fileName)
+		)) {
+			if (Files.isRegularFile(p)) {
+				try {
+					return Files.readString(p, StandardCharsets.UTF_8);
+				} catch (Exception ignored) {
+				}
+			}
+		}
+		return "";
+	}
+
+	private String extractTag(String unit, String tag) {
+		String open = "<" + tag + ">";
+		String close = "</" + tag + ">";
+		int b = unit.indexOf(open);
+		int e = unit.indexOf(close);
+		if (b < 0 || e < 0 || e <= b + open.length()) return null;
+		return unit.substring(b + open.length(), e);
+	}
+
+	private String unquote(String val) {
+		if (val.length() >= 2 && val.startsWith("\"") && val.endsWith("\"")) {
+			return val.substring(1, val.length() - 1);
+		}
+		return val;
+	}
+
+	private String normalizeUrl(String raw) {
+		if (raw.isEmpty()) return "";
+		String u = raw.startsWith("http://") || raw.startsWith("https://") ? raw : ("https://" + raw);
+		while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+		return u;
+	}
+
+	private Path resolveProjectRoot() {
+		Path cwd = Paths.get("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && cwd != null; i++) {
+			if (Files.isDirectory(cwd.resolve("AAU")) || Files.isDirectory(cwd.resolve("SHARED"))) {
+				return cwd;
+			}
+			cwd = cwd.getParent();
+		}
+		return Paths.get("").toAbsolutePath().normalize();
+	}
+
+	private String str(Object o) {
+		return o == null ? "" : String.valueOf(o).trim();
+	}
+}

@@ -259,7 +259,8 @@ function renderWorkspace() {
   `;
 
   const isDelegate = node.type === "DELEGATE";
-  const showSection = (sec) => !isDelegate && (appState.activeSectionTab === "all" || appState.activeSectionTab === sec);
+  const isStream = node.type === "STREAM";
+  const showSection = (sec) => !isDelegate && !isStream && (appState.activeSectionTab === "all" || appState.activeSectionTab === sec);
 
   elEditorWorkspace.innerHTML = `
     ${datalistHtml}
@@ -268,7 +269,9 @@ function renderWorkspace() {
     <div class="node-toolbar">
       <div class="section-tabs">
         ${
-          isDelegate
+          isStream
+            ? `<button class="section-tab active" data-sec="all">Stream Configuration (&lt;meta&gt;)</button>`
+            : isDelegate
             ? `<button class="section-tab active" data-sec="all">Delegate Configuration (&lt;meta&gt;, &lt;reading&gt; &amp; &lt;writing&gt;)</button>`
             : `
         <button class="section-tab ${appState.activeSectionTab === "all" ? "active" : ""}" data-sec="all">All Sections</button>
@@ -281,7 +284,7 @@ function renderWorkspace() {
       </div>
 
       <div style="display:flex;gap:8px;">
-        ${isDelegate ? "" : `<button class="btn btn-sm btn-secondary" id="btnQuickAddVarModal">＋ Quick Variable</button>`}
+        ${isDelegate || isStream ? "" : `<button class="btn btn-sm btn-secondary" id="btnQuickAddVarModal">＋ Quick Variable</button>`}
         <button class="btn btn-sm btn-secondary" id="btnDuplicateNode">⧉ Duplicate Node</button>
         <button class="btn btn-sm btn-danger" id="btnDeleteNode">🗑 Delete Node</button>
       </div>
@@ -318,12 +321,29 @@ function renderWorkspace() {
               <option value="BRIDGE" ${node.type === "BRIDGE" ? "selected" : ""}>BRIDGE</option>
               <option value="SLAVE" ${node.type === "SLAVE" ? "selected" : ""}>SLAVE</option>
               <option value="DELEGATE" ${node.type === "DELEGATE" ? "selected" : ""}>DELEGATE</option>
+              <option value="STREAM" ${node.type === "STREAM" ? "selected" : ""}>STREAM</option>
             </select>
           </div>
         </div>
 
         ${
-          isDelegate
+          isStream
+            ? `
+        <div class="meta-grid">
+          <div class="field-group">
+            <label class="field-label">Stream Node User <span>(used by stream node to authenticate to fn-streamer)</span></label>
+            <input type="text" class="input input-mono input-sm" id="inpMetaStreamUser" value="${escapeHtml(node.meta?.streamUser ?? "")}" placeholder="e.g. cam_user" />
+          </div>
+          <div class="field-group">
+            <label class="field-label">Stream Node Password Hash <span>(SHA-256 hex)</span></label>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <input type="text" class="input input-mono input-sm" id="inpMetaStreamPass" value="${escapeHtml(node.meta?.password ?? "")}" placeholder="64-char SHA-256 hex" style="flex:1;" />
+              <button type="button" class="btn btn-secondary btn-sm" id="btnHashStreamPass" title="Convert a plain-text password to SHA-256 hash">🔒 Hash Password</button>
+            </div>
+          </div>
+        </div>
+        `
+            : isDelegate
             ? `
         <div class="meta-grid">
           <div class="field-group">
@@ -334,6 +354,19 @@ function renderWorkspace() {
             <label class="field-label">Delegate Read &amp; Write Protocol</label>
             <div style="font-size:12px;color:var(--text-muted);line-height:1.45;">
               Every <strong>${escapeHtml(node.meta?.epoh ?? 3)}s</strong>, the delegate node reads all <code>&lt;reading&gt;</code> and <code>&lt;writing&gt;</code> variables via <code>TL_&lt;nodeIdx&gt;_&lt;varName&gt;</code> → <code>RD_&lt;nodeIdx&gt;_&lt;value&gt;</code>. When a <code>&lt;writing&gt;</code> variable is modified on the delegate node, it immediately sends <code>RI_&lt;nodeIdx&gt;_&lt;varName&gt;_&lt;value&gt;</code>.
+            </div>
+          </div>
+        </div>
+        <div class="meta-grid" style="margin-top:10px;">
+          <div class="field-group">
+            <label class="field-label">Delegate Username <span>(for FN Delegate login)</span></label>
+            <input type="text" class="input input-mono input-sm" id="inpMetaDelegateUser" value="${escapeHtml(node.meta?.username ?? "")}" placeholder="e.g. livingroom_user" />
+          </div>
+          <div class="field-group">
+            <label class="field-label">Delegate Password Hash <span>(SHA-256 hex)</span></label>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <input type="text" class="input input-mono input-sm" id="inpMetaDelegatePass" value="${escapeHtml(node.meta?.password ?? "")}" placeholder="64-char SHA-256 hex" style="flex:1;" />
+              <button type="button" class="btn btn-secondary btn-sm" id="btnHashDelegatePass" title="Convert a plain-text password to SHA-256 hash">🔒 Hash Password</button>
             </div>
           </div>
         </div>
@@ -369,6 +402,7 @@ function renderWorkspace() {
     </div>
 
     ${isDelegate ? renderDelegateCardsHtml(node) : ""}
+    ${isStream ? renderStreamCardHtml(node) : ""}
 
     <!-- VARIABLES SECTION -->
     ${showSection("variables") ? renderVariablesCardHtml(node) : ""}
@@ -386,10 +420,102 @@ function renderWorkspace() {
   bindWorkspaceEvents(node);
 }
 
+function renderStreamCardHtml(node) {
+  if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3, username: "", password: "", streamUser: "", streamControls: [] };
+  if (!Array.isArray(node.meta.streamControls)) node.meta.streamControls = [];
+  const controls = node.meta.streamControls;
+
+  const rowsHtml = controls
+    .map((sc, idx) => {
+      const vName = sc?.varName || "";
+      const mode = sc?.mode === "continuous" ? "continuous" : "once";
+      const ext = sc?.extension || ".jpg";
+      return `
+        <tr>
+          <td style="width:52px;font-family:var(--font-mono);color:var(--text-muted);">#${idx + 1}</td>
+          <td style="min-width:190px;">
+            <input type="text" class="input input-sm input-mono stream-ctrl-var" data-idx="${idx}" value="${escapeHtml(vName)}" placeholder="$streamControl" />
+          </td>
+          <td style="width:140px;">
+            <select class="select select-sm input-mono stream-ctrl-mode" data-idx="${idx}">
+              <option value="once" ${mode === "once" ? "selected" : ""}>once</option>
+              <option value="continuous" ${mode === "continuous" ? "selected" : ""}>continuous</option>
+            </select>
+          </td>
+          <td style="width:120px;">
+            <input type="text" class="input input-sm input-mono stream-ctrl-ext" data-idx="${idx}" value="${escapeHtml(ext)}" placeholder=".jpg / .mp4" />
+          </td>
+          <td style="font-size:12px;color:var(--text-muted);">
+            Endpoint: <code>/${escapeHtml(node.topic)}/${escapeHtml(vName.replace(/^\$/, ""))}</code>
+          </td>
+          <td style="width:44px;text-align:right;">
+            <button class="btn-icon danger stream-ctrl-del" data-idx="${idx}" title="Remove stream control">✕</button>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  return `
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title-group">
+          <span class="card-tag">STREAM</span>
+          <span class="card-title">Stream Control Variables (${controls.length})</span>
+          <span class="card-subtitle">Variables default to <code>0</code>. Delegates can set them to <code>1</code> to open the stream channel on <code>fn-streamer</code>.</span>
+        </div>
+        <button type="button" class="btn btn-xs btn-primary" id="btnAddStreamControl">＋ Add Stream Control</button>
+      </div>
+      <div class="card-body">
+        ${
+          controls.length === 0
+            ? `<div class="empty-state">No stream control variables yet. Click <strong>"＋ Add Stream Control"</strong> to define one (e.g. <code>$firstStreamControl once .jpg</code>).</div>`
+            : `
+          <div class="items-table-wrap">
+            <table class="items-table">
+              <thead>
+                <tr>
+                  <th style="width:52px;">Order</th>
+                  <th>Control Variable</th>
+                  <th style="width:140px;">Mode</th>
+                  <th style="width:120px;">Extension</th>
+                  <th>Streamer Endpoint</th>
+                  <th style="width:44px;"></th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        `
+        }
+      </div>
+    </div>
+  `;
+}
+
 function collectAllReadableDelegateVariables(delegateNode) {
   const result = [];
   for (const other of appState.model.nodes) {
     if (other.index === delegateNode.index || other.type === "DELEGATE") continue;
+    if (other.type === "STREAM") {
+      for (const sc of other.meta?.streamControls || []) {
+        if (!sc || !sc.varName) continue;
+        const cleanVar = sc.varName.startsWith("$") ? sc.varName : `$${sc.varName}`;
+        const ref = `$${other.index}${cleanVar}`;
+        result.push({
+          ref,
+          nodeIndex: other.index,
+          nodeName: other.name,
+          nodeTopic: other.topic,
+          varName: cleanVar,
+          rawVarName: cleanVar.replace(/^\$/, ""),
+          type: "int",
+          isGlobal: false,
+          value: "0",
+        });
+      }
+      continue;
+    }
     for (const v of other.variables || []) {
       const cleanVar = v.name.startsWith("$") ? v.name : `$${v.name}`;
       const ref = `$${other.index}${cleanVar}`;
@@ -415,6 +541,23 @@ function buildDelegateVarOptionsHtml(delegateNode, selectedRef = null) {
 
   for (const other of appState.model.nodes) {
     if (other.index === delegateNode.index || other.type === "DELEGATE") continue;
+    if (other.type === "STREAM") {
+      const ctrls = other.meta?.streamControls || [];
+      if (ctrls.length === 0) continue;
+      const opts = ctrls
+        .map((sc) => {
+          const cleanVar = sc.varName.startsWith("$") ? sc.varName : `$${sc.varName}`;
+          const ref = `$${other.index}${cleanVar}`;
+          const isSel = selectedRef === ref;
+          if (isSel) foundSelected = true;
+          return `<option value="${escapeHtml(ref)}" ${isSel ? "selected" : ""}>${escapeHtml(ref)} — int (${escapeHtml(sc.mode)} ${escapeHtml(sc.extension)})</option>`;
+        })
+        .join("");
+      groups.push(
+        `<optgroup label="Node #${other.index}: ${escapeHtml(other.name)} [STREAM]">${opts}</optgroup>`
+      );
+      continue;
+    }
     const vars = other.variables || [];
     if (vars.length === 0) continue;
     const opts = vars
@@ -447,6 +590,9 @@ function renderDelegateCardsHtml(node) {
   if (!Array.isArray(node.delegateWriting)) {
     node.delegateWriting = [];
   }
+  if (!node.delegateReadingMeta || typeof node.delegateReadingMeta !== "object") {
+    node.delegateReadingMeta = {};
+  }
   const readableVars = collectAllReadableDelegateVariables(node);
   const readableMap = new Map(readableVars.map((item) => [item.ref, item]));
   const pickerOptionsHtml = buildDelegateVarOptionsHtml(node, null);
@@ -459,6 +605,9 @@ function renderDelegateCardsHtml(node) {
       const rawVar = info ? info.rawVarName : parsed ? parsed[2] : "?";
       const tlToken = `TL_${targetNodeIdx}_${rawVar}`;
       const rdToken = `RD_${targetNodeIdx}_<val>`;
+      const rMeta = node.delegateReadingMeta[ref] || {};
+      const rUnit = rMeta.unit || "";
+      const rLabel = rMeta.label || "";
       const metaLabel = info
         ? `Node #${escapeHtml(info.nodeIndex)} (${escapeHtml(info.nodeName)}) · ${info.isGlobal ? "global" : "local"} ${escapeHtml(info.type)}`
         : `Unresolved variable reference`;
@@ -466,15 +615,21 @@ function renderDelegateCardsHtml(node) {
       return `
         <tr>
           <td style="width:52px;font-family:var(--font-mono);color:var(--text-muted);">#${idx + 1}</td>
-          <td style="min-width:220px;">
+          <td style="min-width:200px;">
             <select class="select select-sm input-mono delegate-reading-select" data-idx="${idx}">
               ${buildDelegateVarOptionsHtml(node, ref)}
             </select>
           </td>
-          <td style="min-width:190px;font-size:12px;color:${info ? "var(--text-main)" : "var(--danger)"};">
+          <td style="width:90px;">
+            <input type="text" class="input input-sm delegate-reading-unit" data-ref="${escapeHtml(ref)}" value="${escapeHtml(rUnit)}" placeholder="°C / %" />
+          </td>
+          <td style="min-width:170px;">
+            <input type="text" class="input input-sm delegate-reading-label" data-ref="${escapeHtml(ref)}" value="${escapeHtml(rLabel)}" placeholder="Friendly name" />
+          </td>
+          <td style="min-width:160px;font-size:12px;color:${info ? "var(--text-main)" : "var(--danger)"};">
             ${metaLabel}
           </td>
-          <td style="min-width:210px;font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);">
+          <td style="min-width:190px;font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);">
             <code>${escapeHtml(tlToken)}</code> → <code>${escapeHtml(rdToken)}</code>
           </td>
           <td style="width:44px;text-align:right;">
@@ -490,6 +645,8 @@ function renderDelegateCardsHtml(node) {
       const ref = wItem?.ref || "";
       const info = readableMap.get(ref);
       const wType = wItem?.type || (info ? info.type : "string");
+      const wUnit = wItem?.unit || "";
+      const wLabel = wItem?.label || "";
       const parsed = String(ref ?? "").match(/^\$([0-9]+)\$([a-zA-Z0-9_]+)$/);
       const targetNodeIdx = info ? info.nodeIndex : parsed ? parsed[1] : "?";
       const rawVar = info ? info.rawVarName : parsed ? parsed[2] : "?";
@@ -502,7 +659,7 @@ function renderDelegateCardsHtml(node) {
       return `
         <tr>
           <td style="width:52px;font-family:var(--font-mono);color:var(--text-muted);">#${idx + 1}</td>
-          <td style="width:110px;">
+          <td style="width:100px;">
             <select class="select select-sm input-mono delegate-writing-type-select type-select-${escapeHtml(wType)}" data-idx="${idx}">
               <option value="int" ${wType === "int" ? "selected" : ""}>int</option>
               <option value="float" ${wType === "float" ? "selected" : ""}>float</option>
@@ -511,15 +668,21 @@ function renderDelegateCardsHtml(node) {
               <option value="fun" ${wType === "fun" ? "selected" : ""}>fun</option>
             </select>
           </td>
-          <td style="min-width:220px;">
+          <td style="min-width:200px;">
             <select class="select select-sm input-mono delegate-writing-select" data-idx="${idx}">
               ${buildDelegateVarOptionsHtml(node, ref)}
             </select>
           </td>
-          <td style="min-width:170px;font-size:12px;color:${info ? "var(--text-main)" : "var(--danger)"};">
+          <td style="width:90px;">
+            <input type="text" class="input input-sm delegate-writing-unit" data-idx="${idx}" value="${escapeHtml(wUnit)}" placeholder="°C / %" />
+          </td>
+          <td style="min-width:170px;">
+            <input type="text" class="input input-sm delegate-writing-label" data-idx="${idx}" value="${escapeHtml(wLabel)}" placeholder="Friendly name" />
+          </td>
+          <td style="min-width:150px;font-size:12px;color:${info ? "var(--text-main)" : "var(--danger)"};">
             ${metaLabel}
           </td>
-          <td style="min-width:240px;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">
+          <td style="min-width:210px;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">
             <div>Poll: <code>${escapeHtml(tlToken)}</code></div>
             <div>Write: <code>${escapeHtml(riToken)}</code></div>
           </td>
@@ -562,7 +725,9 @@ function renderDelegateCardsHtml(node) {
               <thead>
                 <tr>
                   <th style="width:52px;">Order</th>
-                  <th style="width:280px;">Variable Reference (Existing Only)</th>
+                  <th style="width:220px;">Variable Reference (Existing Only)</th>
+                  <th style="width:90px;">Unit</th>
+                  <th style="width:180px;">Label</th>
                   <th>Source Node &amp; Type</th>
                   <th>MQTT Poll Tokens</th>
                   <th style="width:44px;"></th>
@@ -606,8 +771,10 @@ function renderDelegateCardsHtml(node) {
               <thead>
                 <tr>
                   <th style="width:52px;">Order</th>
-                  <th style="width:110px;">Data Type</th>
-                  <th style="width:260px;">Variable Reference (Existing Only)</th>
+                  <th style="width:100px;">Data Type</th>
+                  <th style="width:220px;">Variable Reference (Existing Only)</th>
+                  <th style="width:90px;">Unit</th>
+                  <th style="width:180px;">Label</th>
                   <th>Source Node &amp; Type</th>
                   <th>MQTT Poll &amp; Remote Instruction</th>
                   <th style="width:44px;"></th>
@@ -1333,12 +1500,134 @@ function bindWorkspaceEvents(node) {
   if (inpMetaEpoh) {
     inpMetaEpoh.addEventListener("input", (e) => {
       const val = parseInt(e.target.value, 10);
-      if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3 };
+      if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3, username: "", password: "" };
       node.meta.epoh = !isNaN(val) && val > 0 ? val : 1;
       node.hasMetaBlock = true;
       syncWithoutFullWorkspaceRerender();
     });
   }
+
+  const inpMetaDelegateUser = document.getElementById("inpMetaDelegateUser");
+  if (inpMetaDelegateUser) {
+    inpMetaDelegateUser.addEventListener("input", (e) => {
+      if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3, username: "", password: "" };
+      node.meta.username = e.target.value.trim();
+      node.hasMetaBlock = true;
+      syncWithoutFullWorkspaceRerender();
+    });
+  }
+
+  const inpMetaDelegatePass = document.getElementById("inpMetaDelegatePass");
+  if (inpMetaDelegatePass) {
+    inpMetaDelegatePass.addEventListener("input", (e) => {
+      if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3, username: "", password: "" };
+      node.meta.password = e.target.value.trim();
+      node.hasMetaBlock = true;
+      syncWithoutFullWorkspaceRerender();
+    });
+  }
+
+  const btnHashDelegatePass = document.getElementById("btnHashDelegatePass");
+  if (btnHashDelegatePass) {
+    btnHashDelegatePass.addEventListener("click", () => {
+      openDelegateHashDialog(async (plain) => {
+        const hash = await sha256Hex(plain);
+        if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3, username: "", password: "" };
+        node.meta.password = hash;
+        node.hasMetaBlock = true;
+        if (inpMetaDelegatePass) inpMetaDelegatePass.value = hash;
+        syncWithoutFullWorkspaceRerender();
+        showToast("Password converted to SHA-256 hash");
+      });
+    });
+  }
+
+  const btnHashStreamPass = document.getElementById("btnHashStreamPass");
+  if (btnHashStreamPass) {
+    btnHashStreamPass.addEventListener("click", () => {
+      openDelegateHashDialog(async (plain) => {
+        const hash = await sha256Hex(plain);
+        if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3, username: "", password: "", streamUser: "", streamControls: [] };
+        node.meta.password = hash;
+        node.hasMetaBlock = true;
+        const inp = document.getElementById("inpMetaStreamPass");
+        if (inp) inp.value = hash;
+        syncWithoutFullWorkspaceRerender();
+        showToast("Stream password converted to SHA-256 hash");
+      });
+    });
+  }
+
+  const inpMetaStreamUser = document.getElementById("inpMetaStreamUser");
+  if (inpMetaStreamUser) {
+    inpMetaStreamUser.addEventListener("input", (e) => {
+      if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3, username: "", password: "", streamUser: "", streamControls: [] };
+      node.meta.streamUser = e.target.value.trim();
+      node.hasMetaBlock = true;
+      syncWithoutFullWorkspaceRerender();
+    });
+  }
+
+  const inpMetaStreamPass = document.getElementById("inpMetaStreamPass");
+  if (inpMetaStreamPass) {
+    inpMetaStreamPass.addEventListener("input", (e) => {
+      if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3, username: "", password: "", streamUser: "", streamControls: [] };
+      node.meta.password = e.target.value.trim();
+      node.hasMetaBlock = true;
+      syncWithoutFullWorkspaceRerender();
+    });
+  }
+
+  const btnAddStreamControl = document.getElementById("btnAddStreamControl");
+  if (btnAddStreamControl) {
+    btnAddStreamControl.addEventListener("click", () => {
+      if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3, username: "", password: "", streamUser: "", streamControls: [] };
+      if (!Array.isArray(node.meta.streamControls)) node.meta.streamControls = [];
+      const n = node.meta.streamControls.length + 1;
+      node.meta.streamControls.push({ varName: `$streamControl${n}`, mode: "once", extension: ".jpg" });
+      node.hasMetaBlock = true;
+      markDirtyAndSync();
+    });
+  }
+
+  document.querySelectorAll(".stream-ctrl-var").forEach((inp) => {
+    inp.addEventListener("input", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (!node.meta?.streamControls?.[idx]) return;
+      let val = e.target.value.trim();
+      if (val && !val.startsWith("$")) val = "$" + val;
+      node.meta.streamControls[idx].varName = val;
+      syncWithoutFullWorkspaceRerender();
+    });
+  });
+
+  document.querySelectorAll(".stream-ctrl-mode").forEach((sel) => {
+    sel.addEventListener("change", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (!node.meta?.streamControls?.[idx]) return;
+      node.meta.streamControls[idx].mode = e.target.value;
+      markDirtyAndSync();
+    });
+  });
+
+  document.querySelectorAll(".stream-ctrl-ext").forEach((inp) => {
+    inp.addEventListener("input", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (!node.meta?.streamControls?.[idx]) return;
+      node.meta.streamControls[idx].extension = e.target.value.trim() || ".bin";
+      syncWithoutFullWorkspaceRerender();
+    });
+  });
+
+  document.querySelectorAll(".stream-ctrl-del").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      const idx = parseInt(e.currentTarget.dataset.idx, 10);
+      if (Array.isArray(node.meta?.streamControls)) {
+        node.meta.streamControls.splice(idx, 1);
+        markDirtyAndSync();
+      }
+    });
+  });
 
   const btnAddDelegateReading = document.getElementById("btnAddDelegateReading");
   if (btnAddDelegateReading) {
@@ -1369,6 +1658,28 @@ function bindWorkspaceEvents(node) {
       }
       node.delegateReading[idx] = newVal;
       markDirtyAndSync();
+    });
+  });
+
+  document.querySelectorAll(".delegate-reading-unit").forEach((inp) => {
+    inp.addEventListener("input", (e) => {
+      const ref = e.target.dataset.ref;
+      if (!ref) return;
+      if (!node.delegateReadingMeta) node.delegateReadingMeta = {};
+      if (!node.delegateReadingMeta[ref]) node.delegateReadingMeta[ref] = { unit: "", label: "" };
+      node.delegateReadingMeta[ref].unit = e.target.value.replace(/"/g, "");
+      syncWithoutFullWorkspaceRerender();
+    });
+  });
+
+  document.querySelectorAll(".delegate-reading-label").forEach((inp) => {
+    inp.addEventListener("input", (e) => {
+      const ref = e.target.dataset.ref;
+      if (!ref) return;
+      if (!node.delegateReadingMeta) node.delegateReadingMeta = {};
+      if (!node.delegateReadingMeta[ref]) node.delegateReadingMeta[ref] = { unit: "", label: "" };
+      node.delegateReadingMeta[ref].label = e.target.value.replace(/"/g, "");
+      syncWithoutFullWorkspaceRerender();
     });
   });
 
@@ -1428,6 +1739,24 @@ function bindWorkspaceEvents(node) {
         ref: newVal,
       };
       markDirtyAndSync();
+    });
+  });
+
+  document.querySelectorAll(".delegate-writing-unit").forEach((inp) => {
+    inp.addEventListener("input", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (!Array.isArray(node.delegateWriting) || !node.delegateWriting[idx]) return;
+      node.delegateWriting[idx].unit = e.target.value.replace(/"/g, "");
+      syncWithoutFullWorkspaceRerender();
+    });
+  });
+
+  document.querySelectorAll(".delegate-writing-label").forEach((inp) => {
+    inp.addEventListener("input", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (!Array.isArray(node.delegateWriting) || !node.delegateWriting[idx]) return;
+      node.delegateWriting[idx].label = e.target.value.replace(/"/g, "");
+      syncWithoutFullWorkspaceRerender();
     });
   });
 
@@ -3319,6 +3648,136 @@ function bindAauLiveDiffModalEvents() {
 }
 
 window.openAauLiveDiffModal = openAauLiveDiffModal;
+
+async function sha256Hex(message) {
+  const utf8 = new TextEncoder().encode(String(message ?? ""));
+  if (window.crypto && window.crypto.subtle && typeof window.crypto.subtle.digest === "function") {
+    try {
+      const hashBuf = await window.crypto.subtle.digest("SHA-256", utf8);
+      return Array.from(new Uint8Array(hashBuf))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    } catch (_) {}
+  }
+  // Pure-JS SHA-256 fallback for non-HTTPS contexts
+  const K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ];
+  const H = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ];
+  const len = utf8.length;
+  const totalLen = Math.ceil((len + 9) / 64) * 64;
+  const padded = new Uint8Array(totalLen);
+  padded.set(utf8);
+  padded[len] = 0x80;
+  const bitLen = len * 8;
+  const view = new DataView(padded.buffer);
+  view.setUint32(totalLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(totalLen - 4, bitLen >>> 0, false);
+
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  const w = new Uint32Array(64);
+  for (let offset = 0; offset < totalLen; offset += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + temp1) >>> 0;
+      d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0;
+    H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0;
+    H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+  }
+  return H.map((x) => x.toString(16).padStart(8, "0")).join("");
+}
+
+function openDelegateHashDialog(onApply) {
+  const backdrop = document.createElement("div");
+  backdrop.className = "modal-backdrop";
+  backdrop.style.zIndex = "300";
+
+  const modal = document.createElement("div");
+  modal.className = "modal";
+  modal.style.width = "420px";
+  modal.style.maxWidth = "94vw";
+  modal.innerHTML = `
+    <div class="modal-header">
+      <h3>🔒 Generate SHA-256 Password Hash</h3>
+      <button type="button" class="btn-icon" id="btnCloseHashDlg">✕</button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+      <p style="margin:0;font-size:12px;color:var(--text-muted);line-height:1.45;">
+        Enter the plain-text password for this Delegate user. Only the SHA-256 hash will be stored in the <code>.fn</code> script.
+      </p>
+      <div class="field-group">
+        <label class="field-label" for="inpPlainDelegatePass">Plain-text Password</label>
+        <input type="password" id="inpPlainDelegatePass" class="input input-sm" placeholder="Enter password..." autocomplete="new-password" />
+      </div>
+      <div class="field-group">
+        <label class="field-label" for="inpPlainDelegatePassConfirm">Confirm Password</label>
+        <input type="password" id="inpPlainDelegatePassConfirm" class="input input-sm" placeholder="Confirm password..." autocomplete="new-password" />
+      </div>
+      <div id="hashDlgErr" style="display:none;font-size:11.5px;color:var(--danger);"></div>
+    </div>
+    <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px;">
+      <button type="button" class="btn btn-secondary btn-sm" id="btnCancelHashDlg">Cancel</button>
+      <button type="button" class="btn btn-primary btn-sm" id="btnApplyHashDlg">Convert to SHA-256</button>
+    </div>
+  `;
+  backdrop.appendChild(modal);
+  document.body.appendChild(backdrop);
+
+  const inp1 = modal.querySelector("#inpPlainDelegatePass");
+  const inp2 = modal.querySelector("#inpPlainDelegatePassConfirm");
+  const errEl = modal.querySelector("#hashDlgErr");
+  const close = () => backdrop.remove();
+
+  modal.querySelector("#btnCloseHashDlg").addEventListener("click", close);
+  modal.querySelector("#btnCancelHashDlg").addEventListener("click", close);
+  backdrop.addEventListener("click", (e) => {
+    if (e.target === backdrop) close();
+  });
+
+  modal.querySelector("#btnApplyHashDlg").addEventListener("click", async () => {
+    const p1 = inp1.value;
+    const p2 = inp2.value;
+    if (!p1) {
+      errEl.textContent = "Password cannot be empty.";
+      errEl.style.display = "block";
+      return;
+    }
+    if (p1 !== p2) {
+      errEl.textContent = "Passwords do not match.";
+      errEl.style.display = "block";
+      return;
+    }
+    await onApply(p1);
+    close();
+  });
+
+  setTimeout(() => inp1.focus(), 30);
+}
 
 // Start
 initApp();

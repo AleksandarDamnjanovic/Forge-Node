@@ -27,6 +27,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 @RestController
@@ -44,6 +45,8 @@ public class AuConfigController {
 	private volatile String apiKey = "";
 	private final Object auCommandLock = new Object();
 	private Process localAuProcess;
+	private Path localAuStartupLog;
+	private volatile String lastAuError = "";
 
 	public AuConfigController(
 			@Value("${expose-au:false}") String exposeAuValue,
@@ -402,8 +405,45 @@ public class AuConfigController {
 		return validateAndBuildAuConfig(cfg, new LinkedHashMap<>());
 	}
 
+	private String readAndCleanupStartupLog(Path logPath) {
+		if (logPath == null) {
+			return "";
+		}
+		try {
+			String content = Files.isRegularFile(logPath)
+					? Files.readString(logPath, StandardCharsets.UTF_8).trim()
+					: "";
+			Files.deleteIfExists(logPath);
+			return content;
+		} catch (Exception ignored) {
+			return "";
+		}
+	}
+
+	private String buildAuExitError(int code, String errOut) {
+		String trimmed = errOut == null ? "" : errOut.trim();
+		if (trimmed.length() > 2000) {
+			trimmed = "...\n" + trimmed.substring(trimmed.length() - 2000);
+		}
+		if (trimmed.isEmpty()) {
+			return "AU/au.py exited with code " + code;
+		}
+		return "AU/au.py exited with code " + code + ":\n" + trimmed;
+	}
+
 	public synchronized boolean isLocalAuRunning() {
-		return localAuProcess != null && localAuProcess.isAlive();
+		if (localAuProcess == null) {
+			return false;
+		}
+		if (localAuProcess.isAlive()) {
+			return true;
+		}
+		int code = localAuProcess.exitValue();
+		String errOut = readAndCleanupStartupLog(localAuStartupLog);
+		localAuStartupLog = null;
+		localAuProcess = null;
+		this.lastAuError = buildAuExitError(code, errOut);
+		return false;
 	}
 
 	@PreDestroy
@@ -411,19 +451,23 @@ public class AuConfigController {
 		if (localAuProcess != null && localAuProcess.isAlive()) {
 			localAuProcess.destroy();
 		}
+		readAndCleanupStartupLog(localAuStartupLog);
+		localAuStartupLog = null;
 	}
 
 	@GetMapping(value = "/status", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<Map<String, Object>> getStatus() {
+		boolean running = isLocalAuRunning();
 		Map<String, Object> resp = new LinkedHashMap<>();
 		resp.put("ok", true);
 		resp.put("exposeAu", exposeAu);
-		resp.put("auRunning", isLocalAuRunning());
+		resp.put("auRunning", running);
 		resp.put("auPort", auPort);
 		resp.put("auConfigured", isAuConfigReady());
 		resp.put("auConfigPath", AU_CONF_REL_PATH);
 		resp.put("apiKey", getApiKey());
 		resp.put("apiKeyPath", API_KEY_REL_PATH);
+		resp.put("lastError", running ? "" : lastAuError);
 		return ResponseEntity.ok(resp);
 	}
 
@@ -740,6 +784,9 @@ public class AuConfigController {
 		}
 
 		try {
+			this.lastAuError = "";
+			readAndCleanupStartupLog(localAuStartupLog);
+			localAuStartupLog = null;
 			this.auPort = requestedPort;
 			syncForgeNodeSkillPort(requestedPort);
 
@@ -751,20 +798,16 @@ public class AuConfigController {
 			pb.redirectErrorStream(true);
 			pb.redirectOutput(startupLog.toFile());
 			localAuProcess = pb.start();
+			localAuStartupLog = startupLog;
 
-			Thread.sleep(300);
-			if (!localAuProcess.isAlive()) {
+			boolean exited = localAuProcess.waitFor(1200, TimeUnit.MILLISECONDS);
+			if (exited) {
 				int code = localAuProcess.exitValue();
 				localAuProcess = null;
-				String errOut = "";
-				try {
-					errOut = Files.readString(startupLog, StandardCharsets.UTF_8).trim();
-					Files.deleteIfExists(startupLog);
-				} catch (Exception ignored) {
-				}
-				String errMsg = errOut.isEmpty()
-						? "AU/au.py exited immediately with code " + code
-						: "AU/au.py exited with code " + code + ": " + errOut;
+				String errOut = readAndCleanupStartupLog(localAuStartupLog);
+				localAuStartupLog = null;
+				String errMsg = buildAuExitError(code, errOut);
+				this.lastAuError = errMsg;
 				return ResponseEntity.status(500).body(Map.of(
 						"ok", false,
 						"auRunning", false,
@@ -782,22 +825,28 @@ public class AuConfigController {
 					"auPort", this.auPort
 			));
 		} catch (Exception e) {
+			readAndCleanupStartupLog(localAuStartupLog);
+			localAuStartupLog = null;
+			this.lastAuError = "Failed to start AU/au.py: " + e.getMessage();
 			return ResponseEntity.status(500).body(Map.of(
 					"ok", false,
 					"auRunning", false,
 					"auConfigured", isAuConfigReady(),
 					"auPort", requestedPort,
-					"error", "Failed to start AU/au.py: " + e.getMessage()
+					"error", this.lastAuError
 			));
 		}
 	}
 
 	@PostMapping(value = "/stop", produces = MediaType.APPLICATION_JSON_VALUE)
 	public synchronized ResponseEntity<Map<String, Object>> stopAu() {
+		this.lastAuError = "";
 		if (localAuProcess != null && localAuProcess.isAlive()) {
 			localAuProcess.destroy();
-			localAuProcess = null;
 		}
+		localAuProcess = null;
+		readAndCleanupStartupLog(localAuStartupLog);
+		localAuStartupLog = null;
 		return ResponseEntity.ok(Map.of(
 				"ok", true,
 				"auRunning", false,

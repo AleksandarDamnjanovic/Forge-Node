@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 @RestController
@@ -34,6 +35,8 @@ public class AauConfigController {
 
 	private volatile boolean remoteAau = true;
 	private Process localAauProcess;
+	private Path localAauStartupLog;
+	private volatile String lastAauError = "";
 
 	public AauConfigController() {
 	}
@@ -163,8 +166,45 @@ public class AauConfigController {
 		}
 	}
 
+	private String readAndCleanupStartupLog(Path logPath) {
+		if (logPath == null) {
+			return "";
+		}
+		try {
+			String content = Files.isRegularFile(logPath)
+					? Files.readString(logPath, StandardCharsets.UTF_8).trim()
+					: "";
+			Files.deleteIfExists(logPath);
+			return content;
+		} catch (Exception ignored) {
+			return "";
+		}
+	}
+
+	private String buildAauExitError(int code, String errOut) {
+		String trimmed = errOut == null ? "" : errOut.trim();
+		if (trimmed.length() > 2000) {
+			trimmed = "...\n" + trimmed.substring(trimmed.length() - 2000);
+		}
+		if (trimmed.isEmpty()) {
+			return "AAU/base.py exited with code " + code;
+		}
+		return "AAU/base.py exited with code " + code + ":\n" + trimmed;
+	}
+
 	public synchronized boolean isLocalAauRunning() {
-		return localAauProcess != null && localAauProcess.isAlive();
+		if (localAauProcess == null) {
+			return false;
+		}
+		if (localAauProcess.isAlive()) {
+			return true;
+		}
+		int code = localAauProcess.exitValue();
+		String errOut = readAndCleanupStartupLog(localAauStartupLog);
+		localAauStartupLog = null;
+		localAauProcess = null;
+		this.lastAauError = buildAauExitError(code, errOut);
+		return false;
 	}
 
 	@PreDestroy
@@ -172,14 +212,18 @@ public class AauConfigController {
 		if (localAauProcess != null && localAauProcess.isAlive()) {
 			localAauProcess.destroy();
 		}
+		readAndCleanupStartupLog(localAauStartupLog);
+		localAauStartupLog = null;
 	}
 
 	@GetMapping(value = "/status", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<Map<String, Object>> getStatus() {
+		boolean running = isLocalAauRunning();
 		Map<String, Object> resp = new LinkedHashMap<>();
 		resp.put("ok", true);
 		resp.put("remoteAau", remoteAau);
-		resp.put("localAauRunning", isLocalAauRunning());
+		resp.put("localAauRunning", running);
+		resp.put("lastError", running ? "" : lastAauError);
 		return ResponseEntity.ok(resp);
 	}
 
@@ -239,13 +283,18 @@ public class AauConfigController {
 			));
 		}
 
+		this.lastAauError = "";
+		readAndCleanupStartupLog(localAauStartupLog);
+		localAauStartupLog = null;
+
 		Path aauDir = resolveAauDir();
 		Path basePy = aauDir.resolve("base.py");
 		if (!Files.exists(basePy)) {
+			this.lastAauError = "AAU/base.py not found";
 			return ResponseEntity.status(404).body(Map.of(
 					"ok", false,
 					"localAauRunning", false,
-					"error", "AAU/base.py not found"
+					"error", this.lastAauError
 			));
 		}
 
@@ -264,20 +313,16 @@ public class AauConfigController {
 			pb.redirectErrorStream(true);
 			pb.redirectOutput(startupLog.toFile());
 			localAauProcess = pb.start();
+			localAauStartupLog = startupLog;
 
-			Thread.sleep(300);
-			if (!localAauProcess.isAlive()) {
+			boolean exited = localAauProcess.waitFor(1200, TimeUnit.MILLISECONDS);
+			if (exited) {
 				int code = localAauProcess.exitValue();
 				localAauProcess = null;
-				String errOut = "";
-				try {
-					errOut = Files.readString(startupLog, StandardCharsets.UTF_8).trim();
-					Files.deleteIfExists(startupLog);
-				} catch (Exception ignored) {
-				}
-				String errMsg = errOut.isEmpty()
-						? "AAU/base.py exited immediately with code " + code
-						: "AAU/base.py exited with code " + code + ": " + errOut;
+				String errOut = readAndCleanupStartupLog(localAauStartupLog);
+				localAauStartupLog = null;
+				String errMsg = buildAauExitError(code, errOut);
+				this.lastAauError = errMsg;
 				return ResponseEntity.status(500).body(Map.of(
 						"ok", false,
 						"localAauRunning", false,
@@ -291,20 +336,26 @@ public class AauConfigController {
 					"localAauRunning", true
 			));
 		} catch (Exception e) {
+			readAndCleanupStartupLog(localAauStartupLog);
+			localAauStartupLog = null;
+			this.lastAauError = "Failed to start AAU/base.py: " + e.getMessage();
 			return ResponseEntity.status(500).body(Map.of(
 					"ok", false,
 					"localAauRunning", false,
-					"error", "Failed to start AAU/base.py: " + e.getMessage()
+					"error", this.lastAauError
 			));
 		}
 	}
 
 	@PostMapping(value = "/stop", produces = MediaType.APPLICATION_JSON_VALUE)
 	public synchronized ResponseEntity<Map<String, Object>> stopLocalAau() {
+		this.lastAauError = "";
 		if (localAauProcess != null && localAauProcess.isAlive()) {
 			localAauProcess.destroy();
-			localAauProcess = null;
 		}
+		localAauProcess = null;
+		readAndCleanupStartupLog(localAauStartupLog);
+		localAauStartupLog = null;
 		return ResponseEntity.ok(Map.of(
 				"ok", true,
 				"localAauRunning", false

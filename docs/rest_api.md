@@ -331,3 +331,39 @@ async function sendForgeNodeCommand(command) {
   console.log("Sensor reading:", sensorVal);
 })();
 ```
+
+---
+
+## Delegate Channel API (`/api/delegate/*`)
+
+For user-facing delegate clients (such as the `DelegateAndroid` / **FN Delegate** app), `UI/forge-node` exposes a dedicated, scoped channel isolated from admin endpoints. Clients authenticate using the `username` and SHA-256 `password` configured in the `DELEGATE` node's `<meta>` block in `AAU/script/working.fn`, so no MQTT certificates need to be deployed to mobile devices.
+
+| Method & Path | Auth | Description |
+| :--- | :--- | :--- |
+| `POST /api/delegate/login` | Public | Authenticates `{ "username", "password" }` (optional `nodeId` / `topic`) against `DELEGATE` nodes in `working.fn`. Returns a Bearer `token` and the delegate's `items` schema (`switch`, `sensor`, `control`). |
+| `GET /api/delegate/config` | Bearer token | Returns the authenticated delegate's current configuration and permitted `items` from `working.fn`. |
+| `GET /api/delegate/stream` | Bearer token or `?token=` | Server-Sent Events (`text/event-stream`) pushing real-time `telemetry` (`RD_...` values) for that delegate's topic, polling `TL_...` every `epoh` seconds while connected. |
+| `POST /api/delegate/read` | Bearer token | Triggers an immediate `TL_...` telemetry read on the delegate's topic. |
+| `POST /api/delegate/write` | Bearer token | Sends `{ "ref": "$<nodeIdx>$<varName>", "value": "<val>" }` as `RI_...` if `ref` is permitted in the delegate's `<writing>` block. |
+| `POST /api/delegate/logout` | Bearer token | Invalidates the delegate session token. |
+
+### Nginx Reverse Proxy Configuration for SSE (`/api/delegate/stream`)
+
+When `UI/forge-node` runs behind Nginx in Docker, disable response buffering on the SSE stream endpoint so real-time telemetry events are delivered immediately to `FN Delegate`:
+
+```nginx
+location /api/delegate/stream {
+    proxy_pass http://forge-node:10011;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 86400s;
+    chunked_transfer_encoding on;
+}
+```

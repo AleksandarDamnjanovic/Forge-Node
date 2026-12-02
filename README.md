@@ -13,7 +13,7 @@
   - The Shunt node can now support multiple bridges.
 
 ## Video tutorials
-- [Introduction and fast setup](https://youtu.be/HvorUbc178w)
+- [YouTube tutorials](https://www.youtube.com/playlist?list=PLGrycSvrOKWc)
 
 ## Intro
 

@@ -1,0 +1,18 @@
+[
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_switch_node.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_switch_node.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_delegate.png.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_delegate.png"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_control_node.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_control_node.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_sensor_node.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_sensor_node.xml"
+    }
+]
