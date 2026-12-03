@@ -1,0 +1,1009 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Forge Node — Spark Node Map</title>
+  <link rel="icon" type="image/png" href="Forge Node Studio Icon.png" />
+  <link rel="stylesheet" href="styles.css?v=4" />
+  <script src="/theme.js"></script>
+  <style>
+    body {
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-app);
+    }
+    .map-topbar {
+      min-height: 68px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 18px;
+      gap: 14px;
+      flex-wrap: wrap;
+      z-index: 20;
+    }
+    .map-stage {
+      position: relative;
+      flex: 1;
+      overflow: hidden;
+      background-color: #070b11;
+      background-image:
+        radial-gradient(circle at 50% 45%, rgba(240, 136, 62, 0.08) 0%, rgba(47, 129, 247, 0.06) 38%, transparent 70%),
+        linear-gradient(rgba(88, 166, 255, 0.05) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(88, 166, 255, 0.05) 1px, transparent 1px);
+      background-size: 100% 100%, 32px 32px, 32px 32px;
+      cursor: grab;
+    }
+    .map-stage:active {
+      cursor: grabbing;
+    }
+    #mapSvg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      user-select: none;
+    }
+    .node-card-svg {
+      cursor: grab;
+      transition: filter 0.15s ease;
+    }
+    .node-card-svg:active {
+      cursor: grabbing;
+    }
+    .node-card-svg:hover {
+      filter: drop-shadow(0 0 14px rgba(240, 136, 62, 0.55));
+    }
+    .spark-frame-pulse {
+      animation: sparkPulse 3.4s ease-in-out infinite;
+    }
+    @keyframes sparkPulse {
+      0%, 100% { stroke-opacity: 0.55; }
+      50% { stroke-opacity: 0.95; }
+    }
+    .edge-flow {
+      stroke-dasharray: 6 6;
+      animation: dashFlow 1.6s linear infinite;
+    }
+    .edge-internal-flow {
+      stroke-dasharray: 4 4;
+      animation: dashFlow 1.3s linear infinite;
+    }
+    .edge-remote-flow {
+      stroke-dasharray: 10 5 3 5;
+      animation: dashFlow 1.05s linear infinite;
+    }
+    .paused .edge-flow,
+    .paused .edge-internal-flow,
+    .paused .edge-remote-flow {
+      animation-play-state: paused;
+    }
+    @keyframes dashFlow {
+      from { stroke-dashoffset: 36; }
+      to { stroke-dashoffset: 0; }
+    }
+    .hud-tooltip {
+      position: fixed;
+      pointer-events: none;
+      z-index: 100;
+      min-width: 260px;
+      max-width: 380px;
+      background: rgba(13, 17, 23, 0.96);
+      border: 1px solid rgba(240, 136, 62, 0.6);
+      border-radius: 10px;
+      padding: 12px 14px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65), 0 0 20px rgba(240, 136, 62, 0.18);
+      backdrop-filter: blur(8px);
+      color: var(--text-main);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .hud-tooltip.hidden {
+      display: none;
+    }
+    .hud-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #f0f6fc;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      padding-bottom: 6px;
+      margin-bottom: 8px;
+    }
+    .hud-badge {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-weight: 700;
+      background: rgba(240, 136, 62, 0.18);
+      color: #f0883e;
+      border: 1px solid rgba(240, 136, 62, 0.45);
+    }
+    .hud-kv {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 4px 10px;
+      font-size: 11.5px;
+    }
+    .hud-k {
+      color: #8b949e;
+      font-weight: 600;
+    }
+    .hud-v {
+      color: #e6edf3;
+      font-family: var(--font-mono);
+      word-break: break-word;
+    }
+    .hud-section {
+      margin-top: 8px;
+      padding-top: 6px;
+      border-top: 1px dashed rgba(255, 255, 255, 0.12);
+      font-size: 11px;
+      color: #c9d1d9;
+    }
+    .map-legend {
+      position: absolute;
+      bottom: 14px;
+      left: 14px;
+      background: rgba(13, 17, 23, 0.88);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--text-muted);
+      backdrop-filter: blur(6px);
+      z-index: 10;
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .legend-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+    }
+  </style>
+</head>
+<body>
+  <header class="map-topbar">
+    <div class="brand">
+      <img src="Forge Node Studio Icon.png" alt="Forge Node" class="brand-logo-img" />
+      <div>
+        <h1 class="brand-title">Spark — Live Node Map</h1>
+        <span class="brand-subtitle" id="mapSubtitle">Scanning active script &amp; Spark topology…</span>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <a href="/script-editor/index.html" class="btn btn-secondary" style="text-decoration:none;">
+        <span>📝</span> Back to Studio
+      </a>
+      <a href="/index.html" class="btn btn-secondary" style="text-decoration:none;">
+        <span>🏠</span> Main Hub
+      </a>
+      <button type="button" class="btn btn-secondary" id="btnToggleAnim">⏸ Pause Flow</button>
+      <button type="button" class="btn btn-secondary" id="btnZoomOut">－</button>
+      <button type="button" class="btn btn-secondary" id="btnZoomReset">100%</button>
+      <button type="button" class="btn btn-secondary" id="btnZoomIn">＋</button>
+      <button type="button" class="btn btn-primary" id="btnRefreshMap">↻ Refresh</button>
+    </div>
+  </header>
+
+  <main class="map-stage" id="mapStage">
+    <svg id="mapSvg" viewBox="0 0 1400 920" preserveAspectRatio="xMidYMid meet"></svg>
+
+    <div class="map-legend">
+      <span class="legend-item"><span class="legend-dot" style="background:#f0883e;"></span>Spark Boundary</span>
+      <span class="legend-item"><span class="legend-dot" style="background:#3fb950;"></span>MASTER</span>
+      <span class="legend-item"><span class="legend-dot" style="background:#8b949e;"></span>SLAVE</span>
+      <span class="legend-item"><span class="legend-dot" style="background:#d29922;"></span>SHUNT</span>
+      <span class="legend-item"><span class="legend-dot" style="background:#58a6ff;"></span>BRIDGE</span>
+      <span class="legend-item"><span class="legend-dot" style="background:#a371f7;"></span>DELEGATE</span>
+      <span class="legend-item"><span class="legend-dot" style="background:#39c5cf;"></span>STREAM</span>
+      <span class="legend-item"><span class="legend-dot" style="background:#f85149;"></span>Remote Link</span>
+    </div>
+  </main>
+
+  <div class="hud-tooltip hidden" id="hudTooltip"></div>
+
+  <script src="parser.js?v=4"></script>
+  <script>
+    const svg = document.getElementById("mapSvg");
+    const stage = document.getElementById("mapStage");
+    const tooltip = document.getElementById("hudTooltip");
+    const subtitle = document.getElementById("mapSubtitle");
+    const btnToggleAnim = document.getElementById("btnToggleAnim");
+
+    let animPaused = false;
+    let viewBox = { x: 0, y: 0, w: 1400, h: 920 };
+    let isPanning = false;
+    let panStart = { x: 0, y: 0, vx: 0, vy: 0 };
+
+    let graphEntities = new Map();
+    let graphEdges = [];
+    let sparkFrame = null; // { rectEl, titleEl, localIds }
+    let draggedEntityId = null;
+    let dragOffset = { x: 0, y: 0 };
+    let physicsRafId = null;
+
+    const ROLE_COLORS = {
+      MASTER: "#3fb950",
+      SLAVE: "#8b949e",
+      SHUNT: "#d29922",
+      BRIDGE: "#58a6ff",
+      DELEGATE: "#a371f7",
+      STREAM: "#39c5cf",
+      REMOTE: "#f85149",
+      SPARK: "#f0883e",
+    };
+
+    function applyViewBox() {
+      svg.setAttribute("viewBox", `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`);
+    }
+
+    function clientToSvg(cx, cy) {
+      const rect = svg.getBoundingClientRect();
+      return {
+        x: viewBox.x + ((cx - rect.left) / rect.width) * viewBox.w,
+        y: viewBox.y + ((cy - rect.top) / rect.height) * viewBox.h,
+      };
+    }
+
+    stage.addEventListener("mousedown", (e) => {
+      if (e.target.closest(".node-card-svg")) return;
+      isPanning = true;
+      panStart = { x: e.clientX, y: e.clientY, vx: viewBox.x, vy: viewBox.y };
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      if (draggedEntityId) {
+        const ent = graphEntities.get(draggedEntityId);
+        if (ent) {
+          const pt = clientToSvg(e.clientX, e.clientY);
+          ent.x = pt.x - dragOffset.x;
+          ent.y = pt.y - dragOffset.y;
+          ent.vx = 0;
+          ent.vy = 0;
+        }
+        hideTooltip();
+        return;
+      }
+      if (isPanning) {
+        const rect = svg.getBoundingClientRect();
+        const dx = ((e.clientX - panStart.x) / rect.width) * viewBox.w;
+        const dy = ((e.clientY - panStart.y) / rect.height) * viewBox.h;
+        viewBox.x = panStart.vx - dx;
+        viewBox.y = panStart.vy - dy;
+        applyViewBox();
+      }
+      if (!tooltip.classList.contains("hidden")) {
+        positionTooltip(e.clientX, e.clientY);
+      }
+    });
+
+    window.addEventListener("mouseup", () => {
+      isPanning = false;
+      draggedEntityId = null;
+    });
+
+    stage.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const factor = e.deltaY > 0 ? 1.12 : 0.89;
+      zoomBy(factor);
+    }, { passive: false });
+
+    function zoomBy(factor) {
+      const cx = viewBox.x + viewBox.w / 2;
+      const cy = viewBox.y + viewBox.h / 2;
+      viewBox.w = Math.max(550, Math.min(2800, viewBox.w * factor));
+      viewBox.h = Math.max(360, Math.min(1800, viewBox.h * factor));
+      viewBox.x = cx - viewBox.w / 2;
+      viewBox.y = cy - viewBox.h / 2;
+      applyViewBox();
+    }
+
+    document.getElementById("btnZoomIn").addEventListener("click", () => zoomBy(0.85));
+    document.getElementById("btnZoomOut").addEventListener("click", () => zoomBy(1.18));
+    document.getElementById("btnZoomReset").addEventListener("click", () => {
+      viewBox = { x: 0, y: 0, w: 1400, h: 920 };
+      applyViewBox();
+    });
+
+    btnToggleAnim.addEventListener("click", () => {
+      animPaused = !animPaused;
+      stage.classList.toggle("paused", animPaused);
+      btnToggleAnim.textContent = animPaused ? "▶ Resume Flow" : "⏸ Pause Flow";
+      if (animPaused) svg.pauseAnimations();
+      else svg.unpauseAnimations();
+    });
+
+    function positionTooltip(mx, my) {
+      const pad = 16;
+      const rect = tooltip.getBoundingClientRect();
+      let left = mx + pad;
+      let top = my + pad;
+      if (left + rect.width > window.innerWidth - 10) left = mx - rect.width - pad;
+      if (top + rect.height > window.innerHeight - 10) top = my - rect.height - pad;
+      tooltip.style.left = `${Math.max(8, left)}px`;
+      tooltip.style.top = `${Math.max(8, top)}px`;
+    }
+
+    function showTooltip(html, e) {
+      if (draggedEntityId) return;
+      tooltip.innerHTML = html;
+      tooltip.classList.remove("hidden");
+      if (e) positionTooltip(e.clientX, e.clientY);
+    }
+
+    function hideTooltip() {
+      tooltip.classList.add("hidden");
+    }
+
+    function esc(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function svgEl(tag, attrs = {}) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        el.setAttribute(k, v);
+      }
+      return el;
+    }
+
+    function updateSparkBoundingBox() {
+      if (!sparkFrame || !sparkFrame.localIds.length) return;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const id of sparkFrame.localIds) {
+        const ent = graphEntities.get(id);
+        if (!ent) continue;
+        minX = Math.min(minX, ent.x - 82);
+        maxX = Math.max(maxX, ent.x + 82);
+        minY = Math.min(minY, ent.y - 38);
+        maxY = Math.max(maxY, ent.y + 38);
+      }
+      if (!isFinite(minX)) return;
+      const padX = 28;
+      const padTop = 44;
+      const padBottom = 24;
+      const rx = minX - padX;
+      const ry = minY - padTop;
+      const rw = (maxX - minX) + padX * 2;
+      const rh = (maxY - minY) + padTop + padBottom;
+      sparkFrame.rectEl.setAttribute("x", rx.toFixed(1));
+      sparkFrame.rectEl.setAttribute("y", ry.toFixed(1));
+      sparkFrame.rectEl.setAttribute("width", rw.toFixed(1));
+      sparkFrame.rectEl.setAttribute("height", rh.toFixed(1));
+      sparkFrame.titleEl.setAttribute("x", (rx + 16).toFixed(1));
+      sparkFrame.titleEl.setAttribute("y", (ry + 24).toFixed(1));
+    }
+
+    function startPhysicsLoop() {
+      if (physicsRafId) cancelAnimationFrame(physicsRafId);
+
+      function step() {
+        const springK = 0.048;
+        const anchorK = draggedEntityId ? 0.006 : 0.035;
+        const damping = 0.78;
+
+        for (const edge of graphEdges) {
+          const a = graphEntities.get(edge.fromId);
+          const b = graphEntities.get(edge.toId);
+          if (!a || !b) continue;
+
+          const restDx = b.restX - a.restX;
+          const restDy = b.restY - a.restY;
+          const curDx = b.x - a.x;
+          const curDy = b.y - a.y;
+
+          const fx = (curDx - restDx) * springK;
+          const fy = (curDy - restDy) * springK;
+
+          if (a.id !== draggedEntityId) {
+            a.vx += fx;
+            a.vy += fy;
+          }
+          if (b.id !== draggedEntityId) {
+            b.vx -= fx;
+            b.vy -= fy;
+          }
+        }
+
+        for (const ent of graphEntities.values()) {
+          if (ent.id === draggedEntityId) continue;
+          ent.vx += (ent.restX - ent.x) * anchorK;
+          ent.vy += (ent.restY - ent.y) * anchorK;
+          ent.vx *= damping;
+          ent.vy *= damping;
+          ent.x += ent.vx;
+          ent.y += ent.vy;
+        }
+
+        for (const ent of graphEntities.values()) {
+          if (ent.el) {
+            ent.el.setAttribute("transform", `translate(${ent.x.toFixed(2)}, ${ent.y.toFixed(2)})`);
+          }
+        }
+
+        updateSparkBoundingBox();
+
+        for (const edge of graphEdges) {
+          const a = graphEntities.get(edge.fromId);
+          const b = graphEntities.get(edge.toId);
+          if (!a || !b) continue;
+          const mx = (a.x + b.x) / 2;
+          const my = (a.y + b.y) / 2 - (edge.curveOffset ?? 20);
+          const d = `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} Q ${mx.toFixed(2)} ${my.toFixed(2)} ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
+          edge.pathEl.setAttribute("d", d);
+          if (edge.glowPathEl) edge.glowPathEl.setAttribute("d", d);
+          if (edge.labelEl) {
+            edge.labelEl.setAttribute("x", mx.toFixed(2));
+            edge.labelEl.setAttribute("y", (my - 6).toFixed(2));
+          }
+        }
+
+        physicsRafId = requestAnimationFrame(step);
+      }
+
+      physicsRafId = requestAnimationFrame(step);
+    }
+
+    async function fetchStateAndRender() {
+      if (draggedEntityId) return;
+      const [fnRes, aauRes, mqttRes, auRes, streamerRes] = await Promise.all([
+        fetch("/api/working-fn", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
+        fetch("/api/aau/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
+        fetch("/api/mqtt/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
+        fetch("/api/au/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
+        fetch("/api/streamer/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
+      ]);
+
+      let scriptText = fnRes && fnRes.content ? fnRes.content : "";
+      if (!scriptText.trim()) {
+        scriptText = localStorage.getItem("forge_node_studio_code_v1") || "";
+      }
+      const model = scriptText.trim() ? parseFnScript(scriptText) : { nodes: [] };
+      const nodes = model.nodes || [];
+
+      const sys = {
+        aauLocal: aauRes ? !aauRes.remoteAau : false,
+        aauRunning: aauRes ? Boolean(aauRes.localAauRunning) : false,
+        mqttLocal: mqttRes ? !mqttRes.remoteMqtt : false,
+        mqttRunning: mqttRes ? Boolean(mqttRes.localMqttRunning) : false,
+        mqttIp: mqttRes?.config?.ip || "remote",
+        mqttPort: mqttRes?.config?.port || 8883,
+        auLocal: auRes ? Boolean(auRes.exposeAu) : false,
+        auRunning: auRes ? Boolean(auRes.auRunning) : false,
+        auPort: auRes?.auPort || 10010,
+        streamerConnected: streamerRes ? Boolean(streamerRes.connected) : false,
+        streamerUrl: streamerRes?.streamerUrl || "",
+      };
+
+      const inSpark = ["UI"];
+      if (sys.aauLocal) inSpark.push("AAU");
+      if (sys.mqttLocal) inSpark.push("MQTT");
+      if (sys.auLocal) inSpark.push("AU");
+      subtitle.textContent = `Spark hosts [${inSpark.join(", ")}] · ${nodes.length} active node(s) · Drag any element to pull connected units`;
+
+      renderDiagram(nodes, sys);
+    }
+
+    function registerEntity(id, x, y, el) {
+      graphEntities.set(id, { id, x, y, vx: 0, vy: 0, restX: x, restY: y, el });
+      el.setAttribute("transform", `translate(${x}, ${y})`);
+      el.addEventListener("mousedown", (e) => {
+        e.stopPropagation();
+        draggedEntityId = id;
+        const pt = clientToSvg(e.clientX, e.clientY);
+        const ent = graphEntities.get(id);
+        dragOffset = { x: pt.x - ent.x, y: pt.y - ent.y };
+        hideTooltip();
+      });
+    }
+
+    function renderDiagram(nodes, sys) {
+      svg.innerHTML = "";
+      graphEntities.clear();
+      graphEdges = [];
+
+      const defs = svgEl("defs");
+      const glow = svgEl("filter", { id: "glowFilter", x: "-30%", y: "-30%", width: "160%", height: "160%" });
+      glow.appendChild(svgEl("feGaussianBlur", { stdDeviation: "4", result: "blur" }));
+      const merge = svgEl("feMerge");
+      merge.appendChild(svgEl("feMergeNode", { in: "blur" }));
+      merge.appendChild(svgEl("feMergeNode", { in: "SourceGraphic" }));
+      glow.appendChild(merge);
+      defs.appendChild(glow);
+      svg.appendChild(defs);
+
+      const frameLayer = svgEl("g", { id: "frameLayer" });
+      const edgesLayer = svgEl("g", { id: "edgesLayer" });
+      const nodesLayer = svgEl("g", { id: "nodesLayer" });
+      svg.appendChild(frameLayer);
+      svg.appendChild(edgesLayer);
+      svg.appendChild(nodesLayer);
+
+      // Core units: UI (always in Spark), AAU, AU, MQTT (inside Spark if local, outside if remote)
+      const localIds = ["unit-ui"];
+      if (sys.aauLocal) localIds.push("unit-aau");
+      if (sys.auLocal) localIds.push("unit-au");
+      if (sys.mqttLocal) localIds.push("unit-mqtt");
+
+      // Spark container frame (auto-tracks localIds in physics loop)
+      const frameRect = svgEl("rect", {
+        rx: "20",
+        fill: "rgba(240, 136, 62, 0.05)",
+        stroke: "#f0883e",
+        "stroke-width": "2.2",
+        "stroke-dasharray": "10 5",
+        class: "spark-frame-pulse",
+      });
+      const frameTitle = svgEl("text", {
+        fill: "#f0883e",
+        "font-size": "15",
+        "font-weight": "800",
+        "letter-spacing": "1.6",
+      });
+      frameTitle.textContent = "🔥 Spark";
+      frameRect.addEventListener("mouseenter", (e) => {
+        showTooltip(`
+          <div class="hud-title">
+            <span>🔥 Spark</span>
+            <span class="hud-badge">CORE</span>
+          </div>
+          <div class="hud-kv">
+            <span class="hud-k">UI:</span><span class="hud-v" style="color:#3fb950;">Inside Spark</span>
+            <span class="hud-k">AAU:</span><span class="hud-v">${sys.aauLocal ? "Inside Spark" : "Remote Unit"}</span>
+            <span class="hud-k">MQTT:</span><span class="hud-v">${sys.mqttLocal ? "Inside Spark" : "Remote Unit"}</span>
+            <span class="hud-k">AU:</span><span class="hud-v">${sys.auLocal ? "Inside Spark" : "Remote / Disabled"}</span>
+          </div>
+        `, e);
+      });
+      frameRect.addEventListener("mouseleave", hideTooltip);
+      frameLayer.appendChild(frameRect);
+      frameLayer.appendChild(frameTitle);
+      sparkFrame = { rectEl: frameRect, titleEl: frameTitle, localIds };
+
+      // Positions for UI, AAU, AU, MQTT
+      const unitDefs = [
+        {
+          id: "unit-ui",
+          x: 700, y: 185,
+          title: "UI",
+          sub: "Dashboard & Studio",
+          tag: "IN SPARK",
+          color: "#f0883e",
+          ok: true,
+          remote: false,
+          info: "Forge Node Web UI, Script Studio, and Delegate Gateway running inside Spark.",
+        },
+        {
+          id: "unit-aau",
+          x: sys.aauLocal ? 540 : 270,
+          y: sys.aauLocal ? 305 : 220,
+          title: "AAU",
+          sub: sys.aauLocal ? (sys.aauRunning ? "Local · Running" : "Local · Stopped") : "Remote Host",
+          tag: sys.aauLocal ? "IN SPARK" : "REMOTE UNIT",
+          color: sys.aauLocal ? (sys.aauRunning ? "#3fb950" : "#d29922") : ROLE_COLORS.REMOTE,
+          ok: sys.aauRunning,
+          remote: !sys.aauLocal,
+          info: sys.aauLocal
+            ? `Auxiliary Automation Unit inside Spark (${sys.aauRunning ? "Running" : "Stopped"}).`
+            : "Auxiliary Automation Unit running as a Remote Unit outside Spark.",
+        },
+        {
+          id: "unit-au",
+          x: sys.auLocal ? 860 : 1130,
+          y: sys.auLocal ? 305 : 220,
+          title: "AU",
+          sub: sys.auLocal ? (sys.auRunning ? `Local :${sys.auPort}` : "Local · Stopped") : "Remote / Disabled",
+          tag: sys.auLocal ? "IN SPARK" : "REMOTE UNIT",
+          color: sys.auLocal ? (sys.auRunning ? "#3fb950" : "#d29922") : ROLE_COLORS.REMOTE,
+          ok: sys.auRunning,
+          remote: !sys.auLocal,
+          info: sys.auLocal
+            ? `Administrative Unit inside Spark (port ${sys.auPort}, ${sys.auRunning ? "Serving" : "Stopped"}).`
+            : "Administrative Unit operating externally or disabled outside Spark.",
+        },
+        {
+          id: "unit-mqtt",
+          x: 700,
+          y: sys.mqttLocal ? 430 : 510,
+          title: "MQTT Broker",
+          sub: sys.mqttLocal ? (sys.mqttRunning ? "Local · Running" : "Local · Stopped") : `${sys.mqttIp}:${sys.mqttPort}`,
+          tag: sys.mqttLocal ? "IN SPARK" : "REMOTE UNIT",
+          color: sys.mqttLocal ? (sys.mqttRunning ? "#3fb950" : "#d29922") : ROLE_COLORS.REMOTE,
+          ok: sys.mqttRunning,
+          remote: !sys.mqttLocal,
+          info: sys.mqttLocal
+            ? `Local Mosquitto TLS broker inside Spark (${sys.mqttRunning ? "Running" : "Stopped"}).`
+            : `Remote MQTT broker at ${sys.mqttIp}:${sys.mqttPort}.`,
+        },
+      ];
+
+      const hasStreamNodes = sys.streamerConnected || nodes.some((n) => n.type === "STREAM");
+      if (hasStreamNodes) {
+        unitDefs.push({
+          id: "unit-streamer",
+          x: 1130,
+          y: 440,
+          title: "fn-streamer",
+          sub: sys.streamerConnected ? "Connected (TLS)" : "Disconnected",
+          tag: sys.streamerConnected ? "STREAM SERVER" : "STANDBY",
+          color: sys.streamerConnected ? "#39c5cf" : "#6e7681",
+          ok: sys.streamerConnected,
+          remote: true,
+          info: sys.streamerConnected
+            ? `External fn-streamer connected at ${sys.streamerUrl} (CA & broker certs synced).`
+            : "External UI/fn-streamer container (not yet connected).",
+        });
+      }
+
+      unitDefs.forEach((u) => {
+        const el = drawSystemUnitCard(nodesLayer, u);
+        registerEntity(u.id, u.x, u.y, el);
+      });
+
+      // Internal Spark & Remote Unit connections:
+      // UI <-> AAU, UI <-> AU, AAU <-> MQTT, AU <-> MQTT
+      drawAnimatedEdge(edgesLayer, "unit-ui", "unit-aau", !sys.aauLocal ? ROLE_COLORS.REMOTE : "#f0883e", "edge-ui-aau", false, !sys.aauLocal, !sys.aauLocal ? "REMOTE AAU" : "UI ↔ AAU", 2.2, 16);
+      drawAnimatedEdge(edgesLayer, "unit-ui", "unit-au", !sys.auLocal ? ROLE_COLORS.REMOTE : "#f0883e", "edge-ui-au", false, !sys.auLocal, !sys.auLocal ? "REMOTE AU" : "UI ↔ AU", 2.2, 16);
+      drawAnimatedEdge(edgesLayer, "unit-aau", "unit-mqtt", (!sys.aauLocal || !sys.mqttLocal) ? ROLE_COLORS.REMOTE : "#3fb950", "edge-aau-mqtt", false, (!sys.aauLocal || !sys.mqttLocal), (!sys.aauLocal || !sys.mqttLocal) ? "REMOTE MQTT" : "AAU ↔ MQTT", 2.0, 18);
+      drawAnimatedEdge(edgesLayer, "unit-au", "unit-mqtt", (!sys.auLocal || !sys.mqttLocal) ? ROLE_COLORS.REMOTE : "#3fb950", "edge-au-mqtt", false, (!sys.auLocal || !sys.mqttLocal), (!sys.auLocal || !sys.mqttLocal) ? "REMOTE MQTT" : "AU ↔ MQTT", 2.0, 18);
+
+      if (hasStreamNodes) {
+        drawAnimatedEdge(edgesLayer, "unit-ui", "unit-streamer", "#39c5cf", "edge-ui-streamer", false, true, "TLS STREAMER", 2.4, 24);
+      }
+
+      // Script nodes layout below MQTT
+      const mqttPos = graphEntities.get("unit-mqtt");
+      const topLevel = nodes.filter((n) =>
+        n.type === "MASTER" ||
+        n.type === "SHUNT" ||
+        n.type === "DELEGATE" ||
+        n.type === "STREAM" ||
+        (n.type === "BRIDGE" && (n.meta?.master === null || n.meta?.master === undefined))
+      );
+      const childBridges = nodes.filter((n) => n.type === "BRIDGE" && n.meta?.master !== null && n.meta?.master !== undefined);
+      const slaves = nodes.filter((n) => n.type === "SLAVE");
+
+      const nodePos = {};
+      const startAngle = 0.22;
+      const endAngle = Math.PI - 0.22;
+      topLevel.forEach((n, idx) => {
+        const t = topLevel.length === 1 ? 0.5 : idx / (topLevel.length - 1);
+        const angle = startAngle + t * (endAngle - startAngle);
+        nodePos[n.index] = {
+          x: mqttPos.x + Math.cos(angle) * 480 * (idx % 2 === 0 ? 1 : 0.88),
+          y: mqttPos.y + Math.sin(angle) * 235 + 40,
+        };
+      });
+
+      childBridges.forEach((b, idx) => {
+        const parent = nodePos[b.meta.master] || { x: mqttPos.x - 200, y: mqttPos.y + 220 };
+        nodePos[b.index] = {
+          x: parent.x + (idx % 2 === 0 ? -130 : 130),
+          y: parent.y + 115,
+        };
+      });
+
+      const slavesByParent = new Map();
+      slaves.forEach((s) => {
+        const pid = s.meta?.master ?? -1;
+        if (!slavesByParent.has(pid)) slavesByParent.set(pid, []);
+        slavesByParent.get(pid).push(s);
+      });
+      slavesByParent.forEach((list, pid) => {
+        const parent = nodePos[pid] || { x: mqttPos.x, y: mqttPos.y + 240 };
+        list.forEach((s, i) => {
+          const offset = (i - (list.length - 1) / 2) * 145;
+          nodePos[s.index] = {
+            x: parent.x + offset,
+            y: parent.y + 115,
+          };
+        });
+      });
+
+      nodes.forEach((n) => {
+        const p = nodePos[n.index];
+        if (!p) return;
+        const el = drawScriptNodeCard(nodesLayer, n);
+        registerEntity(`node-${n.index}`, p.x, p.y, el);
+      });
+
+      // Connect MASTER / SHUNT / DELEGATE / BRIDGE directly to MQTT!
+      nodes.forEach((n) => {
+        const nid = `node-${n.index}`;
+        if (!graphEntities.has(nid)) return;
+        const color = ROLE_COLORS[n.type] || "#58a6ff";
+
+        if (n.type === "MASTER" || n.type === "SHUNT" || (n.type === "BRIDGE" && (n.meta?.master === null || n.meta?.master === undefined))) {
+          drawAnimatedEdge(edgesLayer, nid, "unit-mqtt", color, `edge-n-${n.index}`, false, false, "", 2.6, 20);
+        } else if (n.type === "DELEGATE") {
+          drawAnimatedEdge(edgesLayer, nid, "unit-mqtt", color, `edge-n-${n.index}`, false, false, "", 2.5, 20);
+          const refs = new Set();
+          (n.delegateReading || []).forEach((r) => {
+            const m = String(r).match(/^\$([0-9]+)\$/);
+            if (m) refs.add(parseInt(m[1], 10));
+          });
+          (n.delegateWriting || []).forEach((w) => {
+            const m = String(w.ref || "").match(/^\$([0-9]+)\$/);
+            if (m) refs.add(parseInt(m[1], 10));
+          });
+          refs.forEach((tid) => {
+            if (graphEntities.has(`node-${tid}`)) {
+              drawAnimatedEdge(edgesLayer, nid, `node-${tid}`, "rgba(163, 113, 247, 0.45)", `edge-del-${n.index}-${tid}`, true, false, "", 4.0, 14);
+            }
+          });
+        } else if (n.type === "STREAM") {
+          const stTarget = graphEntities.has("unit-streamer") ? "unit-streamer" : "unit-ui";
+          drawAnimatedEdge(edgesLayer, nid, stTarget, color, `edge-st-${n.index}`, false, false, "", 2.4, 20);
+        } else if ((n.type === "BRIDGE" || n.type === "SLAVE") && n.meta?.master != null) {
+          const pid = `node-${n.meta.master}`;
+          if (graphEntities.has(pid)) {
+            drawAnimatedEdge(edgesLayer, nid, pid, color, `edge-child-${n.index}`, false, false, "", 2.6, 16);
+          }
+        }
+      });
+
+      updateSparkBoundingBox();
+      startPhysicsLoop();
+    }
+
+    function drawAnimatedEdge(layer, fromId, toId, color, id, dashed, isRemoteSpecial, labelText, durSec, curveOffset = 20) {
+      const a = graphEntities.get(fromId);
+      const b = graphEntities.get(toId);
+      if (!a || !b) return;
+
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2 - curveOffset;
+      const d = `M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`;
+
+      let glowPathEl = null;
+      if (isRemoteSpecial) {
+        glowPathEl = svgEl("path", {
+          d,
+          fill: "none",
+          stroke: color,
+          "stroke-width": "7",
+          "stroke-opacity": "0.18",
+        });
+        layer.appendChild(glowPathEl);
+      }
+
+      const pathEl = svgEl("path", {
+        id,
+        d,
+        fill: "none",
+        stroke: color,
+        "stroke-width": isRemoteSpecial ? "2.8" : (dashed ? "1.6" : "2.1"),
+        "stroke-opacity": isRemoteSpecial ? "0.95" : (dashed ? "0.6" : "0.78"),
+        class: isRemoteSpecial ? "edge-remote-flow" : (labelText ? "edge-internal-flow" : "edge-flow"),
+      });
+      layer.appendChild(pathEl);
+
+      let labelEl = null;
+      if (labelText) {
+        labelEl = svgEl("text", {
+          x: mx,
+          y: my - 6,
+          "text-anchor": "middle",
+          fill: color,
+          "font-size": isRemoteSpecial ? "9.5" : "8.5",
+          "font-weight": "700",
+          "font-family": "monospace",
+          "letter-spacing": "0.6",
+        });
+        labelEl.textContent = labelText;
+        layer.appendChild(labelEl);
+      }
+
+      if (!dashed) {
+        const dot = svgEl("circle", {
+          r: isRemoteSpecial ? "4.6" : "3.4",
+          fill: color,
+          filter: "url(#glowFilter)",
+        });
+        const anim = svgEl("animateMotion", { dur: `${durSec}s`, repeatCount: "indefinite" });
+        anim.appendChild(svgEl("mpath", { href: `#${id}` }));
+        dot.appendChild(anim);
+        layer.appendChild(dot);
+      }
+
+      graphEdges.push({ id, fromId, toId, pathEl, glowPathEl, labelEl, dashed, isRemoteSpecial, curveOffset });
+    }
+
+    function drawSystemUnitCard(layer, u) {
+      const g = svgEl("g", { class: "node-card-svg" });
+      const w = 152;
+      const h = 64;
+      g.appendChild(svgEl("rect", {
+        x: -w / 2, y: -h / 2, width: w, height: h, rx: "12",
+        fill: u.remote ? "#161b22" : "#0e1520",
+        stroke: u.color,
+        "stroke-width": u.remote ? "2" : "1.8",
+        "stroke-dasharray": u.remote ? "6 3" : "none",
+      }));
+
+      const tag = svgEl("text", {
+        x: 0, y: -13,
+        "text-anchor": "middle",
+        fill: u.color,
+        "font-size": "9",
+        "font-weight": "800",
+        "font-family": "monospace",
+      });
+      tag.textContent = u.tag;
+      g.appendChild(tag);
+
+      const title = svgEl("text", {
+        x: 0, y: 4,
+        "text-anchor": "middle",
+        fill: "#f0f6fc",
+        "font-size": "13",
+        "font-weight": "700",
+      });
+      title.textContent = u.title;
+      g.appendChild(title);
+
+      const sub = svgEl("text", {
+        x: 0, y: 20,
+        "text-anchor": "middle",
+        fill: "#8b949e",
+        "font-size": "10",
+        "font-family": "monospace",
+      });
+      sub.textContent = u.sub;
+      g.appendChild(sub);
+
+      g.addEventListener("mouseenter", (e) => {
+        showTooltip(`
+          <div class="hud-title">
+            <span>${esc(u.title)}</span>
+            <span class="hud-badge" style="color:${u.color};border-color:${u.color};">${esc(u.tag)}</span>
+          </div>
+          <div style="font-size:12px;color:#c9d1d9;">${esc(u.info)}</div>
+        `, e);
+      });
+      g.addEventListener("mouseleave", hideTooltip);
+      layer.appendChild(g);
+      return g;
+    }
+
+    function drawScriptNodeCard(layer, n) {
+      const g = svgEl("g", { class: "node-card-svg" });
+      const color = ROLE_COLORS[n.type] || "#58a6ff";
+      const w = 164;
+      const h = 72;
+
+      g.appendChild(svgEl("rect", {
+        x: -w / 2, y: -h / 2, width: w, height: h, rx: "12",
+        fill: "#11161f",
+        stroke: color,
+        "stroke-width": "1.8",
+      }));
+
+      g.appendChild(svgEl("rect", {
+        x: -w / 2 + 10, y: -h / 2 + 8, width: 72, height: 16, rx: "8",
+        fill: color, "fill-opacity": "0.18",
+      }));
+      const typeTxt = svgEl("text", {
+        x: -w / 2 + 46, y: -h / 2 + 19,
+        "text-anchor": "middle",
+        fill: color,
+        "font-size": "9.5",
+        "font-weight": "800",
+        "font-family": "monospace",
+      });
+      typeTxt.textContent = n.type;
+      g.appendChild(typeTxt);
+
+      const idTxt = svgEl("text", {
+        x: w / 2 - 10, y: -h / 2 + 19,
+        "text-anchor": "end",
+        fill: "#8b949e",
+        "font-size": "10.5",
+        "font-family": "monospace",
+      });
+      idTxt.textContent = `#${n.index}`;
+      g.appendChild(idTxt);
+
+      const nameTxt = svgEl("text", {
+        x: 0, y: 6,
+        "text-anchor": "middle",
+        fill: "#f0f6fc",
+        "font-size": "12.5",
+        "font-weight": "700",
+      });
+      nameTxt.textContent = n.name.length > 20 ? n.name.slice(0, 19) + "…" : n.name;
+      g.appendChild(nameTxt);
+
+      const topicTxt = svgEl("text", {
+        x: 0, y: 23,
+        "text-anchor": "middle",
+        fill: "#8b949e",
+        "font-size": "10.5",
+        "font-family": "monospace",
+      });
+      topicTxt.textContent = `topic: ${n.topic}`;
+      g.appendChild(topicTxt);
+
+      g.addEventListener("mouseenter", (e) => {
+        showTooltip(buildNodeTooltipHtml(n), e);
+      });
+      g.addEventListener("mouseleave", hideTooltip);
+      layer.appendChild(g);
+      return g;
+    }
+
+    function buildNodeTooltipHtml(n) {
+      const color = ROLE_COLORS[n.type] || "#58a6ff";
+      let extra = "";
+
+      if (n.type === "DELEGATE") {
+        const reads = (n.delegateReading || []).join(", ") || "none";
+        const writes = (n.delegateWriting || []).map((w) => `${w.type} ${w.ref}`).join(", ") || "none";
+        extra = `
+          <div class="hud-section">
+            <div><strong>epoh:</strong> ${esc(n.meta?.epoh ?? 3)}s · <strong>user:</strong> ${esc(n.meta?.username || "(unset)")}</div>
+            <div><strong>&lt;reading&gt;:</strong> <code>${esc(reads)}</code></div>
+            <div><strong>&lt;writing&gt;:</strong> <code>${esc(writes)}</code></div>
+          </div>
+        `;
+      } else if (n.type === "STREAM") {
+        const ctrls = (n.meta?.streamControls || []).map((c) => `${c.varName} (${c.mode} ${c.extension})`).join(", ") || "none";
+        extra = `
+          <div class="hud-section">
+            <div><strong>stream user:</strong> ${esc(n.meta?.streamUser || "(unset)")}</div>
+            <div><strong>controls:</strong> <code>${esc(ctrls)}</code></div>
+          </div>
+        `;
+      } else {
+        const metaParts = [];
+        if (n.meta?.master !== null && n.meta?.master !== undefined) metaParts.push(`master=#${n.meta.master}`);
+        else if (n.type === "BRIDGE") metaParts.push("Bridge Superior (direct MQTT)");
+        if (n.meta?.slaves?.length) metaParts.push(`slaves=[${n.meta.slaves.join(", ")}]`);
+        extra = `
+          <div class="hud-section">
+            ${metaParts.length ? `<div><strong>meta:</strong> ${esc(metaParts.join(" · "))}</div>` : ""}
+            <div><strong>variables:</strong> ${(n.variables || []).length} · <strong>sensors:</strong> ${(n.sensors || []).length} · <strong>elements:</strong> ${(n.elements || []).length} · <strong>programs:</strong> ${(n.programs || []).length}</div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="hud-title">
+          <span>#${esc(n.index)} ${esc(n.name)}</span>
+          <span class="hud-badge" style="color:${color};border-color:${color};">${esc(n.type)}</span>
+        </div>
+        <div class="hud-kv">
+          <span class="hud-k">Topic:</span><span class="hud-v">${esc(n.topic)}</span>
+          <span class="hud-k">Link:</span><span class="hud-v">${n.meta?.master != null ? `Node #${esc(n.meta.master)}` : (n.type === "STREAM" ? "fn-streamer" : "MQTT Broker")}</span>
+        </div>
+        ${extra}
+      `;
+    }
+
+    document.getElementById("btnRefreshMap").addEventListener("click", fetchStateAndRender);
+    fetchStateAndRender();
+    setInterval(fetchStateAndRender, 4000);
+  </script>
+</body>
+</html>

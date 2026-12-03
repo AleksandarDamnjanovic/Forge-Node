@@ -631,8 +631,19 @@ print(json.dumps({
                         .body(Map.of("ok", false, "error", "Timed out while applying live changes to AAU"));
             }
 
-            int lastBrace = out.lastIndexOf('{');
-            String jsonLine = lastBrace != -1 ? out.substring(lastBrace) : out;
+            String jsonLine = null;
+            String[] lines = out.split("\\R");
+            for (int i = lines.length - 1; i >= 0; i--) {
+                String trimmed = lines[i].trim();
+                if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+                    jsonLine = trimmed;
+                    break;
+                }
+            }
+            if (jsonLine == null) {
+                return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                        .body(Map.of("ok", false, "error", "Invalid response from AAU live sync helper: " + out));
+            }
             @SuppressWarnings("unchecked")
             Map<String, Object> parsed = new tools.jackson.databind.ObjectMapper().readValue(jsonLine, LinkedHashMap.class);
             return ResponseEntity.ok(parsed);

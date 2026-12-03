@@ -44,15 +44,17 @@ body {
 
 /* Top Navigation Bar */
 .topbar {
-  height: 54px;
+  min-height: 74px;
+  height: auto;
   background-color: var(--bg-panel);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
+  padding: 10px 18px;
   flex-shrink: 0;
-  gap: 16px;
+  gap: 14px;
+  flex-wrap: wrap;
 }
 
 .brand {
@@ -132,6 +134,7 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* Buttons & Inputs */

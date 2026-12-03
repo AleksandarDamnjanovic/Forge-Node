@@ -512,6 +512,105 @@
         </div>
       </article>
 
+      <!-- ARCHITECTURE & NODE DIAGRAMS -->
+      <section id="diagrams" style="margin-top: 64px;">
+        <div class="text-card reveal-left" style="margin-bottom: 28px;">
+          <div class="card-index">
+            <span class="index-num">07</span>
+            <span class="index-label">Topology &amp; Node Internals</span>
+          </div>
+          <p class="presentation-paragraph">
+            Explore how <strong>Spark</strong>, <strong>Master</strong>, <strong>Shunt</strong>, <strong>Bridge</strong>, and <strong>Slave</strong> nodes connect across local and remote networks, as well as how internal node slots, instructions, and reports interact with the AAU engine.
+          </p>
+        </div>
+
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px;">
+          <div class="image-card reveal-left">
+            <div class="card-badge">TOPOLOGY // MASTER NETWORK</div>
+            <div class="image-wrapper">
+              <img src="./static_page_resources/base_node_topology/master-network.jpg" alt="Connections between Spark and master nodes" loading="lazy">
+            </div>
+            <div class="image-footer-bar">
+              <span class="mono-tag">Spark ↔ Master</span>
+              <span class="status-indicator">Direct Encrypted MQTT</span>
+            </div>
+            <p class="presentation-paragraph" style="padding: 14px 18px 18px; margin: 0; font-size: 0.92rem;">
+              <strong>Connections between Spark and Master Nodes:</strong> Each <code>MASTER</code> node connects directly to the Spark MQTT broker on its own topic, receiving instructions and reporting sensor/element states.
+            </p>
+          </div>
+
+          <div class="image-card reveal-right">
+            <div class="card-badge badge-orange">TOPOLOGY // SINGLE BRIDGE</div>
+            <div class="image-wrapper">
+              <img src="./static_page_resources/base_node_topology/shunt-single-bridge.jpg" alt="Spark shunt bridge slave topology" loading="lazy">
+            </div>
+            <div class="image-footer-bar">
+              <span class="mono-tag">Spark ↔ Shunt ↔ Bridge</span>
+              <span class="status-indicator orange">Subnetwork Link</span>
+            </div>
+            <p class="presentation-paragraph" style="padding: 14px 18px 18px; margin: 0; font-size: 0.92rem;">
+              <strong>Spark–Shunt–Bridge–Slave Topology:</strong> A <code>SHUNT</code> node bridges Spark's MQTT channel to a remote <code>BRIDGE</code> node, which distributes instructions to its local <code>SLAVE</code> nodes and aggregates their confirmations.
+            </p>
+          </div>
+
+          <div class="image-card reveal-left">
+            <div class="card-badge">TOPOLOGY // MULTI-BRIDGE</div>
+            <div class="image-wrapper">
+              <img src="./static_page_resources/base_node_topology/shunt-multi-bridge.jpg" alt="Multi-bridge topology" loading="lazy">
+            </div>
+            <div class="image-footer-bar">
+              <span class="mono-tag">1 Shunt → N Bridges</span>
+              <span class="status-indicator">Scaled Subnetworks</span>
+            </div>
+            <p class="presentation-paragraph" style="padding: 14px 18px 18px; margin: 0; font-size: 0.92rem;">
+              <strong>Multi-Bridge Topology:</strong> A single <code>SHUNT</code> node can coordinate multiple <code>BRIDGE</code> subnetworks simultaneously, routing messages to each bridge and its attached slaves.
+            </p>
+          </div>
+
+          <div class="image-card reveal-right">
+            <div class="card-badge badge-orange">TOPOLOGY // BRIDGE SUPERIOR</div>
+            <div class="image-wrapper">
+              <img src="./static_page_resources/base_node_topology/bridge-superior.jpg" alt="Bridge superior topology" loading="lazy">
+            </div>
+            <div class="image-footer-bar">
+              <span class="mono-tag">master = null</span>
+              <span class="status-indicator orange">Direct Remote MQTT</span>
+            </div>
+            <p class="presentation-paragraph" style="padding: 14px 18px 18px; margin: 0; font-size: 0.92rem;">
+              <strong>Bridge Superior Topology:</strong> When a remote group has direct internet/MQTT access, setting <code>master = null</code> lets the <code>BRIDGE</code> connect directly to Spark without needing a <code>SHUNT</code>.
+            </p>
+          </div>
+
+          <div class="image-card reveal-left">
+            <div class="card-badge">INTERNALS // NODE STRUCTURE</div>
+            <div class="image-wrapper">
+              <img src="./static_page_resources/base_node_topology/node-internals.jpg" alt="Node internals diagram" loading="lazy">
+            </div>
+            <div class="image-footer-bar">
+              <span class="mono-tag">Switches · Triggers · Sensors</span>
+              <span class="status-indicator">Hardware Abstraction</span>
+            </div>
+            <p class="presentation-paragraph" style="padding: 14px 18px 18px; margin: 0; font-size: 0.92rem;">
+              <strong>Node Internals:</strong> Physical pins and peripherals are mapped once into high-level indexed slots (switches, triggers, lists, sensors, and signals) controlled purely by the <code>.fn</code> script.
+            </p>
+          </div>
+
+          <div class="image-card reveal-right">
+            <div class="card-badge badge-orange">INTERNALS // AAU RELATION</div>
+            <div class="image-wrapper">
+              <img src="./static_page_resources/base_node_topology/instructions-report.jpg" alt="Node internals and AAU relation" loading="lazy">
+            </div>
+            <div class="image-footer-bar">
+              <span class="mono-tag">I_ / Q_ / Ci_</span>
+              <span class="status-indicator orange">Real-Time Sync</span>
+            </div>
+            <p class="presentation-paragraph" style="padding: 14px 18px 18px; margin: 0; font-size: 0.92rem;">
+              <strong>Node Internals and AAU Relation:</strong> Shows how AAU dispatches instructions (<code>I_</code>) and queries (<code>Q_</code>) to node slots, and how nodes report confirmations and sensor updates (<code>Ci_</code>) back to AAU.
+            </p>
+          </div>
+        </div>
+      </section>
+
     </div>
 
   </main>

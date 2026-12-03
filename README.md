@@ -36,6 +36,8 @@ Navigate into project root directory and use docker to create image with command
 - [AU](./docs/au.md)
 - [Split system and wrappers](./docs/split_system_and_wrappers.md)
 - [REST API](./docs/rest_api.md)
+- [Base nodes topology](./docs/base_node_topology_diagrams.md)
+- [Base node internals diagrams](./docs/node_internals_diagrams.md)
 
 ## Supported configurations
 

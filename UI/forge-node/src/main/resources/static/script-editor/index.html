@@ -29,8 +29,8 @@
       <a href="/index.html" class="btn btn-secondary" style="text-decoration:none;" title="Return to Main Hub">
         <span>🏠</span> Main Hub
       </a>
-      <a href="../mqtt-monitor/index.html" class="btn btn-secondary" style="text-decoration:none;" title="Switch to Real-Time MQTT Monitor">
-        <span>📡</span> MQTT Monitor
+      <a href="/script-editor/node-map.html" class="btn btn-secondary" style="text-decoration:none;" title="Open Animated Node Map">
+        <span>🕸️</span> Node Map
       </a>
       <input type="file" id="fileInput" accept=".fn" hidden />
       <button class="btn btn-secondary" id="btnNewScript" title="Start a fresh .fn script">
@@ -53,9 +53,6 @@
       </button>
       <button class="btn btn-primary" id="btnDownloadFile" title="Download script.fn file">
         <span>⬇</span> Download .fn
-      </button>
-      <button type="button" class="btn btn-secondary" onclick="fetch('/api/auth/logout',{method:'POST'}).finally(()=>location.href='/login.html')" title="Sign out">
-        Sign Out
       </button>
     </div>
   </header>
