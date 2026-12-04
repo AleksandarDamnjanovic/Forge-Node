@@ -34,6 +34,7 @@ RUN apk update && apk add --no-cache \
     openssl \
     bash \
     procps \
+    tini \
     && pip3 install --no-cache-dir --break-system-packages "paho-mqtt<2.0.0" \
     && rm -rf /var/cache/apk/*
 
@@ -62,7 +63,7 @@ SERVICE="$2"
 if [ "$SERVICE" = "mosquitto" ] || [ "$SERVICE" = "mosquitto.service" ]; then
     case "$ACTION" in
         is-active)
-            if pgrep -x mosquitto >/dev/null 2>&1; then
+            if ps -eo comm,stat | awk '$1=="mosquitto" && $2 !~ /^Z/ {found=1} END {exit !found}'; then
                 echo "active"
                 exit 0
             else
@@ -183,4 +184,4 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 # Expose Nginx port (10011)
 
-ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]

@@ -71,12 +71,33 @@ public class MqttBridgeController {
 	private final ExecutorService sseExecutor = Executors.newCachedThreadPool();
 	private Process bridgeProcess;
 	private volatile int activeBridgePort = DEFAULT_BRIDGE_PORT;
+	private final AauConfigController aauConfigController;
+	private final AuConfigController auConfigController;
+	private final InstanceConfigController instanceConfigController;
 
 	public MqttBridgeController(
-			@Value("${expose-mqtt:true}") String exposeMqttValue
+			@Value("${expose-mqtt:true}") String exposeMqttValue,
+			@org.springframework.beans.factory.annotation.Autowired(required = false) @org.springframework.context.annotation.Lazy AauConfigController aauConfigController,
+			@org.springframework.beans.factory.annotation.Autowired(required = false) @org.springframework.context.annotation.Lazy AuConfigController auConfigController,
+			@org.springframework.beans.factory.annotation.Autowired(required = false) @org.springframework.context.annotation.Lazy InstanceConfigController instanceConfigController
 	) {
 		String em = exposeMqttValue == null ? "true" : exposeMqttValue.trim();
 		this.exposeMqtt = "true".equalsIgnoreCase(em) || "1".equals(em) || "yes".equals(em);
+		this.aauConfigController = aauConfigController;
+		this.auConfigController = auConfigController;
+		this.instanceConfigController = instanceConfigController;
+	}
+
+	private void mirrorToFullConfiguration() {
+		if (instanceConfigController == null) {
+			return;
+		}
+		try {
+			if (Files.exists(resolveFullConfigDir().resolve("full-configuration.conf"))) {
+				instanceConfigController.saveFullConfiguration(null);
+			}
+		} catch (Exception ignored) {
+		}
 	}
 
 	@PostConstruct
@@ -728,6 +749,14 @@ public class MqttBridgeController {
 				runCommandWithTimeout(List.of("pkill", "-x", "mosquitto"), rootDir);
 			} catch (Exception ignored) {
 			}
+			try {
+				runCommandWithTimeout(List.of("pkill", "-f", "/usr/sbin/mosquitto"), rootDir);
+			} catch (Exception ignored) {
+			}
+			try {
+				runCommandWithTimeout(List.of("killall", "mosquitto"), rootDir);
+			} catch (Exception ignored) {
+			}
 			for (int i = 0; i < 20 && isMosquittoServiceActive(); i++) {
 				try {
 					Thread.sleep(100);
@@ -739,8 +768,22 @@ public class MqttBridgeController {
 			if (isMosquittoServiceActive()) {
 				try {
 					runCommandWithTimeout(List.of("pkill", "-9", "-x", "mosquitto"), rootDir);
-					Thread.sleep(100);
+					runCommandWithTimeout(List.of("pkill", "-9", "-f", "/usr/sbin/mosquitto"), rootDir);
+					runCommandWithTimeout(List.of("killall", "-9", "mosquitto"), rootDir);
 				} catch (Exception ignored) {
+				}
+				// Also terminate directly via Java ProcessHandle in case shell tools miss it
+				ProcessHandle.allProcesses().forEach(ph -> {
+					String cmd = ph.info().command().orElse("");
+					String cmdLine = ph.info().commandLine().orElse("");
+					if (cmd.endsWith("/mosquitto") || "mosquitto".equals(cmd) || cmdLine.contains("/usr/sbin/mosquitto")) {
+						ph.destroyForcibly();
+					}
+				});
+				try {
+					Thread.sleep(150);
+				} catch (InterruptedException ie) {
+					Thread.currentThread().interrupt();
 				}
 			}
 		}
@@ -819,6 +862,7 @@ public class MqttBridgeController {
 			Map<String, Object> cfg = loadMqttConfFile(confPath);
 			cfg.put("remote_mqtt", newRemoteMqtt);
 			writeMqttConfFile(confPath, cfg);
+			mirrorToFullConfiguration();
 		} catch (Exception ignored) {
 		}
 	}
@@ -1807,6 +1851,7 @@ public class MqttBridgeController {
 	public synchronized ResponseEntity<Map<String, Object>> applyLocalMqttConfig() {
 		try {
 			applyLocalMosquittoSetupInternal();
+			mirrorToFullConfiguration();
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
 					"localConfigApplied", true,
@@ -1834,6 +1879,7 @@ public class MqttBridgeController {
 		}
 		try {
 			startLocalMosquittoServerInternal();
+			mirrorToFullConfiguration();
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
 					"localConfigApplied", isLocalConfigApplied(),
@@ -1853,11 +1899,47 @@ public class MqttBridgeController {
 	public synchronized ResponseEntity<Map<String, Object>> stopLocalMqttServer() {
 		try {
 			stopLocalMosquittoServerInternal();
+			if (!this.remoteMqtt) {
+				if (aauConfigController != null) {
+					try {
+						aauConfigController.stopLocalAau();
+					} catch (Exception ignored) {
+					}
+				}
+				if (auConfigController != null) {
+					try {
+						auConfigController.stopAu();
+					} catch (Exception ignored) {
+					}
+				}
+				try {
+					stopBridge();
+				} catch (Exception ignored) {
+				}
+			}
 			boolean running = isMosquittoServiceActive();
 			boolean applied = isLocalConfigApplied();
+			mirrorToFullConfiguration();
+			if (running) {
+				String psDetails = "";
+				try {
+					ProcessBuilder psPb = new ProcessBuilder("sh", "-c", "ps -eo pid,ppid,user,stat,comm,args | grep -i mosquitto | grep -v grep || true");
+					psPb.redirectErrorStream(true);
+					Process psProc = psPb.start();
+					psDetails = new String(psProc.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+					psProc.waitFor(3, TimeUnit.SECONDS);
+				} catch (Exception ignored) {
+				}
+				return ResponseEntity.status(500).body(Map.of(
+						"ok", false,
+						"localMqttRunning", true,
+						"localConfigApplied", applied,
+						"error", "Mosquitto process is still active after stop attempt." + (psDetails.isEmpty() ? "" : " [" + psDetails + "]")
+				));
+			}
 			return ResponseEntity.ok(Map.of(
-					"ok", !running,
-					"localMqttRunning", running,
+					"ok", true,
+					"localMqttRunning", false,
 					"localConfigApplied", applied
 			));
 		} catch (Exception e) {
@@ -1866,6 +1948,177 @@ public class MqttBridgeController {
 					"localMqttRunning", isMosquittoServiceActive(),
 					"localConfigApplied", isLocalConfigApplied(),
 					"error", "Failed to stop Mosquitto service: " + e.getMessage()
+			));
+		}
+	}
+
+	@PostMapping(value = "/mqtt/local-sync-users", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+	public synchronized ResponseEntity<Map<String, Object>> syncLocalMqttUsers(@RequestBody Map<String, Object> body) {
+		if (this.remoteMqtt && !isMosquittoServiceActive()) {
+			return ResponseEntity.badRequest().body(Map.of(
+					"ok", false,
+					"error", "Remote MQTT mode is active. Please update the user list on your remote MQTT server."
+			));
+		}
+
+		Path localConfPath = resolveLocalMqttConfPath();
+		if (!Files.exists(localConfPath) || !Files.isRegularFile(localConfPath)) {
+			return ResponseEntity.status(404).body(Map.of(
+					"ok", false,
+					"error", "Local MQTT configuration is missing (helpers/mqtt-configuration.conf). Configure local MQTT first."
+			));
+		}
+
+		Object rawNewUsers = body == null ? null : body.get("newUsers");
+		Object rawDeleteUsers = body == null ? null : body.get("deleteUsers");
+
+		List<Map<String, String>> sanitizedNewUsers = new ArrayList<>();
+		if (rawNewUsers instanceof List<?> newUsersList) {
+			for (Object item : newUsersList) {
+				if (!(item instanceof Map<?, ?> m)) {
+					continue;
+				}
+				String u = m.get("username") == null ? "" : String.valueOf(m.get("username")).trim();
+				String p = m.get("password") == null ? "" : String.valueOf(m.get("password"));
+				if (u.isEmpty() || p.isEmpty()) {
+					return ResponseEntity.badRequest().body(Map.of(
+							"ok", false,
+							"error", "Every new node must have a non-empty username and password."
+					));
+				}
+				if (u.contains("=") || u.contains(",") || u.contains("\n") || u.contains("\r")) {
+					return ResponseEntity.badRequest().body(Map.of(
+							"ok", false,
+							"error", "Invalid characters in MQTT username: " + u
+					));
+				}
+				sanitizedNewUsers.add(Map.of("username", u, "password", p));
+			}
+		}
+
+		java.util.Set<String> deleteUserNames = new java.util.LinkedHashSet<>();
+		if (rawDeleteUsers instanceof List<?> delList) {
+			for (Object item : delList) {
+				String u = item == null ? "" : String.valueOf(item).trim();
+				if (!u.isEmpty() && !"admin".equals(u)) {
+					deleteUserNames.add(u);
+				}
+			}
+		}
+
+		if (sanitizedNewUsers.isEmpty() && deleteUserNames.isEmpty()) {
+			return ResponseEntity.badRequest().body(Map.of(
+					"ok", false,
+					"error", "No new or deleted MQTT users provided."
+			));
+		}
+
+		try {
+			// 1. Read and preserve all existing usernames and passwords from previous configuration
+			String content = Files.readString(localConfPath, StandardCharsets.UTF_8);
+			Map<String, String> details = parseLocalMqttConf(content);
+			String address = details.getOrDefault("address", "0.0.0.0").trim();
+			if (address.isEmpty()) {
+				address = "0.0.0.0";
+			}
+			String port = details.getOrDefault("port", "8883").trim();
+			if (port.isEmpty()) {
+				port = "8883";
+			}
+			String caCert = resolveUploadedCertPath(details.get("ca.crt"), "ca.crt");
+			String brokerCert = resolveUploadedCertPath(details.get("broker.crt"), "broker.crt");
+			String brokerKey = resolveUploadedCertPath(details.get("broker.key"), "broker.key");
+
+			List<String> existingPyArgs = new ArrayList<>();
+			List<String> existingFormatted = new ArrayList<>();
+			parseUsersListEntries(details.getOrDefault("users", ""), existingPyArgs, existingFormatted);
+
+			Map<String, String> mergedUsers = new LinkedHashMap<>();
+			for (int i = 0; i + 1 < existingPyArgs.size(); i += 2) {
+				String existingUser = existingPyArgs.get(i);
+				if (!deleteUserNames.contains(existingUser)) {
+					mergedUsers.put(existingUser, existingPyArgs.get(i + 1));
+				}
+			}
+			// 2. Append new node credentials after preserved existing users
+			int addedCount = 0;
+			for (Map<String, String> entry : sanitizedNewUsers) {
+				String u = entry.get("username");
+				String p = entry.get("password");
+				if (!mergedUsers.containsKey(u)) {
+					addedCount++;
+				}
+				mergedUsers.put(u, p);
+			}
+
+			List<String> finalFormattedUsers = new ArrayList<>();
+			List<String> finalPyArgs = new ArrayList<>();
+			for (Map.Entry<String, String> e : mergedUsers.entrySet()) {
+				finalFormattedUsers.add(e.getKey() + "=" + e.getValue());
+				finalPyArgs.add(e.getKey());
+				finalPyArgs.add(e.getValue());
+			}
+
+			// 3. Stop MQTT server and delete old configuration
+			stopLocalMosquittoServerInternal();
+
+			// 4. Write updated mqtt-configuration.conf and regenerate setupMosquitto_users.sh
+			String updatedConf =
+					"address=" + address + "\n" +
+					"port=" + port + "\n" +
+					"users=[" + String.join(", ", finalFormattedUsers) + "]\n" +
+					"ca.crt=" + caCert + "\n" +
+					"broker.crt=" + brokerCert + "\n" +
+					"broker.key=" + brokerKey + "\n";
+			Files.writeString(localConfPath, updatedConf, StandardCharsets.UTF_8);
+
+			// Mirror to default local MQTT config in AAU/script/local-mqtt-server/ if configured
+			String defaultLocalCfg = readDefaultLocalMqttConfigName();
+			if (!defaultLocalCfg.isEmpty()) {
+				Path defaultLocalPath = resolveLocalMqttConfigsDir().resolve(defaultLocalCfg);
+				if (Files.isRegularFile(defaultLocalPath)) {
+					String mirroredContent = "# Forge Node Local MQTT Configuration\nconfig_type=local\n" + updatedConf;
+					Files.writeString(defaultLocalPath, mirroredContent, StandardCharsets.UTF_8);
+				}
+			}
+
+			Path usersScript = resolveHelperScript("setupMosquitto_users.sh");
+			Files.deleteIfExists(usersScript);
+
+			Path createUserListPy = resolveHelperScript("createUserList.py");
+			if (!Files.exists(createUserListPy)) {
+				return ResponseEntity.status(404).body(Map.of(
+						"ok", false,
+						"error", "createUserList.py not found in helpers directory"
+				));
+			}
+			List<String> cmd = new ArrayList<>();
+			cmd.add("python3");
+			cmd.add(createUserListPy.toAbsolutePath().toString());
+			cmd.addAll(finalPyArgs);
+			runCommandWithTimeout(cmd, createUserListPy.getParent());
+
+			// 5. Apply configuration to Mosquitto and start the server
+			applyLocalMosquittoSetupInternal();
+			startLocalMosquittoServerInternal();
+
+			// 6. Mirror changes to main full-configuration.conf
+			mirrorToFullConfiguration();
+
+			return ResponseEntity.ok(Map.of(
+					"ok", true,
+					"addedCount", addedCount,
+					"deletedCount", deleteUserNames.size(),
+					"totalUsers", mergedUsers.size(),
+					"localConfigApplied", isLocalConfigApplied(),
+					"localMqttRunning", isMosquittoServiceActive()
+			));
+		} catch (Exception e) {
+			return ResponseEntity.status(500).body(Map.of(
+					"ok", false,
+					"localConfigApplied", isLocalConfigApplied(),
+					"localMqttRunning", isMosquittoServiceActive(),
+					"error", "Failed to sync local Mosquitto users: " + e.getMessage()
 			));
 		}
 	}

@@ -1568,7 +1568,14 @@
         btnSaveLocalToContainer.style.cursor = "not-allowed";
 
         btnStartLocalMqttServer.classList.add("hidden");
-        btnStopLocalMqttServer.classList.add("hidden");
+        if (isLocalMqttRunning) {
+          btnStopLocalMqttServer.classList.remove("hidden");
+          btnStopLocalMqttServer.disabled = false;
+          btnStopLocalMqttServer.style.opacity = "1";
+          btnStopLocalMqttServer.style.cursor = "pointer";
+        } else {
+          btnStopLocalMqttServer.classList.add("hidden");
+        }
 
         localMqttDetailsBox.classList.add("hidden");
         localDefaultConfigHint.innerHTML = "";
@@ -1667,7 +1674,6 @@
     });
 
     btnStopLocalMqttServer.addEventListener("click", async () => {
-      if (!isLocalMqttRunning) return;
       btnStopLocalMqttServer.disabled = true;
       btnStopLocalMqttServer.textContent = "Stopping…";
       try {
@@ -1678,7 +1684,7 @@
         }
         isLocalMqttRunning = Boolean(data.localMqttRunning);
         localMqttConfigApplied = data.localConfigApplied !== undefined ? Boolean(data.localConfigApplied) : false;
-        showToast("Local Mosquitto server stopped, disabled, and configuration removed");
+        showToast("Local Mosquitto server, AAU, AU, and Bridge stopped");
       } catch (err) {
         showToast(err.message);
       } finally {

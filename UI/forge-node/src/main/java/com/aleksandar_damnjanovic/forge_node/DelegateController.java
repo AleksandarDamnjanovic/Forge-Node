@@ -89,8 +89,11 @@ public class DelegateController {
 		final int index;
 		final String name;
 		final Map<String, String> varTypes = new LinkedHashMap<>();
+		final Map<String, List<String>> arrayLiterals = new LinkedHashMap<>();
 		final Set<String> switchVars = new LinkedHashSet<>();
 		final Set<String> sensorVars = new LinkedHashSet<>();
+		final Map<String, String> elementRoles = new LinkedHashMap<>();
+		final Map<String, List<Map<String, String>>> listOptionsByVar = new LinkedHashMap<>();
 
 		TargetNodeInfo(int index, String name) {
 			this.index = index;
@@ -703,9 +706,28 @@ public class DelegateController {
 						if (clean.isEmpty()) {
 							continue;
 						}
-						Matcher vm = Pattern.compile("(?:global\\s+)?(int|float|double|string|array)\\s+(\\$[A-Za-z0-9_]+)").matcher(clean);
+						Matcher vm = Pattern.compile("(?:global\\s+)?(int|float|double|string|array|fun)\\s+(\\$[A-Za-z0-9_]+)").matcher(clean);
 						if (vm.find()) {
-							info.varTypes.put(vm.group(2), vm.group(1));
+							String vType = vm.group(1);
+							String vName = vm.group(2);
+							info.varTypes.put(vName, vType);
+							if ("array".equals(vType)) {
+								int lb = clean.indexOf('[');
+								int rb = clean.lastIndexOf(']');
+								if (lb >= 0 && rb > lb) {
+									String inner = clean.substring(lb + 1, rb).trim();
+									List<String> arrItems = new ArrayList<>();
+									if (!inner.isEmpty()) {
+										for (String part : inner.split(",")) {
+											String itemVal = unquote(part.trim());
+											if (!itemVal.isEmpty()) {
+												arrItems.add(itemVal);
+											}
+										}
+									}
+									info.arrayLiterals.put(vName, arrItems);
+								}
+							}
 						}
 					}
 				}
@@ -713,10 +735,50 @@ public class DelegateController {
 				if (elements != null) {
 					for (String eLine : elements.split("\\R")) {
 						String clean = eLine.trim();
+						if (clean.isEmpty()) {
+							continue;
+						}
+						List<String> eVars = new ArrayList<>();
+						Matcher refM = Pattern.compile("\\$[A-Za-z0-9_]+").matcher(clean);
+						while (refM.find()) {
+							eVars.add(refM.group());
+						}
 						if (clean.startsWith("switch")) {
-							Matcher refM = Pattern.compile("\\$[A-Za-z0-9_]+").matcher(clean);
-							while (refM.find()) {
-								info.switchVars.add(refM.group());
+							if (eVars.size() >= 1) {
+								info.switchVars.add(eVars.get(0));
+								info.elementRoles.put(eVars.get(0), "switch");
+							}
+							if (eVars.size() >= 2) {
+								info.elementRoles.put(eVars.get(1), "switch_force");
+							}
+						} else if (clean.startsWith("trigger")) {
+							if (eVars.size() >= 1) {
+								info.elementRoles.put(eVars.get(0), "trigger");
+							}
+							if (eVars.size() >= 2) {
+								info.elementRoles.put(eVars.get(1), "trigger_force");
+							}
+						} else if (clean.startsWith("list")) {
+							List<String> idxVals = eVars.size() >= 1 ? info.arrayLiterals.getOrDefault(eVars.get(0), List.of()) : List.of();
+							List<String> lblVals = eVars.size() >= 2 ? info.arrayLiterals.getOrDefault(eVars.get(1), List.of()) : List.of();
+							int optCount = Math.max(idxVals.size(), lblVals.size());
+							List<Map<String, String>> opts = new ArrayList<>();
+							for (int oi = 0; oi < optCount; oi++) {
+								String val = oi < idxVals.size() ? idxVals.get(oi) : String.valueOf(oi);
+								String lbl = oi < lblVals.size() ? lblVals.get(oi) : val;
+								opts.add(Map.of("value", val, "label", lbl));
+							}
+							if (eVars.size() >= 3) {
+								info.elementRoles.put(eVars.get(2), "list");
+								if (!opts.isEmpty()) {
+									info.listOptionsByVar.put(eVars.get(2), opts);
+								}
+							}
+							if (eVars.size() >= 4) {
+								info.elementRoles.put(eVars.get(3), "list_force");
+								if (!opts.isEmpty()) {
+									info.listOptionsByVar.put(eVars.get(3), opts);
+								}
 							}
 						}
 					}
@@ -768,6 +830,15 @@ public class DelegateController {
 					kind = "sensor";
 				}
 
+				String role = target != null ? target.elementRoles.getOrDefault(varWithDollar, "") : "";
+				if (role.isEmpty()) {
+					if (writable) {
+						role = "fun".equals(dataType) ? "fun" : "variable";
+					} else {
+						role = "sensor";
+					}
+				}
+
 				String scriptLabel = def.itemLabels.getOrDefault(ref, "");
 				String scriptUnit = def.itemUnits.getOrDefault(ref, "");
 
@@ -782,6 +853,10 @@ public class DelegateController {
 				item.put("readable", readable);
 				item.put("writable", writable);
 				item.put("kind", kind);
+				item.put("role", role);
+				if (target != null && target.listOptionsByVar.containsKey(varWithDollar)) {
+					item.put("options", target.listOptionsByVar.get(varWithDollar));
+				}
 				def.items.add(item);
 			}
 		}

@@ -258,10 +258,30 @@
     </div>
   </div>
 
+  <!-- Sync Local MQTT Credentials for Added / Deleted Nodes Modal -->
+  <div class="modal-backdrop hidden" id="mqttSyncUsersModal">
+    <div class="modal" style="width:540px;max-width:95vw;">
+      <div class="modal-header">
+        <h3>🔐 Update Local MQTT Server Users</h3>
+        <button class="btn-icon" id="btnCloseMqttSyncUsers">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div id="mqttSyncUsersDesc" style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">
+          Local MQTT user list needs to be synchronized with your script changes. Existing users will be preserved, deleted nodes removed, and Mosquitto restarted with the updated configuration.
+        </div>
+        <div id="mqttSyncUsersList" style="max-height:280px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px 0;"></div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <button class="btn btn-secondary" id="btnSkipMqttSyncUsers">Skip</button>
+        <button class="btn btn-primary" id="btnConfirmMqttSyncUsers">🔄 Update &amp; Restart Local MQTT</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="parser.js?v=7"></script>
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=11"></script>
 </body>
 </html>

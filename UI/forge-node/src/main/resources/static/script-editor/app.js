@@ -86,6 +86,7 @@ async function initApp() {
   bindCodePanelEvents();
   bindQuickVarModalEvents();
   bindAauLiveDiffModalEvents();
+  bindMqttSyncUsersModalEvents();
   renderAll(true);
 }
 
@@ -357,7 +358,7 @@ function renderWorkspace() {
             </div>
           </div>
         </div>
-        <div class="meta-grid" style="margin-top:10px;">
+        <div class="meta-grid" style="margin-top:10px;grid-template-columns:minmax(220px, 1fr) minmax(300px, 1.4fr);">
           <div class="field-group">
             <label class="field-label">Delegate Username <span>(for FN Delegate login)</span></label>
             <input type="text" class="input input-mono input-sm" id="inpMetaDelegateUser" value="${escapeHtml(node.meta?.username ?? "")}" placeholder="e.g. livingroom_user" />
@@ -365,8 +366,8 @@ function renderWorkspace() {
           <div class="field-group">
             <label class="field-label">Delegate Password Hash <span>(SHA-256 hex)</span></label>
             <div style="display:flex;gap:6px;align-items:center;">
-              <input type="text" class="input input-mono input-sm" id="inpMetaDelegatePass" value="${escapeHtml(node.meta?.password ?? "")}" placeholder="64-char SHA-256 hex" style="flex:1;" />
-              <button type="button" class="btn btn-secondary btn-sm" id="btnHashDelegatePass" title="Convert a plain-text password to SHA-256 hash">🔒 Hash Password</button>
+              <input type="text" class="input input-mono input-sm" id="inpMetaDelegatePass" value="${escapeHtml(node.meta?.password ?? "")}" placeholder="64-char SHA-256 hex" style="flex:1;min-width:0;" />
+              <button type="button" class="btn btn-secondary btn-sm" id="btnHashDelegatePass" title="Convert a plain-text password to SHA-256 hash" style="white-space:nowrap;">🔒 Hash Password</button>
             </div>
           </div>
         </div>
@@ -516,9 +517,34 @@ function collectAllReadableDelegateVariables(delegateNode) {
       }
       continue;
     }
+    const roleMap = new Map();
+    const varValueMap = new Map();
+    for (const v of other.variables || []) {
+      const cleanVar = v.name.startsWith("$") ? v.name : `$${v.name}`;
+      varValueMap.set(cleanVar, v.value);
+    }
+    for (const el of other.elements || []) {
+      const norm = (s) => {
+        const t = String(s || "").trim();
+        return !t ? "" : t.startsWith("$") ? t : `$${t}`;
+      };
+      if (el.elType === "switch") {
+        if (norm(el.value)) roleMap.set(norm(el.value), "switch (1 / 0)");
+        if (norm(el.force)) roleMap.set(norm(el.force), 'switch-force ("1" / "0" / "")');
+      } else if (el.elType === "trigger") {
+        if (norm(el.value)) roleMap.set(norm(el.value), "trigger");
+        if (norm(el.force)) roleMap.set(norm(el.force), 'trigger-force (val / "")');
+      } else if (el.elType === "list") {
+        const namesRaw = String(varValueMap.get(norm(el.listNames)) || "");
+        const listHint = namesRaw ? ` ${namesRaw}` : "";
+        if (norm(el.state)) roleMap.set(norm(el.state), `list${listHint}`);
+        if (norm(el.force)) roleMap.set(norm(el.force), `list-force${listHint} / ""`);
+      }
+    }
     for (const v of other.variables || []) {
       const cleanVar = v.name.startsWith("$") ? v.name : `$${v.name}`;
       const ref = `$${other.index}${cleanVar}`;
+      const fallbackRole = v.type === "fun" ? "fun (1 / 0)" : v.type;
       result.push({
         ref,
         nodeIndex: other.index,
@@ -529,6 +555,7 @@ function collectAllReadableDelegateVariables(delegateNode) {
         type: v.type,
         isGlobal: Boolean(v.isGlobal),
         value: v.value,
+        delegateRole: roleMap.get(cleanVar) || fallbackRole,
       });
     }
   }
@@ -614,26 +641,28 @@ function renderDelegateCardsHtml(node) {
 
       return `
         <tr>
-          <td style="width:52px;font-family:var(--font-mono);color:var(--text-muted);">#${idx + 1}</td>
-          <td style="min-width:200px;">
+          <td style="width:52px;font-family:var(--font-mono);color:var(--text-muted);border-bottom:none;">#${idx + 1}</td>
+          <td style="min-width:200px;border-bottom:none;">
             <select class="select select-sm input-mono delegate-reading-select" data-idx="${idx}">
               ${buildDelegateVarOptionsHtml(node, ref)}
             </select>
           </td>
-          <td style="width:90px;">
+          <td style="width:100px;border-bottom:none;">
             <input type="text" class="input input-sm delegate-reading-unit" data-ref="${escapeHtml(ref)}" value="${escapeHtml(rUnit)}" placeholder="°C / %" />
           </td>
-          <td style="min-width:170px;">
+          <td style="min-width:180px;border-bottom:none;">
             <input type="text" class="input input-sm delegate-reading-label" data-ref="${escapeHtml(ref)}" value="${escapeHtml(rLabel)}" placeholder="Friendly name" />
           </td>
-          <td style="min-width:160px;font-size:12px;color:${info ? "var(--text-main)" : "var(--danger)"};">
-            ${metaLabel}
-          </td>
-          <td style="min-width:190px;font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);">
-            <code>${escapeHtml(tlToken)}</code> → <code>${escapeHtml(rdToken)}</code>
-          </td>
-          <td style="width:44px;text-align:right;">
+          <td style="width:44px;text-align:right;border-bottom:none;">
             <button class="btn-icon danger delegate-reading-del" data-idx="${idx}" title="Remove from <reading>">✕</button>
+          </td>
+        </tr>
+        <tr>
+          <td colspan="5" style="padding-top:0;padding-bottom:10px;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:6px 10px;border-radius:6px;background:var(--bg-subtle, rgba(255,255,255,0.03));border:1px solid var(--border);font-size:11.5px;color:var(--text-muted);">
+              <span style="color:${info ? "var(--text-main)" : "var(--danger)"};"><strong>Source:</strong> ${metaLabel}</span>
+              <span style="font-family:var(--font-mono);"><strong>Poll:</strong> <code>${escapeHtml(tlToken)}</code> → <code>${escapeHtml(rdToken)}</code></span>
+            </div>
           </td>
         </tr>
       `;
@@ -656,10 +685,12 @@ function renderDelegateCardsHtml(node) {
         ? `Node #${escapeHtml(info.nodeIndex)} (${escapeHtml(info.nodeName)}) · ${info.isGlobal ? "global" : "local"} ${escapeHtml(info.type)}`
         : `Unresolved variable reference`;
 
+      const roleHint = info?.delegateRole ? escapeHtml(info.delegateRole) : escapeHtml(wType);
+
       return `
         <tr>
-          <td style="width:52px;font-family:var(--font-mono);color:var(--text-muted);">#${idx + 1}</td>
-          <td style="width:100px;">
+          <td style="width:52px;font-family:var(--font-mono);color:var(--text-muted);border-bottom:none;">#${idx + 1}</td>
+          <td style="width:105px;border-bottom:none;">
             <select class="select select-sm input-mono delegate-writing-type-select type-select-${escapeHtml(wType)}" data-idx="${idx}">
               <option value="int" ${wType === "int" ? "selected" : ""}>int</option>
               <option value="float" ${wType === "float" ? "selected" : ""}>float</option>
@@ -668,26 +699,29 @@ function renderDelegateCardsHtml(node) {
               <option value="fun" ${wType === "fun" ? "selected" : ""}>fun</option>
             </select>
           </td>
-          <td style="min-width:200px;">
+          <td style="min-width:200px;border-bottom:none;">
             <select class="select select-sm input-mono delegate-writing-select" data-idx="${idx}">
               ${buildDelegateVarOptionsHtml(node, ref)}
             </select>
           </td>
-          <td style="width:90px;">
+          <td style="width:100px;border-bottom:none;">
             <input type="text" class="input input-sm delegate-writing-unit" data-idx="${idx}" value="${escapeHtml(wUnit)}" placeholder="°C / %" />
           </td>
-          <td style="min-width:170px;">
+          <td style="min-width:180px;border-bottom:none;">
             <input type="text" class="input input-sm delegate-writing-label" data-idx="${idx}" value="${escapeHtml(wLabel)}" placeholder="Friendly name" />
           </td>
-          <td style="min-width:150px;font-size:12px;color:${info ? "var(--text-main)" : "var(--danger)"};">
-            ${metaLabel}
-          </td>
-          <td style="min-width:210px;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">
-            <div>Poll: <code>${escapeHtml(tlToken)}</code></div>
-            <div>Write: <code>${escapeHtml(riToken)}</code></div>
-          </td>
-          <td style="width:44px;text-align:right;">
+          <td style="width:44px;text-align:right;border-bottom:none;">
             <button class="btn-icon danger delegate-writing-del" data-idx="${idx}" title="Remove from <writing>">✕</button>
+          </td>
+        </tr>
+        <tr>
+          <td colspan="6" style="padding-top:0;padding-bottom:10px;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:6px 10px;border-radius:6px;background:var(--bg-subtle, rgba(255,255,255,0.03));border:1px solid var(--border);font-size:11.5px;color:var(--text-muted);">
+              <span style="color:${info ? "var(--text-main)" : "var(--danger)"};"><strong>Source:</strong> ${metaLabel}</span>
+              <span><strong>Role:</strong> <code>${roleHint}</code></span>
+              <span style="font-family:var(--font-mono);"><strong>Poll:</strong> <code>${escapeHtml(tlToken)}</code></span>
+              <span style="font-family:var(--font-mono);"><strong>Remote Instruction:</strong> <code>${escapeHtml(riToken)}</code></span>
+            </div>
           </td>
         </tr>
       `;
@@ -725,11 +759,9 @@ function renderDelegateCardsHtml(node) {
               <thead>
                 <tr>
                   <th style="width:52px;">Order</th>
-                  <th style="width:220px;">Variable Reference (Existing Only)</th>
-                  <th style="width:90px;">Unit</th>
-                  <th style="width:180px;">Label</th>
-                  <th>Source Node &amp; Type</th>
-                  <th>MQTT Poll Tokens</th>
+                  <th style="min-width:200px;">Variable Reference (Existing Only)</th>
+                  <th style="width:100px;">Unit</th>
+                  <th style="min-width:180px;">Label</th>
                   <th style="width:44px;"></th>
                 </tr>
               </thead>
@@ -771,12 +803,10 @@ function renderDelegateCardsHtml(node) {
               <thead>
                 <tr>
                   <th style="width:52px;">Order</th>
-                  <th style="width:100px;">Data Type</th>
-                  <th style="width:220px;">Variable Reference (Existing Only)</th>
-                  <th style="width:90px;">Unit</th>
-                  <th style="width:180px;">Label</th>
-                  <th>Source Node &amp; Type</th>
-                  <th>MQTT Poll &amp; Remote Instruction</th>
+                  <th style="width:105px;">Data Type</th>
+                  <th style="min-width:200px;">Variable Reference (Existing Only)</th>
+                  <th style="width:100px;">Unit</th>
+                  <th style="min-width:180px;">Label</th>
                   <th style="width:44px;"></th>
                 </tr>
               </thead>
@@ -3285,6 +3315,27 @@ function bindTopbarEvents() {
           ? computeFnModelDiff(oldModelForDiff, newParsedModel)
           : [];
 
+      const oldCommNames = new Set(
+        (oldModelForDiff?.nodes || [])
+          .filter((n) => n.type !== "STREAM")
+          .map((n) => String(n.topic || "").trim())
+          .filter(Boolean)
+      );
+      const newCommNames = new Set(
+        (newParsedModel?.nodes || [])
+          .filter((n) => n.type !== "STREAM")
+          .map((n) => String(n.topic || "").trim())
+          .filter(Boolean)
+      );
+      const addedNodes = (newParsedModel?.nodes || []).filter((n) => {
+        const comm = String(n.topic || "").trim();
+        return comm.length > 0 && n.type !== "STREAM" && !oldCommNames.has(comm);
+      });
+      const deletedNodes = (oldModelForDiff?.nodes || []).filter((n) => {
+        const comm = String(n.topic || "").trim();
+        return comm.length > 0 && n.type !== "STREAM" && comm !== "admin" && !newCommNames.has(comm);
+      });
+
       const res = await fetch("/api/files/scripts/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -3312,7 +3363,44 @@ function bindTopbarEvents() {
           ? `Saved ${savedName} to AAU/script/ and set as default`
           : `Saved ${savedName} to AAU/script/`
       );
-      if (detectedChanges.length > 0) {
+
+      let handledDeferredDiff = false;
+      try {
+        const mqttRes = await fetch("/api/mqtt/status", { cache: "no-store" });
+        if (mqttRes.ok) {
+          const mqttStatus = await mqttRes.json();
+          if (mqttStatus.remoteMqtt && !mqttStatus.localMqttRunning) {
+            if (addedNodes.length > 0 || deletedNodes.length > 0) {
+              const parts = [];
+              if (addedNodes.length > 0) {
+                parts.push(`added: ${addedNodes.map((n) => n.topic).join(", ")}`);
+              }
+              if (deletedNodes.length > 0) {
+                parts.push(`removed: ${deletedNodes.map((n) => n.topic).join(", ")}`);
+              }
+              showToast(
+                `Node(s) changed (${parts.join("; ")}). Remote MQTT is active — please update the user list on your remote MQTT server.`
+              );
+            }
+          } else if (mqttStatus.localConfigExists || mqttStatus.localMqttRunning) {
+            const existingUsers = parseMqttUserNamesFromDetails(
+              mqttStatus.localConfigDetails?.users || ""
+            );
+            const nodesNeedingMqtt = (newParsedModel?.nodes || []).filter((n) => {
+              const comm = String(n.topic || "").trim();
+              return comm.length > 0 && n.type !== "STREAM" && !existingUsers.has(comm);
+            });
+            const nodesToDeleteFromMqtt = deletedNodes.filter((n) =>
+              existingUsers.has(String(n.topic || "").trim())
+            );
+            if (nodesNeedingMqtt.length > 0 || nodesToDeleteFromMqtt.length > 0) {
+              openMqttSyncUsersModal(nodesNeedingMqtt, nodesToDeleteFromMqtt, detectedChanges);
+              handledDeferredDiff = true;
+            }
+          }
+        }
+      } catch (_) {}
+      if (!handledDeferredDiff && detectedChanges.length > 0) {
         openAauLiveDiffModal(detectedChanges);
       }
     } catch (err) {
@@ -3648,6 +3736,153 @@ function bindAauLiveDiffModalEvents() {
 }
 
 window.openAauLiveDiffModal = openAauLiveDiffModal;
+
+function parseMqttUserNamesFromDetails(usersRaw) {
+  const names = new Set();
+  if (!usersRaw || typeof usersRaw !== "string") return names;
+  let trimmed = usersRaw.trim();
+  if (trimmed.startsWith("[")) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith("]")) trimmed = trimmed.slice(0, -1);
+  for (const part of trimmed.split(",")) {
+    const seg = part.trim();
+    const eq = seg.indexOf("=");
+    if (eq > 0) {
+      const u = seg.slice(0, eq).trim();
+      if (u) names.add(u);
+    }
+  }
+  return names;
+}
+
+function openMqttSyncUsersModal(nodesToSync, nodesToDelete = [], deferredLiveChanges = []) {
+  const modal = document.getElementById("mqttSyncUsersModal");
+  const listEl = document.getElementById("mqttSyncUsersList");
+  const btnConfirm = document.getElementById("btnConfirmMqttSyncUsers");
+  const hasAdds = Array.isArray(nodesToSync) && nodesToSync.length > 0;
+  const hasDeletes = Array.isArray(nodesToDelete) && nodesToDelete.length > 0;
+  if (!modal || !listEl || (!hasAdds && !hasDeletes)) {
+    if (Array.isArray(deferredLiveChanges) && deferredLiveChanges.length > 0) {
+      openAauLiveDiffModal(deferredLiveChanges);
+    }
+    return;
+  }
+
+  appState.pendingMqttSyncNodes = nodesToSync || [];
+  appState.pendingMqttDeleteNodes = nodesToDelete || [];
+  appState.pendingDeferredLiveChanges = Array.isArray(deferredLiveChanges) ? deferredLiveChanges : [];
+  if (btnConfirm) {
+    btnConfirm.disabled = false;
+    btnConfirm.textContent = "🔄 Update & Restart Local MQTT";
+  }
+
+  const addHtml = (nodesToSync || [])
+    .map(
+      (n, idx) => `
+      <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span style="font-size:12.5px;font-weight:600;color:var(--text-main);">+ Node #${escapeHtml(n.index)} · ${escapeHtml(n.name || n.topic)}</span>
+          <span class="node-idx-badge">${escapeHtml(n.type)}</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--text-muted);">
+          MQTT Username: <code style="color:var(--primary);">${escapeHtml(n.topic)}</code>
+        </div>
+        <input
+          type="password"
+          class="input input-mono input-sm mqtt-sync-pwd-input"
+          data-username="${escapeHtml(n.topic)}"
+          id="mqttSyncPwd_${idx}"
+          placeholder="Enter MQTT password for ${escapeHtml(n.topic)}"
+          autocomplete="new-password"
+        />
+      </div>
+    `
+    )
+    .join("");
+
+  const deleteHtml = (nodesToDelete || [])
+    .map(
+      (n) => `
+      <div style="background:rgba(248,81,73,0.08);border:1px solid rgba(248,81,73,0.35);border-radius:6px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div>
+          <div style="font-size:12.5px;font-weight:600;color:var(--danger);">− Remove Node #${escapeHtml(n.index)} · ${escapeHtml(n.name || n.topic)}</div>
+          <div style="font-size:11.5px;color:var(--text-muted);">MQTT User <code>${escapeHtml(n.topic)}</code> will be removed from local Mosquitto</div>
+        </div>
+        <span class="node-idx-badge">${escapeHtml(n.type)}</span>
+      </div>
+    `
+    )
+    .join("");
+
+  listEl.innerHTML = addHtml + deleteHtml;
+
+  modal.classList.remove("hidden");
+  const firstInput = listEl.querySelector(".mqtt-sync-pwd-input");
+  if (firstInput) firstInput.focus();
+}
+
+function bindMqttSyncUsersModalEvents() {
+  const modal = document.getElementById("mqttSyncUsersModal");
+  if (!modal) return;
+  const closeAndContinue = () => {
+    modal.classList.add("hidden");
+    const deferred = appState.pendingDeferredLiveChanges || [];
+    appState.pendingMqttSyncNodes = [];
+    appState.pendingMqttDeleteNodes = [];
+    appState.pendingDeferredLiveChanges = [];
+    if (deferred.length > 0) {
+      openAauLiveDiffModal(deferred);
+    }
+  };
+
+  const btnClose = document.getElementById("btnCloseMqttSyncUsers");
+  const btnSkip = document.getElementById("btnSkipMqttSyncUsers");
+  const btnConfirm = document.getElementById("btnConfirmMqttSyncUsers");
+
+  if (btnClose) btnClose.addEventListener("click", closeAndContinue);
+  if (btnSkip) btnSkip.addEventListener("click", closeAndContinue);
+
+  if (btnConfirm) {
+    btnConfirm.addEventListener("click", async () => {
+      const inputs = Array.from(modal.querySelectorAll(".mqtt-sync-pwd-input"));
+      const newUsers = [];
+      for (const inp of inputs) {
+        const username = (inp.dataset.username || "").trim();
+        const password = inp.value;
+        if (!password) {
+          showToast(`Please enter an MQTT password for ${username}`);
+          inp.focus();
+          return;
+        }
+        newUsers.push({ username, password });
+      }
+      const deleteUsers = (appState.pendingMqttDeleteNodes || [])
+        .map((n) => String(n.topic || "").trim())
+        .filter(Boolean);
+
+      btnConfirm.disabled = true;
+      btnConfirm.textContent = "⏳ Updating & Restarting MQTT…";
+      try {
+        const res = await fetch("/api/mqtt/local-sync-users", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ newUsers, deleteUsers }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || "Failed to update local MQTT users");
+        }
+        showToast(
+          `Local MQTT updated (${data.totalUsers} users) and server restarted!`
+        );
+        closeAndContinue();
+      } catch (err) {
+        btnConfirm.disabled = false;
+        btnConfirm.textContent = "🔄 Update & Restart Local MQTT";
+        showToast(err.message || "Failed to sync local MQTT users");
+      }
+    });
+  }
+}
 
 async function sha256Hex(message) {
   const utf8 = new TextEncoder().encode(String(message ?? ""));
