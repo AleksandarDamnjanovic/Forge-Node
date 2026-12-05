@@ -685,22 +685,26 @@
       const slaves = nodes.filter((n) => n.type === "SLAVE");
 
       const nodePos = {};
-      const startAngle = 0.22;
-      const endAngle = Math.PI - 0.22;
+      const startAngle = 0.16;
+      const endAngle = Math.PI - 0.16;
+      const topCount = Math.max(1, topLevel.length);
+      const baseRx = Math.max(540, topCount * 115);
+      const baseRy = Math.max(260, topCount * 32);
       topLevel.forEach((n, idx) => {
         const t = topLevel.length === 1 ? 0.5 : idx / (topLevel.length - 1);
         const angle = startAngle + t * (endAngle - startAngle);
+        const ringFactor = topLevel.length <= 2 ? 1 : (idx % 2 === 0 ? 1.12 : 0.68);
         nodePos[n.index] = {
-          x: mqttPos.x + Math.cos(angle) * 480 * (idx % 2 === 0 ? 1 : 0.88),
-          y: mqttPos.y + Math.sin(angle) * 235 + 40,
+          x: mqttPos.x + Math.cos(angle) * baseRx * ringFactor,
+          y: mqttPos.y + Math.sin(angle) * baseRy * ringFactor + 60,
         };
       });
 
       childBridges.forEach((b, idx) => {
-        const parent = nodePos[b.meta.master] || { x: mqttPos.x - 200, y: mqttPos.y + 220 };
+        const parent = nodePos[b.meta.master] || { x: mqttPos.x - 240, y: mqttPos.y + 260 };
         nodePos[b.index] = {
-          x: parent.x + (idx % 2 === 0 ? -130 : 130),
-          y: parent.y + 115,
+          x: parent.x + (idx % 2 === 0 ? -185 : 185),
+          y: parent.y + 155,
         };
       });
 
@@ -711,12 +715,13 @@
         slavesByParent.get(pid).push(s);
       });
       slavesByParent.forEach((list, pid) => {
-        const parent = nodePos[pid] || { x: mqttPos.x, y: mqttPos.y + 240 };
+        const parent = nodePos[pid] || { x: mqttPos.x, y: mqttPos.y + 280 };
         list.forEach((s, i) => {
-          const offset = (i - (list.length - 1) / 2) * 145;
+          const offset = (i - (list.length - 1) / 2) * 195;
+          const staggerY = list.length > 3 && i % 2 === 1 ? 52 : 0;
           nodePos[s.index] = {
             x: parent.x + offset,
-            y: parent.y + 115,
+            y: parent.y + 160 + staggerY,
           };
         });
       });
@@ -728,7 +733,52 @@
         registerEntity(`node-${n.index}`, p.x, p.y, el);
       });
 
-      // Connect MASTER / SHUNT / DELEGATE / BRIDGE directly to MQTT!
+      function collectCrossNodeRefs(n) {
+        const refs = new Set();
+        const scanText = (txt) => {
+          if (!txt) return;
+          const re = /\$([0-9]+)\$[A-Za-z0-9_]+/g;
+          let m;
+          while ((m = re.exec(String(txt))) !== null) {
+            const tid = parseInt(m[1], 10);
+            if (tid !== n.index) refs.add(tid);
+          }
+        };
+        (n.variables || []).forEach((v) => scanText(v.value));
+        (n.elements || []).forEach((el) => {
+          scanText(el.value);
+          scanText(el.force);
+          scanText(el.state);
+          scanText(el.listValues);
+          scanText(el.listNames);
+        });
+        (n.sensors || []).forEach((s) => {
+          scanText(s.epoh);
+          scanText(s.result);
+        });
+        (n.programs || []).forEach((p) => {
+          scanText(p.elements);
+          scanText(p.epoh);
+          scanText(p.switchTime);
+          scanText(p.lastIndex);
+          scanText(p.targetVar);
+          scanText(p.tick);
+          scanText(p.functionVar);
+          scanText(p.start);
+          scanText(p.end);
+          (p.conditions || []).forEach((c) => {
+            scanText(c.left);
+            scanText(c.right);
+          });
+          (p.statements || []).forEach((st) => {
+            scanText(st.target);
+            scanText(st.value);
+          });
+        });
+        return refs;
+      }
+
+      // Connect MASTER / SHUNT / DELEGATE / BRIDGE directly to MQTT and real script relations!
       nodes.forEach((n) => {
         const nid = `node-${n.index}`;
         if (!graphEntities.has(nid)) return;
@@ -748,8 +798,8 @@
             if (m) refs.add(parseInt(m[1], 10));
           });
           refs.forEach((tid) => {
-            if (graphEntities.has(`node-${tid}`)) {
-              drawAnimatedEdge(edgesLayer, nid, `node-${tid}`, "rgba(163, 113, 247, 0.45)", `edge-del-${n.index}-${tid}`, true, false, "", 4.0, 14);
+            if (tid !== n.index && graphEntities.has(`node-${tid}`)) {
+              drawAnimatedEdge(edgesLayer, nid, `node-${tid}`, "rgba(163, 113, 247, 0.55)", `edge-del-${n.index}-${tid}`, true, false, "", 4.0, 14);
             }
           });
         } else if (n.type === "STREAM") {
@@ -760,6 +810,15 @@
           if (graphEntities.has(pid)) {
             drawAnimatedEdge(edgesLayer, nid, pid, color, `edge-child-${n.index}`, false, false, "", 2.6, 16);
           }
+        }
+
+        if (n.type !== "DELEGATE") {
+          const crossRefs = collectCrossNodeRefs(n);
+          crossRefs.forEach((tid) => {
+            if (graphEntities.has(`node-${tid}`)) {
+              drawAnimatedEdge(edgesLayer, nid, `node-${tid}`, "rgba(57, 197, 207, 0.55)", `edge-xref-${n.index}-${tid}`, true, false, "", 3.6, 18);
+            }
+          });
         }
       });
 

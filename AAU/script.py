@@ -37,7 +37,10 @@ def refresh():
                 node.setVariableValueByName(i, 0)
 
     for node in support.nodes:
-        node.processNode()
+        node.processPrograms()
+
+    for node in support.nodes:
+        node.processOutputs()
 
 def writeNode(index, text):
     ind = str(text).index(",")

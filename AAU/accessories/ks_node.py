@@ -628,8 +628,8 @@ class node:
                 message = f"I_{self.getNodeIndex()}_S_{s.getIndex()}"
                 support.factory.appendMessage(message)
 
-   # 📎 processes messages for entire node
-    def processNode(self):
+   # 📎 Phase 1: evaluate programs and update variables for this node
+    def processPrograms(self):
         self.resetEpoh()
         if self.__unitType == "DELEGATE" or self.__unitType == "STREAM":
             return
@@ -642,10 +642,21 @@ class node:
         self.processValConditions()
         self.processSerial()
         self.processCounters()
+
+   # 📎 Phase 2: build MQTT output messages after all nodes' programs have run
+    def processOutputs(self):
+        if self.__unitType == "DELEGATE" or self.__unitType == "STREAM":
+            return
+
         self.processSwitches()
         self.processTriggers()
         self.processLists()
         self.processSensors()
+
+   # 📎 processes messages for entire node
+    def processNode(self):
+        self.processPrograms()
+        self.processOutputs()
 
     def isSwitchForceVariable(self, varName):
         ind, nm = self.getGlobalPair(varName)
@@ -844,10 +855,7 @@ class node:
                         print(f"Sintax error function {v.getName()}")
 
     def setFunNameValue(self, funName, newValue):
-        for v in self.__vars:
-            if v.getName() == funName:
-                v.setValue(newValue)
-                break
+        self.setVariableValueByName(funName, newValue)
     # **************************************************************************************************************
 
     # 📎 two functions that deal with time limit programs. process time limits checks conditions in every time limit 

@@ -45,7 +45,10 @@ def main():
 
     if args.ca and os.path.isfile(args.ca):
         ctx = ssl._create_unverified_context()
-        ctx.load_verify_locations(cafile=args.ca)
+        try:
+            ctx.load_verify_locations(cafile=args.ca)
+        except Exception:
+            pass
         client.tls_set_context(ctx)
         client.tls_insecure_set(True)
     else:
@@ -53,9 +56,12 @@ def main():
         client.tls_set_context(ctx)
         client.tls_insecure_set(True)
 
+    connected_event = threading.Event()
+
     def on_connect(c, userdata, flags, rc):
         if rc == 0:
             c.subscribe(args.topic)
+            connected_event.set()
             emit({"type": "status", "connected": True, "rc": rc})
         else:
             emit({"type": "status", "connected": False, "rc": rc})
@@ -67,16 +73,25 @@ def main():
             payload = ""
         emit({"type": "message", "topic": msg.topic, "payload": payload})
 
+    def on_disconnect(c, userdata, rc):
+        connected_event.clear()
+        emit({"type": "status", "connected": False, "rc": rc})
+
     client.on_connect = on_connect
     client.on_message = on_message
+    client.on_disconnect = on_disconnect
+    client.reconnect_delay_set(min_delay=1, max_delay=3)
 
     client.connect(args.host, args.port, keepalive=60)
     client.loop_start()
+    connected_event.wait(timeout=3.0)
 
     try:
         for line in sys.stdin:
             payload = line.rstrip("\r\n")
             if payload:
+                if not connected_event.is_set():
+                    connected_event.wait(timeout=3.0)
                 client.publish(args.topic, payload)
     except Exception:
         pass

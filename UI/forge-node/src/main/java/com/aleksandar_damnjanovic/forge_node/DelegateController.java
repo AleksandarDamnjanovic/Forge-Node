@@ -94,6 +94,8 @@ public class DelegateController {
 		final Set<String> sensorVars = new LinkedHashSet<>();
 		final Map<String, String> elementRoles = new LinkedHashMap<>();
 		final Map<String, List<Map<String, String>>> listOptionsByVar = new LinkedHashMap<>();
+		final Map<String, String> forceToProgVar = new LinkedHashMap<>();
+		final Set<String> elementProgVars = new LinkedHashSet<>();
 
 		TargetNodeInfo(int index, String name) {
 			this.index = index;
@@ -238,6 +240,7 @@ public class DelegateController {
 
 		void requestTelemetry(DelegateDef def) {
 			List<String> refs = new ArrayList<>();
+			Set<String> seenRefs = new LinkedHashSet<>();
 			StringBuilder cmd = new StringBuilder();
 			for (Map<String, Object> item : def.items) {
 				if (!Boolean.TRUE.equals(item.get("readable"))) {
@@ -246,11 +249,22 @@ public class DelegateController {
 				String ref = String.valueOf(item.get("ref"));
 				int targetId = ((Number) item.get("targetNodeId")).intValue();
 				String varName = String.valueOf(item.get("varName"));
-				if (cmd.length() > 0) {
-					cmd.append(' ');
+				if (seenRefs.add(ref)) {
+					if (cmd.length() > 0) cmd.append(' ');
+					cmd.append("TL_").append(targetId).append("_$").append(varName);
+					refs.add(ref);
 				}
-				cmd.append("TL_").append(targetId).append("_$").append(varName);
-				refs.add(ref);
+				Object compObj = item.get("companionRef");
+				if (compObj != null) {
+					String compRef = String.valueOf(compObj).trim();
+					int[] compParsed = parseRef(compRef);
+					if (compParsed != null && seenRefs.add(compRef)) {
+						String compVar = compRef.substring(compRef.indexOf('$', 1) + 1);
+						if (cmd.length() > 0) cmd.append(' ');
+						cmd.append("TL_").append(compParsed[0]).append("_$").append(compVar);
+						refs.add(compRef);
+					}
+				}
 			}
 			if (cmd.length() > 0) {
 				this.lastRequestedRefs = refs;
@@ -494,10 +508,10 @@ public class DelegateController {
 			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing request body"));
 		}
 		String ref = stringVal(body.get("ref"));
-		String value = body.get("value") == null ? "" : String.valueOf(body.get("value")).trim();
-		if (ref.isEmpty() || value.isEmpty()) {
+		if (ref.isEmpty() || !body.containsKey("value") || body.get("value") == null) {
 			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Both 'ref' and 'value' are required"));
 		}
+		String value = String.valueOf(body.get("value")).trim();
 
 		DelegateDef def = findDelegateByIndex(session.delegateIndex);
 		if (def == null) {
@@ -505,6 +519,15 @@ public class DelegateController {
 		}
 		if (!def.writingRefTypes.containsKey(ref)) {
 			return ResponseEntity.status(403).body(Map.of("ok", false, "error", "Variable is not permitted in <writing>"));
+		}
+
+		for (Map<String, Object> item : def.items) {
+			if (ref.equals(item.get("ref")) && Boolean.FALSE.equals(item.get("writable"))) {
+				return ResponseEntity.status(403).body(Map.of(
+						"ok", false,
+						"error", "Only force variables can be written by a delegate; programmable variables are controlled by programs."
+				));
+			}
 		}
 
 		int[] parsed = parseRef(ref);
@@ -747,16 +770,24 @@ public class DelegateController {
 							if (eVars.size() >= 1) {
 								info.switchVars.add(eVars.get(0));
 								info.elementRoles.put(eVars.get(0), "switch");
+								info.elementProgVars.add(eVars.get(0));
 							}
 							if (eVars.size() >= 2) {
 								info.elementRoles.put(eVars.get(1), "switch_force");
+								if (!eVars.get(1).equals(eVars.get(0))) {
+									info.forceToProgVar.put(eVars.get(1), eVars.get(0));
+								}
 							}
 						} else if (clean.startsWith("trigger")) {
 							if (eVars.size() >= 1) {
 								info.elementRoles.put(eVars.get(0), "trigger");
+								info.elementProgVars.add(eVars.get(0));
 							}
 							if (eVars.size() >= 2) {
 								info.elementRoles.put(eVars.get(1), "trigger_force");
+								if (!eVars.get(1).equals(eVars.get(0))) {
+									info.forceToProgVar.put(eVars.get(1), eVars.get(0));
+								}
 							}
 						} else if (clean.startsWith("list")) {
 							List<String> idxVals = eVars.size() >= 1 ? info.arrayLiterals.getOrDefault(eVars.get(0), List.of()) : List.of();
@@ -770,12 +801,16 @@ public class DelegateController {
 							}
 							if (eVars.size() >= 3) {
 								info.elementRoles.put(eVars.get(2), "list");
+								info.elementProgVars.add(eVars.get(2));
 								if (!opts.isEmpty()) {
 									info.listOptionsByVar.put(eVars.get(2), opts);
 								}
 							}
 							if (eVars.size() >= 4) {
 								info.elementRoles.put(eVars.get(3), "list_force");
+								if (!eVars.get(3).equals(eVars.get(2))) {
+									info.forceToProgVar.put(eVars.get(3), eVars.get(2));
+								}
 								if (!opts.isEmpty()) {
 									info.listOptionsByVar.put(eVars.get(3), opts);
 								}
@@ -809,8 +844,12 @@ public class DelegateController {
 				String varName = varWithDollar.substring(1);
 				TargetNodeInfo target = targetNodes.get(targetId);
 
-				boolean readable = def.readingRefs.contains(ref);
+				boolean readable = def.readingRefs.contains(ref) || def.writingRefTypes.containsKey(ref);
 				boolean writable = def.writingRefTypes.containsKey(ref);
+				if (writable && target != null && target.elementProgVars.contains(varWithDollar)) {
+					// Element programmable variables are controlled by programs only; force variables are for delegates
+					writable = false;
+				}
 				String dataType = def.writingRefTypes.getOrDefault(
 						ref,
 						target != null ? target.varTypes.getOrDefault(varWithDollar, "string") : "string"
@@ -854,6 +893,9 @@ public class DelegateController {
 				item.put("writable", writable);
 				item.put("kind", kind);
 				item.put("role", role);
+				if (target != null && target.forceToProgVar.containsKey(varWithDollar)) {
+					item.put("companionRef", "$" + targetId + target.forceToProgVar.get(varWithDollar));
+				}
 				if (target != null && target.listOptionsByVar.containsKey(varWithDollar)) {
 					item.put("options", target.listOptionsByVar.get(varWithDollar));
 				}

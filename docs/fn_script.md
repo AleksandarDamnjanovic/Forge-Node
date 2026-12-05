@@ -62,7 +62,7 @@ The purpose of variables is to hold values that are going to be used by the syst
     2. float(number with decimal point) example `float $hey = 23.20`
     3. string(textual values), strings values must be wrapped with quotation marks like `string $bob = "bob the builder"`
     4. array can hold both, integers(`array $intarray = [0, 1, 2]`), strings(`array $stringarray = ["hi", "hey", "ho"]`) and other variable names(`array $varnames = [$c1, $c2, $d8]`). also, array can hold a range of integer values like `array $rangeexample = [0-255]`.
-    5. fun, this is a special case variable. Variables of this type can't be global variables and it can store only integer type of values. This kind of variables are used solely to hold result from some function and are provided as function name arguments.
+    5. fun, this is a special case variable that stores integer values (`0` or `1`). Variables of this type are used to enable/disable functions (`serial`, `valCondition`, `counter`) or act as conditions in `valCondition`. They can also be marked `global` so they can be shared across nodes and delegated to `DELEGATE` nodes.
 Example of entire Variables section
 ```
 <variables>

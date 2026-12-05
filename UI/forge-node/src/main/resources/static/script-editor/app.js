@@ -518,6 +518,7 @@ function collectAllReadableDelegateVariables(delegateNode) {
       continue;
     }
     const roleMap = new Map();
+    const progVarSet = new Set();
     const varValueMap = new Map();
     for (const v of other.variables || []) {
       const cleanVar = v.name.startsWith("$") ? v.name : `$${v.name}`;
@@ -529,15 +530,24 @@ function collectAllReadableDelegateVariables(delegateNode) {
         return !t ? "" : t.startsWith("$") ? t : `$${t}`;
       };
       if (el.elType === "switch") {
-        if (norm(el.value)) roleMap.set(norm(el.value), "switch (1 / 0)");
+        if (norm(el.value)) {
+          roleMap.set(norm(el.value), "switch (1 / 0)");
+          if (norm(el.value) !== norm(el.force)) progVarSet.add(norm(el.value));
+        }
         if (norm(el.force)) roleMap.set(norm(el.force), 'switch-force ("1" / "0" / "")');
       } else if (el.elType === "trigger") {
-        if (norm(el.value)) roleMap.set(norm(el.value), "trigger");
+        if (norm(el.value)) {
+          roleMap.set(norm(el.value), "trigger");
+          if (norm(el.value) !== norm(el.force)) progVarSet.add(norm(el.value));
+        }
         if (norm(el.force)) roleMap.set(norm(el.force), 'trigger-force (val / "")');
       } else if (el.elType === "list") {
         const namesRaw = String(varValueMap.get(norm(el.listNames)) || "");
         const listHint = namesRaw ? ` ${namesRaw}` : "";
-        if (norm(el.state)) roleMap.set(norm(el.state), `list${listHint}`);
+        if (norm(el.state)) {
+          roleMap.set(norm(el.state), `list${listHint}`);
+          if (norm(el.state) !== norm(el.force)) progVarSet.add(norm(el.state));
+        }
         if (norm(el.force)) roleMap.set(norm(el.force), `list-force${listHint} / ""`);
       }
     }
@@ -556,15 +566,17 @@ function collectAllReadableDelegateVariables(delegateNode) {
         isGlobal: Boolean(v.isGlobal),
         value: v.value,
         delegateRole: roleMap.get(cleanVar) || fallbackRole,
+        isElementProgVar: progVarSet.has(cleanVar),
       });
     }
   }
   return result;
 }
 
-function buildDelegateVarOptionsHtml(delegateNode, selectedRef = null) {
+function buildDelegateVarOptionsHtml(delegateNode, selectedRef = null, forWriting = false) {
   const groups = [];
   let foundSelected = false;
+  const infoMap = new Map(collectAllReadableDelegateVariables(delegateNode).map((item) => [item.ref, item]));
 
   for (const other of appState.model.nodes) {
     if (other.index === delegateNode.index || other.type === "DELEGATE") continue;
@@ -591,11 +603,18 @@ function buildDelegateVarOptionsHtml(delegateNode, selectedRef = null) {
       .map((v) => {
         const cleanVar = v.name.startsWith("$") ? v.name : `$${v.name}`;
         const ref = `$${other.index}${cleanVar}`;
+        const info = infoMap.get(ref);
         const isSel = selectedRef === ref;
+        if (forWriting && info?.isElementProgVar && !isSel) {
+          return "";
+        }
         if (isSel) foundSelected = true;
-        return `<option value="${escapeHtml(ref)}" ${isSel ? "selected" : ""}>${escapeHtml(ref)} — ${v.isGlobal ? "global " : "local "}${escapeHtml(v.type)} (init: ${escapeHtml(v.value)})</option>`;
+        const suffix = forWriting && info?.isElementProgVar ? " [program var — use force var]" : "";
+        return `<option value="${escapeHtml(ref)}" ${isSel ? "selected" : ""}>${escapeHtml(ref)} — ${v.isGlobal ? "global " : "local "}${escapeHtml(v.type)} (init: ${escapeHtml(v.value)})${escapeHtml(suffix)}</option>`;
       })
+      .filter(Boolean)
       .join("");
+    if (!opts) continue;
     groups.push(
       `<optgroup label="Node #${escapeHtml(other.index)} — ${escapeHtml(other.name)} (${escapeHtml(other.topic)})">${opts}</optgroup>`
     );
@@ -622,7 +641,8 @@ function renderDelegateCardsHtml(node) {
   }
   const readableVars = collectAllReadableDelegateVariables(node);
   const readableMap = new Map(readableVars.map((item) => [item.ref, item]));
-  const pickerOptionsHtml = buildDelegateVarOptionsHtml(node, null);
+  const pickerOptionsHtml = buildDelegateVarOptionsHtml(node, null, false);
+  const writingPickerOptionsHtml = buildDelegateVarOptionsHtml(node, null, true);
 
   const readingRowsHtml = node.delegateReading
     .map((ref, idx) => {
@@ -701,7 +721,7 @@ function renderDelegateCardsHtml(node) {
           </td>
           <td style="min-width:200px;border-bottom:none;">
             <select class="select select-sm input-mono delegate-writing-select" data-idx="${idx}">
-              ${buildDelegateVarOptionsHtml(node, ref)}
+              ${buildDelegateVarOptionsHtml(node, ref, true)}
             </select>
           </td>
           <td style="width:100px;border-bottom:none;">
@@ -786,7 +806,7 @@ function renderDelegateCardsHtml(node) {
               ? `<span style="font-size:12px;color:var(--warning);">Define variables on another node first to select them here.</span>`
               : `
             <select class="select select-sm input-mono" id="selDelegateAddWriting" style="width:auto;min-width:240px;max-width:360px;">
-              ${pickerOptionsHtml}
+              ${writingPickerOptionsHtml}
             </select>
             <button type="button" class="btn btn-xs btn-primary" id="btnAddDelegateWriting">＋ Add to &lt;writing&gt;</button>
           `
@@ -906,7 +926,7 @@ function renderVariablesCardHtml(node) {
       return `
       <tr>
         <td class="col-var-global">
-          <input type="checkbox" class="var-global" data-idx="${i}" ${v.isGlobal && v.type !== "fun" ? "checked" : ""} ${v.type === "fun" ? "disabled title='fun variables cannot be global'" : ""} />
+          <input type="checkbox" class="var-global" data-idx="${i}" ${v.isGlobal ? "checked" : ""} />
         </td>
         <td class="col-var-type">
           <select class="select select-sm input-mono var-type type-select-${escapeHtml(v.type)}" data-idx="${i}">
@@ -1902,7 +1922,6 @@ function bindWorkspaceEvents(node) {
       const idx = parseInt(e.target.dataset.idx, 10);
       const newType = e.target.value;
       node.variables[idx].type = newType;
-      if (newType === "fun") node.variables[idx].isGlobal = false;
       if (newType === "array" && !String(node.variables[idx].value).trim().startsWith("[")) {
         node.variables[idx].value = "[]";
       }
@@ -2939,7 +2958,7 @@ function ensureVariable(node, name, type, defaultValue, isGlobal = false) {
   const exists = node.variables.some((v) => v.name === cleanName);
   if (!exists) {
     node.variables.push({
-      isGlobal: type === "fun" ? false : isGlobal,
+      isGlobal: isGlobal,
       type,
       name: cleanName,
       value: defaultValue,
@@ -3386,9 +3405,9 @@ function bindTopbarEvents() {
             const existingUsers = parseMqttUserNamesFromDetails(
               mqttStatus.localConfigDetails?.users || ""
             );
-            const nodesNeedingMqtt = (newParsedModel?.nodes || []).filter((n) => {
+            const nodesNeedingMqtt = addedNodes.filter((n) => {
               const comm = String(n.topic || "").trim();
-              return comm.length > 0 && n.type !== "STREAM" && !existingUsers.has(comm);
+              return comm.length > 0 && !existingUsers.has(comm);
             });
             const nodesToDeleteFromMqtt = deletedNodes.filter((n) =>
               existingUsers.has(String(n.topic || "").trim())
@@ -3627,7 +3646,7 @@ function bindQuickVarModalEvents() {
     if (!name) return;
     if (!name.startsWith("$")) name = "$" + name;
     const type = document.getElementById("qvType").value;
-    const isGlobal = type === "fun" ? false : document.getElementById("qvGlobal").value === "true";
+    const isGlobal = document.getElementById("qvGlobal").value === "true";
     const value = document.getElementById("qvValue").value;
 
     node.variables.push({ isGlobal, type, name, value });

@@ -1533,12 +1533,29 @@ async function sendNodeSignal(nodeIndex, sigIndex) {
 }
 
 function renderAll() {
+  const activeEl = document.activeElement;
+  const activeId = activeEl && activeEl.id && activeEl.id.startsWith("delegateWriteInput_") ? activeEl.id : null;
+  const selStart = activeId ? activeEl.selectionStart : null;
+  const selEnd = activeId ? activeEl.selectionEnd : null;
+
   updateTopbarStatusUI();
   updateStreamPanelVisibility();
   renderWorkspace();
   renderStreamFilterOptions();
   renderStreamList();
   renderHeaderMapTab();
+
+  if (activeId) {
+    const restored = document.getElementById(activeId);
+    if (restored) {
+      restored.focus();
+      if (selStart !== null && selEnd !== null && typeof restored.setSelectionRange === "function") {
+        try {
+          restored.setSelectionRange(selStart, selEnd);
+        } catch (_) {}
+      }
+    }
+  }
 }
 
 function updateStreamPanelVisibility() {
@@ -1914,12 +1931,11 @@ function renderSingleNodeMonitor(ws, node, pulseTopic = null) {
                       <div class="telemetry-meta" style="flex-direction:column;align-items:stretch;gap:6px;">
                         <div style="display:flex;justify-content:space-between;font-size:11px;">
                           <span>${escapeHtml(wv.targetNodeName)} (<code>${escapeHtml(wv.varName)}</code>)</span>
-                          <span>→ <code>RI_${escapeHtml(wv.targetNodeIndex)}_${escapeHtml(wv.rawVarName)}_&lt;val&gt;</code></span>
                         </div>
                         <div style="display:flex;gap:6px;align-items:center;">
-                          <input type="text" class="input input-sm input-mono" id="delegateWriteInput_${node.index}_${wIdx}" value="${escapeHtml(wv.liveValue === "—" ? "" : wv.liveValue)}" placeholder="New ${escapeHtml(wv.declaredType || wv.type)} value" style="padding:3px 6px;font-size:11px;" />
+                          <input type="text" class="input input-sm input-mono" id="delegateWriteInput_${node.index}_${wIdx}" value="${escapeHtml((window._delegateWriteDrafts || {})[`${node.index}_${wIdx}`] ?? "")}" oninput="window._delegateWriteDrafts = window._delegateWriteDrafts || {}; window._delegateWriteDrafts['${node.index}_${wIdx}'] = this.value;" placeholder="New ${escapeHtml(wv.declaredType || wv.type)} value" style="padding:3px 6px;font-size:11px;" />
                           <button class="btn btn-xs btn-primary" onclick="sendDelegateWrite(${node.index}, ${wIdx})">
-                            ⚡ Write (RI_)
+                            Write
                           </button>
                         </div>
                       </div>
@@ -1936,7 +1952,7 @@ function renderSingleNodeMonitor(ws, node, pulseTopic = null) {
         <div class="card-header">
           <div class="card-title-group">
             <span class="card-tag">DELEGATE STATE</span>
-            <span class="card-title">All Polled Delegate Variables (${dVars.length}) — Poll Payload: <code>${escapeHtml(reqPayload || "TL_<node>_<var>")}</code></span>
+            <span class="card-title">All Polled Delegate Variables (${dVars.length})</span>
           </div>
         </div>
         <div class="card-body" style="padding: 8px 14px;">
@@ -2485,6 +2501,10 @@ window.sendDelegateWrite = (nodeIndex, writingIdx) => {
   }
   const riPayload = `RI_${wv.targetNodeIndex}_${wv.rawVarName}_${rawVal}`;
   publishMessage(node.topic, riPayload);
+  if (window._delegateWriteDrafts) {
+    delete window._delegateWriteDrafts[`${nodeIndex}_${writingIdx}`];
+  }
+  inp.value = "";
 };
 
 function bindEvents() {

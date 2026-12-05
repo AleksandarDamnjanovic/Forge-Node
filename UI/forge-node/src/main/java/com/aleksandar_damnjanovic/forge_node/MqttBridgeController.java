@@ -1879,6 +1879,12 @@ public class MqttBridgeController {
 		}
 		try {
 			startLocalMosquittoServerInternal();
+			if (!isBridgeRunning()) {
+				try {
+					startBridge(null);
+				} catch (Exception ignored) {
+				}
+			}
 			mirrorToFullConfiguration();
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
@@ -1911,10 +1917,6 @@ public class MqttBridgeController {
 						auConfigController.stopAu();
 					} catch (Exception ignored) {
 					}
-				}
-				try {
-					stopBridge();
-				} catch (Exception ignored) {
 				}
 			}
 			boolean running = isMosquittoServiceActive();

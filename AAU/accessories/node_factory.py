@@ -565,6 +565,19 @@ class nodeFactory:
         allowedReading = None
         if delegateNode is not None:
             allowedReading = {str(item).strip() for item in delegateNode.getDelegateReading()}
+            for wItem in delegateNode.getDelegateWriting():
+                wRef = str(wItem.get("ref", "")).strip()
+                if wRef.startswith("$"):
+                    allowedReading.add(wRef)
+                    wParts = wRef[1:].split("$", 1)
+                    if len(wParts) == 2 and wParts[0].isdigit():
+                        tNode = self.getNodeByIndex(int(wParts[0]))
+                        fVar = f"${wParts[1]}"
+                        if tNode is not None:
+                            for sw in tNode.getElementSwitches():
+                                if sw.getForce() == fVar and sw.getValue():
+                                    pVar = sw.getValue() if str(sw.getValue()).startswith("$") else f"${sw.getValue()}"
+                                    allowedReading.add(f"${wParts[0]}{pVar}")
 
         tokens = [t.strip() for t in str(text).split(" ") if t.strip() != ""]
         responses = list()
@@ -637,9 +650,10 @@ class nodeFactory:
                     prefix = f"${targetIdx}$"
                     if ref.startswith(prefix):
                         candidateVar = ref[len(prefix):]
-                        if rest.startswith(candidateVar + "_"):
+                        if rest.startswith(candidateVar + "_") or rest.startswith("$" + candidateVar + "_"):
                             matchedVarName = f"${candidateVar}"
-                            rawVal = rest[len(candidateVar) + 1:]
+                            prefixLen = len(candidateVar) + 1 if rest.startswith(candidateVar + "_") else len(candidateVar) + 2
+                            rawVal = rest[prefixLen:]
                             expectedType = str(wItem.get("type", "string")).strip()
                             break
 
@@ -653,6 +667,27 @@ class nodeFactory:
                 cleanVar = subParts[0].strip().lstrip("$")
                 matchedVarName = f"${cleanVar}"
                 rawVal = subParts[1]
+
+            targetNode = self.getNodeByIndex(targetIdx)
+            if delegateNode is not None and targetNode is not None:
+                isElementProg = False
+                for sw in targetNode.getElementSwitches():
+                    if sw.getValue() == matchedVarName and sw.getForce() != matchedVarName:
+                        isElementProg = True
+                        break
+                if not isElementProg:
+                    for tr in targetNode.getElementTriggers():
+                        if tr.getValue() == matchedVarName and tr.getForce() != matchedVarName:
+                            isElementProg = True
+                            break
+                if not isElementProg:
+                    for ls in targetNode.getElementLists():
+                        if ls.getState() == matchedVarName and ls.getForce() != matchedVarName:
+                            isElementProg = True
+                            break
+                if isElementProg:
+                    logit(f"Delegate node {delegateNode.getNodeIndex()} cannot write to programmable variable {matchedVarName}; only force variables are writable.", 2)
+                    continue
 
             targetNode = self.getNodeByIndex(targetIdx)
             if targetNode is None:

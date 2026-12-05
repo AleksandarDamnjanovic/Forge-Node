@@ -253,6 +253,7 @@ class MqttBridgeState:
             client.on_connect = on_connect
             client.on_message = on_message
             client.on_disconnect = on_disconnect
+            client.reconnect_delay_set(min_delay=1, max_delay=3)
 
             # Configure TLS context with ca.crt and broker.crt
             if ca_cert_path or broker_cert_path or int(port) == 8883:

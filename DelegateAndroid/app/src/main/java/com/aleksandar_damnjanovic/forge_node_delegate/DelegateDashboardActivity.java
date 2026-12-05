@@ -53,6 +53,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
     private final Map<String, TextView> switchStateLabels = new HashMap<>();
     private final Map<String, TextView> controlCurrentViews = new HashMap<>();
     private final Map<String, ValueUpdater> roleUpdaters = new HashMap<>();
+    private final Map<String, List<ValueUpdater>> companionUpdaters = new HashMap<>();
     private final Map<String, Boolean> suppressSwitchEvents = new HashMap<>();
     private final Map<String, String> effectiveUnits = new HashMap<>();
     private final Map<String, String> lastTelemetryValues = new HashMap<>();
@@ -244,6 +245,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         switchStateLabels.clear();
         controlCurrentViews.clear();
         roleUpdaters.clear();
+        companionUpdaters.clear();
         suppressSwitchEvents.clear();
         effectiveUnits.clear();
 
@@ -257,6 +259,22 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             empty.setPadding(dp(16), dp(40), dp(16), dp(40));
             cardsContainer.addView(empty);
             return;
+        }
+
+        boolean hasSwitchForce = false;
+        boolean hasFun = false;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject it = items.optJSONObject(i);
+            if (it == null) continue;
+            String r = it.optString("role", "");
+            if ("switch_force".equals(r)) {
+                hasSwitchForce = true;
+            } else if ("fun".equals(r)) {
+                hasFun = true;
+            }
+        }
+        if (hasSwitchForce || hasFun) {
+            cardsContainer.addView(buildSwitchForceLegendCard(hasSwitchForce));
         }
 
         for (int i = 0; i < items.length(); i++) {
@@ -273,11 +291,13 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                 cardsContainer.addView(buildSensorCard(item));
             } else if ("switch_force".equals(role)) {
                 cardsContainer.addView(buildSwitchForceCard(item));
+            } else if ("fun".equals(role)) {
+                cardsContainer.addView(buildFunCard(item));
             } else if (("list".equals(role) || "list_force".equals(role))
                     && item.optJSONArray("options") != null
                     && item.optJSONArray("options").length() > 0) {
                 cardsContainer.addView(buildListCard(item, "list_force".equals(role)));
-            } else if ("switch".equals(role) || "fun".equals(role) || ("switch".equals(kind) && role.isEmpty())) {
+            } else if ("switch".equals(role) || ("switch".equals(kind) && role.isEmpty())) {
                 cardsContainer.addView(buildSwitchCard(item));
             } else {
                 cardsContainer.addView(buildControlCard(item, role));
@@ -341,14 +361,6 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         tvLabel.setTypeface(Typeface.DEFAULT_BOLD);
         textCol.addView(tvLabel);
 
-        if (!nodeName.isEmpty()) {
-            TextView tvSub = new TextView(this);
-            tvSub.setText(nodeName);
-            tvSub.setTextColor(Color.parseColor("#8B949E"));
-            tvSub.setTextSize(12);
-            textCol.addView(tvSub);
-        }
-
         row.addView(textCol);
 
         TextView tvState = new TextView(this);
@@ -404,14 +416,6 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         tvLabel.setTypeface(Typeface.DEFAULT_BOLD);
         textCol.addView(tvLabel);
 
-        if (!nodeName.isEmpty()) {
-            TextView tvSub = new TextView(this);
-            tvSub.setText(nodeName);
-            tvSub.setTextColor(Color.parseColor("#8B949E"));
-            tvSub.setTextSize(12);
-            textCol.addView(tvSub);
-        }
-
         row.addView(textCol);
 
         TextView tvVal = new TextView(this);
@@ -449,17 +453,86 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         btn.setBackground(bg);
     }
 
-    private View buildSwitchForceCard(JSONObject item) {
+    private View buildSwitchForceLegendCard(boolean includeForced) {
+        LinearLayout card = makeCardContainer();
+        card.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.setGravity(Gravity.CENTER_VERTICAL);
+        row1.addView(makeLegendItem("#8B949E", "#000000", includeForced ? "Program OFF" : "OFF"));
+        row1.addView(makeLegendItem("#4ADE80", "#FFFFFF", includeForced ? "Program ON" : "ON"));
+        card.addView(row1);
+
+        if (includeForced) {
+            LinearLayout row2 = new LinearLayout(this);
+            row2.setOrientation(LinearLayout.HORIZONTAL);
+            row2.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            r2Lp.topMargin = dp(6);
+            row2.setLayoutParams(r2Lp);
+            row2.addView(makeLegendItem("#FFFFFF", "#F97316", "Forced ON"));
+            row2.addView(makeLegendItem("#30363D", "#F97316", "Forced OFF"));
+            card.addView(row2);
+        }
+
+        return card;
+    }
+
+    private View makeLegendItem(String bgHex, String iconHex, String label) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.HORIZONTAL);
+        item.setGravity(Gravity.CENTER_VERTICAL);
+        item.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(R.drawable.ic_switch_node);
+        iv.setColorFilter(Color.parseColor(iconHex));
+        iv.setPadding(dp(4), dp(4), dp(4), dp(4));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(bgHex));
+        bg.setCornerRadius(dp(6));
+        iv.setBackground(bg);
+        LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(dp(22), dp(22));
+        ivLp.rightMargin = dp(8);
+        iv.setLayoutParams(ivLp);
+        item.addView(iv);
+
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(Color.parseColor("#8B949E"));
+        tv.setTextSize(12);
+        item.addView(tv);
+        return item;
+    }
+
+    private void applySwitchButtonAppearance(ImageView btn, String bgHex, String iconHex) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(bgHex));
+        bg.setCornerRadius(dp(10));
+        btn.setBackground(bg);
+        btn.setColorFilter(Color.parseColor(iconHex));
+    }
+
+    private View buildFunCard(JSONObject item) {
         String ref = item.optString("ref");
         String label = resolveEffectiveLabel(item);
-        String nodeName = item.optString("targetNodeName", "");
 
         LinearLayout card = makeCardContainer();
 
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
-        topRow.addView(makeKindIcon(R.drawable.ic_switch_node, "#1F3329"));
+
+        ImageView btnPower = new ImageView(this);
+        btnPower.setImageResource(R.drawable.ic_switch_node);
+        btnPower.setPadding(dp(10), dp(10), dp(10), dp(10));
+        LinearLayout.LayoutParams powerLp = new LinearLayout.LayoutParams(dp(46), dp(46));
+        powerLp.rightMargin = dp(14);
+        btnPower.setLayoutParams(powerLp);
+        applySwitchButtonAppearance(btnPower, "#8B949E", "#000000");
+        topRow.addView(btnPower);
 
         LinearLayout textCol = new LinearLayout(this);
         textCol.setOrientation(LinearLayout.VERTICAL);
@@ -471,101 +544,113 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         tvLabel.setTextSize(16);
         tvLabel.setTypeface(Typeface.DEFAULT_BOLD);
         textCol.addView(tvLabel);
-
-        TextView tvSub = new TextView(this);
-        tvSub.setText(nodeName.isEmpty() ? "Switch Force (1 / 0 / \"\")" : (nodeName + " · Switch Force"));
-        tvSub.setTextColor(Color.parseColor("#8B949E"));
-        tvSub.setTextSize(12);
-        textCol.addView(tvSub);
         topRow.addView(textCol);
 
-        TextView tvState = new TextView(this);
-        tvState.setText("—");
-        tvState.setTextColor(Color.parseColor("#8B949E"));
-        tvState.setTextSize(13);
-        tvState.setTypeface(Typeface.DEFAULT_BOLD);
-        topRow.addView(tvState);
         topRow.addView(makeEditItemButton(item));
         card.addView(topRow);
 
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rowLp.topMargin = dp(12);
-        btnRow.setLayoutParams(rowLp);
-
-        Button btnOn = new Button(this);
-        btnOn.setText("ON");
-        btnOn.setAllCaps(false);
-        btnOn.setTextSize(13);
-        btnOn.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, dp(40), 1f);
-        lp1.rightMargin = dp(6);
-        btnOn.setLayoutParams(lp1);
-
-        Button btnOff = new Button(this);
-        btnOff.setText("OFF");
-        btnOff.setAllCaps(false);
-        btnOff.setTextSize(13);
-        btnOff.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, dp(40), 1f);
-        lp2.rightMargin = dp(6);
-        btnOff.setLayoutParams(lp2);
-
-        Button btnFree = new Button(this);
-        btnFree.setText("Free Override");
-        btnFree.setAllCaps(false);
-        btnFree.setTextSize(13);
-        btnFree.setTypeface(Typeface.DEFAULT_BOLD);
-        btnFree.setLayoutParams(new LinearLayout.LayoutParams(0, dp(40), 1.3f));
-
+        final boolean[] isOnState = {false};
         ValueUpdater updater = val -> {
             String clean = val == null ? "" : val.trim();
-            boolean isOn = "1".equals(clean);
-            boolean isOff = "0".equals(clean);
-            boolean isFree = clean.isEmpty();
-            styleOptionButton(btnOn, isOn, Color.parseColor("#238636"));
-            styleOptionButton(btnOff, isOff, Color.parseColor("#DA3633"));
-            styleOptionButton(btnFree, isFree, Color.parseColor("#2F81F7"));
-            if (isOn) {
-                tvState.setText("FORCED ON");
-                tvState.setTextColor(Color.parseColor("#3FB950"));
-            } else if (isOff) {
-                tvState.setText("FORCED OFF");
-                tvState.setTextColor(Color.parseColor("#F85149"));
+            boolean on = "1".equals(clean) || "true".equalsIgnoreCase(clean) || "on".equalsIgnoreCase(clean);
+            isOnState[0] = on;
+            if (on) {
+                applySwitchButtonAppearance(btnPower, "#4ADE80", "#FFFFFF");
             } else {
-                tvState.setText("AUTO (FREE)");
-                tvState.setTextColor(Color.parseColor("#58A6FF"));
+                applySwitchButtonAppearance(btnPower, "#8B949E", "#000000");
             }
         };
-        updater.onValue("");
         roleUpdaters.put(ref, updater);
+        updater.onValue(lastTelemetryValues.getOrDefault(ref, "0"));
 
-        btnOn.setOnClickListener(v -> {
-            updater.onValue("1");
-            sendWrite(ref, "1");
-        });
-        btnOff.setOnClickListener(v -> {
-            updater.onValue("0");
-            sendWrite(ref, "0");
-        });
-        btnFree.setOnClickListener(v -> {
-            updater.onValue("");
-            sendWrite(ref, "");
+        btnPower.setOnClickListener(v -> {
+            String nextVal = isOnState[0] ? "0" : "1";
+            lastTelemetryValues.put(ref, nextVal);
+            updater.onValue(nextVal);
+            sendWrite(ref, nextVal);
         });
 
-        btnRow.addView(btnOn);
-        btnRow.addView(btnOff);
-        btnRow.addView(btnFree);
-        card.addView(btnRow);
+        return card;
+    }
+
+    private View buildSwitchForceCard(JSONObject item) {
+        String ref = item.optString("ref");
+        String companionRef = item.optString("companionRef", "");
+        String label = resolveEffectiveLabel(item);
+
+        LinearLayout card = makeCardContainer();
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        ImageView btnPower = new ImageView(this);
+        btnPower.setImageResource(R.drawable.ic_switch_node);
+        btnPower.setPadding(dp(10), dp(10), dp(10), dp(10));
+        LinearLayout.LayoutParams powerLp = new LinearLayout.LayoutParams(dp(46), dp(46));
+        powerLp.rightMargin = dp(14);
+        btnPower.setLayoutParams(powerLp);
+        applySwitchButtonAppearance(btnPower, "#8B949E", "#000000");
+        topRow.addView(btnPower);
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        textCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tvLabel = new TextView(this);
+        tvLabel.setText(label);
+        tvLabel.setTextColor(Color.parseColor("#F0F6FC"));
+        tvLabel.setTextSize(16);
+        tvLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        textCol.addView(tvLabel);
+        topRow.addView(textCol);
+
+        topRow.addView(makeEditItemButton(item));
+        card.addView(topRow);
+
+        final boolean[] isForcedOn = {false};
+
+        Runnable refreshVisual = () -> {
+            String forceVal = lastTelemetryValues.getOrDefault(ref, "").trim();
+            String progVal = companionRef.isEmpty() ? "" : lastTelemetryValues.getOrDefault(companionRef, "").trim();
+            boolean progOn = "1".equals(progVal) || "true".equalsIgnoreCase(progVal) || "on".equalsIgnoreCase(progVal);
+
+            if ("1".equals(forceVal)) {
+                isForcedOn[0] = true;
+                applySwitchButtonAppearance(btnPower, "#FFFFFF", "#F97316");
+            } else if ("0".equals(forceVal)) {
+                isForcedOn[0] = false;
+                applySwitchButtonAppearance(btnPower, "#30363D", "#F97316");
+            } else {
+                isForcedOn[0] = false;
+                if (progOn) {
+                    applySwitchButtonAppearance(btnPower, "#4ADE80", "#FFFFFF");
+                } else {
+                    applySwitchButtonAppearance(btnPower, "#8B949E", "#000000");
+                }
+            }
+        };
+
+        ValueUpdater updater = val -> refreshVisual.run();
+        roleUpdaters.put(ref, updater);
+        if (!companionRef.isEmpty()) {
+            companionUpdaters.computeIfAbsent(companionRef, k -> new ArrayList<>()).add(updater);
+        }
+        refreshVisual.run();
+
+        btnPower.setOnClickListener(v -> {
+            String nextVal = isForcedOn[0] ? "" : "1";
+            lastTelemetryValues.put(ref, nextVal);
+            refreshVisual.run();
+            sendWrite(ref, nextVal);
+        });
+
         return card;
     }
 
     private View buildListCard(JSONObject item, boolean isForce) {
         String ref = item.optString("ref");
         String label = resolveEffectiveLabel(item);
-        String nodeName = item.optString("targetNodeName", "");
         JSONArray options = item.optJSONArray("options");
 
         LinearLayout card = makeCardContainer();
@@ -585,13 +670,6 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         tvLabel.setTextSize(16);
         tvLabel.setTypeface(Typeface.DEFAULT_BOLD);
         textCol.addView(tvLabel);
-
-        TextView tvSub = new TextView(this);
-        String roleHint = isForce ? "List Force" : "List";
-        tvSub.setText(nodeName.isEmpty() ? roleHint : (nodeName + " · " + roleHint));
-        tvSub.setTextColor(Color.parseColor("#8B949E"));
-        tvSub.setTextSize(12);
-        textCol.addView(tvSub);
         topRow.addView(textCol);
 
         TextView tvCur = new TextView(this);
@@ -600,6 +678,21 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         tvCur.setTextSize(14);
         tvCur.setTypeface(Typeface.DEFAULT_BOLD);
         topRow.addView(tvCur);
+
+        CheckBox chkRelease = null;
+        if (isForce) {
+            chkRelease = new CheckBox(this);
+            chkRelease.setText("Release");
+            chkRelease.setTextColor(Color.parseColor("#C9D1D9"));
+            chkRelease.setTextSize(12);
+            chkRelease.setChecked(true);
+            LinearLayout.LayoutParams chkLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            chkLp.leftMargin = dp(8);
+            chkRelease.setLayoutParams(chkLp);
+            topRow.addView(chkRelease);
+        }
+
         topRow.addView(makeEditItemButton(item));
         card.addView(topRow);
 
@@ -642,36 +735,21 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             }
         }
 
-        Button btnFree = null;
-        if (isForce) {
-            btnFree = new Button(this);
-            btnFree.setText("Free Override");
-            btnFree.setAllCaps(false);
-            btnFree.setTextSize(13);
-            btnFree.setTypeface(Typeface.DEFAULT_BOLD);
-            btnFree.setPadding(dp(14), 0, dp(14), 0);
-            btnFree.setLayoutParams(new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(38)));
-            btnRow.addView(btnFree);
-        }
-
-        final Button finalBtnFree = btnFree;
+        final CheckBox finalChkRelease = chkRelease;
+        final boolean[] suppressRelease = {false};
         ValueUpdater updater = val -> {
             String clean = val == null ? "" : val.trim();
             for (int i = 0; i < optButtons.size(); i++) {
                 boolean active = clean.equals(optValues.get(i));
                 styleOptionButton(optButtons.get(i), active, Color.parseColor("#8957E5"));
             }
-            if (finalBtnFree != null) {
-                styleOptionButton(finalBtnFree, clean.isEmpty(), Color.parseColor("#2F81F7"));
+            if (finalChkRelease != null) {
+                suppressRelease[0] = true;
+                finalChkRelease.setChecked(clean.isEmpty());
+                suppressRelease[0] = false;
             }
-            if (isForce && clean.isEmpty()) {
-                tvCur.setText("AUTO (FREE)");
-                tvCur.setTextColor(Color.parseColor("#58A6FF"));
-            } else {
-                tvCur.setText(valueToLabel.getOrDefault(clean, clean.isEmpty() ? "—" : clean));
-                tvCur.setTextColor(Color.parseColor("#A371F7"));
-            }
+            tvCur.setText(valueToLabel.getOrDefault(clean, clean.isEmpty() ? "—" : clean));
+            tvCur.setTextColor(Color.parseColor("#A371F7"));
         };
         updater.onValue("");
         roleUpdaters.put(ref, updater);
@@ -683,10 +761,13 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                 sendWrite(ref, chosenVal);
             });
         }
-        if (btnFree != null) {
-            btnFree.setOnClickListener(v -> {
-                updater.onValue("");
-                sendWrite(ref, "");
+        if (chkRelease != null) {
+            chkRelease.setOnCheckedChangeListener((btn, isChecked) -> {
+                if (suppressRelease[0]) return;
+                if (isChecked) {
+                    updater.onValue("");
+                    sendWrite(ref, "");
+                }
             });
         }
 
@@ -697,7 +778,6 @@ public class DelegateDashboardActivity extends AppCompatActivity {
     private View buildControlCard(JSONObject item, String role) {
         String ref = item.optString("ref");
         String label = resolveEffectiveLabel(item);
-        String nodeName = item.optString("targetNodeName", "");
         String dataType = item.optString("dataType", "string");
         boolean isForceTrigger = "trigger_force".equals(role);
 
@@ -719,14 +799,6 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         tvLabel.setTextSize(16);
         tvLabel.setTypeface(Typeface.DEFAULT_BOLD);
         textCol.addView(tvLabel);
-
-        String roleText = isForceTrigger ? "Trigger Force (" + dataType + " / \"\")"
-                : ("trigger".equals(role) ? "Trigger (" + dataType + ")" : dataType);
-        TextView tvSub = new TextView(this);
-        tvSub.setText(nodeName.isEmpty() ? roleText : (nodeName + " · " + roleText));
-        tvSub.setTextColor(Color.parseColor("#8B949E"));
-        tvSub.setTextSize(12);
-        textCol.addView(tvSub);
         topRow.addView(textCol);
 
         TextView tvCur = new TextView(this);
@@ -736,16 +808,39 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         tvCur.setTypeface(Typeface.DEFAULT_BOLD);
         topRow.addView(tvCur);
         controlCurrentViews.put(ref, tvCur);
+
+        CheckBox chkRelease = null;
+        final boolean[] suppressRelease = {false};
         if (isForceTrigger) {
+            chkRelease = new CheckBox(this);
+            chkRelease.setText("Release");
+            chkRelease.setTextColor(Color.parseColor("#C9D1D9"));
+            chkRelease.setTextSize(12);
+            chkRelease.setChecked(true);
+            LinearLayout.LayoutParams chkLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            chkLp.leftMargin = dp(8);
+            chkRelease.setLayoutParams(chkLp);
+            topRow.addView(chkRelease);
+
+            final CheckBox finalChk = chkRelease;
             roleUpdaters.put(ref, val -> {
                 String clean = val == null ? "" : val.trim();
+                suppressRelease[0] = true;
+                finalChk.setChecked(clean.isEmpty());
+                suppressRelease[0] = false;
                 if (clean.isEmpty()) {
-                    tvCur.setText("AUTO (FREE)");
-                    tvCur.setTextColor(Color.parseColor("#58A6FF"));
+                    tvCur.setText("—");
                 } else {
                     String u = effectiveUnits.getOrDefault(ref, "");
                     tvCur.setText(u.isEmpty() ? clean : (clean + " " + u));
-                    tvCur.setTextColor(Color.parseColor("#A371F7"));
+                }
+                tvCur.setTextColor(Color.parseColor("#A371F7"));
+            });
+            chkRelease.setOnCheckedChangeListener((btn, isChecked) -> {
+                if (suppressRelease[0]) return;
+                if (isChecked) {
+                    sendWrite(ref, "");
                 }
             });
         }
@@ -805,23 +900,6 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             }
         });
         inputRow.addView(btnApply);
-
-        if (isForceTrigger) {
-            Button btnFree = new Button(this);
-            btnFree.setText("Free");
-            btnFree.setAllCaps(false);
-            btnFree.setTextColor(Color.WHITE);
-            btnFree.setTypeface(Typeface.DEFAULT_BOLD);
-            GradientDrawable freeBg = new GradientDrawable();
-            freeBg.setColor(Color.parseColor("#30363D"));
-            freeBg.setCornerRadius(dp(8));
-            btnFree.setBackground(freeBg);
-            LinearLayout.LayoutParams freeLp = new LinearLayout.LayoutParams(dp(70), dp(42));
-            freeLp.leftMargin = dp(6);
-            btnFree.setLayoutParams(freeLp);
-            btnFree.setOnClickListener(v -> sendWrite(ref, ""));
-            inputRow.addView(btnFree);
-        }
 
         card.addView(inputRow);
         return card;
@@ -965,6 +1043,13 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             ValueUpdater updater = roleUpdaters.get(ref);
             if (updater != null) {
                 updater.onValue(val);
+            }
+
+            List<ValueUpdater> compList = companionUpdaters.get(ref);
+            if (compList != null) {
+                for (ValueUpdater cu : compList) {
+                    cu.onValue(val);
+                }
             }
 
             SwitchCompat sw = switchViews.get(ref);

@@ -841,7 +841,7 @@ function serializeFnScript(model) {
 
     out += `    <variables>\n`;
     for (const v of node.variables) {
-      const scopeStr = v.isGlobal && v.type !== "fun" ? "global " : "       ";
+      const scopeStr = v.isGlobal ? "global " : "       ";
       const typeStr = v.type.padEnd(8, " ");
       const nameStr = (v.name.startsWith("$") ? v.name : `$${v.name}`).padEnd(18, " ");
       let formattedVal = String(v.value ?? "").trim();
@@ -1273,14 +1273,6 @@ function validateFnModel(model) {
           message: `Variable "${v.name}" must start with "$" and contain no spaces.`,
         });
       }
-      if (v.type === "fun" && v.isGlobal) {
-        diagnostics.push({
-          severity: "error",
-          nodeIndex: nIdx,
-          section: "Variables",
-          message: `Variable "${v.name}" is of type "fun" and cannot be marked global.`,
-        });
-      }
       if (v.type === "string" && /\s/.test(String(v.value))) {
         diagnostics.push({
           severity: "warn",
@@ -1669,7 +1661,7 @@ function computeFnModelDiff(oldModel, newModel) {
     for (const [vName, newV] of newVarsMap.entries()) {
       const oldV = oldVarsMap.get(vName);
       const formattedVal = formatVarValueForAdminCommand(newV);
-      const isGlobStr = newV.isGlobal && newV.type !== "fun" ? "True" : "False";
+      const isGlobStr = newV.isGlobal ? "True" : "False";
 
       if (!oldV) {
         createAndWriteVarChanges.push({
