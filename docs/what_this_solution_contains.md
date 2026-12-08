@@ -19,7 +19,7 @@ Forge-Node is a complete, self-contained system. It includes the following main 
 
 - **Android Applications**  
   - **`AdminAndroid`**: Native Android administration app for managing scripts, monitoring MQTT, and configuring Forge Node from your phone.
-  - **`DelegateAndroid` (`FN Delegate`)**: User-facing Android app that authenticates against a `DELEGATE` node's credentials in `working.fn` via `/api/delegate/*` and dynamically renders only the switches, sensors, and controls permitted by that delegate's script.
+  - **`DelegateAndroid` (`FN Delegate`)**: User-facing Android app supporting multiple `DELEGATE` nodes across one or more Forge Node servers in a single interface. Users add delegate cards with Server Address, full Delegate Name / MQTT Topic, Username, and Password (with duplicate prevention, credential editing/deletion, and automatic silent re-login if a session expires). Once opened, it authenticates via `/api/delegate/*` and dynamically renders only the switches, sensors, list selectors (pills for `<= 10` options or sliders for large ranges such as `[0-255]`), 40-character non-space transmitter triggers, and grouped `array [...]` cards (including live RGB color preview swatches) permitted by that delegate's script.
 
 - **AI Skill**  
   A ready-to-use skill (tested with Hermes and OpenCode) that enables AI agents to understand and operate the system through the AU’s TCP interface. Works well even with smaller models such as Gemma 4B.

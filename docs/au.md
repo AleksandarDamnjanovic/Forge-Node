@@ -91,10 +91,10 @@ List of available AU commands:
 25. **remove-delegate-reading** removes a variable reference (`$<nodeIdx>$<varName>`) from a `DELEGATE` node's `<reading>`
     1. delegate node index
     2. variable reference (e.g. `$2$eff1`)
-26. **add-delegate-writing** adds a writable variable (`<varType> $<nodeIdx>$<varName>`) to a `DELEGATE` node's `<writing>`
+26. **add-delegate-writing** adds a writable variable (`<varType> $<nodeIdx>$<varName>`) or grouped array (`array [$<nodeIdx>$<var1>, ...]`) to a `DELEGATE` node's `<writing>` (force-only enforced for element variables)
     1. delegate node index
     2. variable type (`int`, `float`, `string`, `array`, `fun`)
-    3. variable reference (e.g. `$3$arf`)
+    3. variable reference (`$3$arf`) or bracketed reference list (`[$3$rf,$3$gf,$3$bf]` when `varType` is `array`)
 27. **remove-delegate-writing** removes a writable variable reference (`$<nodeIdx>$<varName>`) from a `DELEGATE` node's `<writing>`
     1. delegate node index
     2. variable reference (e.g. `$3$arf`)

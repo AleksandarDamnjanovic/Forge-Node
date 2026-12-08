@@ -342,6 +342,14 @@ code {
   font-size: 1.05rem;
 }
 
+.hero-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.9rem;
+}
+
 .scroll-cue {
   display: inline-flex;
   align-items: center;
@@ -355,6 +363,11 @@ code {
   background: linear-gradient(90deg, rgba(0, 212, 255, 0.2), rgba(255, 123, 26, 0.2));
   border: 1px solid rgba(0, 212, 255, 0.4);
   transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+}
+
+.ai-guide-cue {
+  background: linear-gradient(90deg, rgba(255, 123, 26, 0.22), rgba(0, 212, 255, 0.18));
+  border-color: rgba(255, 123, 26, 0.5);
 }
 
 .scroll-cue:hover {

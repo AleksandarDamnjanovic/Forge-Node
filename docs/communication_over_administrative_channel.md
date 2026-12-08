@@ -31,7 +31,7 @@ In all of cases argument index is index of the node that is affected. name is ac
 23. **setDelegateEpoh**(index, epoh) *sets the reading `epoh` in seconds on a DELEGATE node*
 24. **addDelegateReading**(index, varRef) *adds an existing variable reference (`$<nodeIdx>$<varName>`) to a DELEGATE node's `<reading>`*
 25. **removeDelegateReading**(index, varRef) *removes a variable reference (`$<nodeIdx>$<varName>`) from a DELEGATE node's `<reading>`*
-26. **addDelegateWriting**(index, varType, varRef) *adds a writable variable (`<varType> $<nodeIdx>$<varName>`) to a DELEGATE node's `<writing>`*
+26. **addDelegateWriting**(index, varType, varRef) *adds a writable variable (`<varType> $<nodeIdx>$<varName>`) or grouped `array` entry (`[$<nodeIdx>$<var1>, ...]`) to a DELEGATE node's `<writing>` (element entries must be force variables)*
 27. **removeDelegateWriting**(index, varRef) *removes a writable variable reference (`$<nodeIdx>$<varName>`) from a DELEGATE node's `<writing>`*
 28. **addCounterProgram**(index, name, direction, epoh, targetVar, tick, functionName=None) *creates a new `counter` program on the node with provided index (`direction` is `1` for `1 -> 0` or `0` for `0 -> 1`, `epoh` is wait duration in seconds, `targetVar` is switch control/force or `fun` variable, `tick` is millisecond timestamp variable, and `functionName` is optional `fun` variable)*
 29. **removeCounterProgram**(index, name) *removes a `counter` program by provided name from the node with provided index*

@@ -82,7 +82,7 @@ MERGED from [androidx.versionedparcelable:versionedparcelable:1.1.1] /home/irish
 		ADDED from /home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:13:9-59
 	android:usesCleartextTraffic
 		ADDED from /home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:14:9-44
-activity#com.aleksandar_damnjanovic.forge_node_delegate.LoginActivity
+activity#com.aleksandar_damnjanovic.forge_node_delegate.DelegatesActivity
 ADDED from /home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:16:9-25:20
 	android:windowSoftInputMode
 		ADDED from /home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:20:13-55
@@ -91,7 +91,7 @@ ADDED from /home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/An
 	android:configChanges
 		ADDED from /home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:19:13-74
 	android:name
-		ADDED from /home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:17:13-42
+		ADDED from /home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:17:13-46
 intent-filter#action:name:android.intent.action.MAIN+category:name:android.intent.category.LAUNCHER
 ADDED from /home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:21:13-24:29
 action#android.intent.action.MAIN

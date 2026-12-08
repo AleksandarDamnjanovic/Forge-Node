@@ -552,6 +552,16 @@ class nodeFactory:
                     })
                     self.__lastStreamStates[key] = 0
 
+    def _iterWritingRefs(self, wItem):
+        rawRefs = wItem.get("refs")
+        if isinstance(rawRefs, list) and len(rawRefs) > 0:
+            return [str(r).strip() for r in rawRefs if str(r).strip() != ""]
+        refStr = str(wItem.get("ref", "")).strip()
+        if refStr.startswith("[") and refStr.endswith("]"):
+            inner = refStr[1:-1]
+            return [r.strip() for r in inner.split(",") if r.strip() != ""]
+        return [refStr] if refStr != "" else []
+
     def processTelemetry(self, text, topic=None):
         delegateNode = None
         if topic is not None:
@@ -566,18 +576,26 @@ class nodeFactory:
         if delegateNode is not None:
             allowedReading = {str(item).strip() for item in delegateNode.getDelegateReading()}
             for wItem in delegateNode.getDelegateWriting():
-                wRef = str(wItem.get("ref", "")).strip()
-                if wRef.startswith("$"):
-                    allowedReading.add(wRef)
-                    wParts = wRef[1:].split("$", 1)
-                    if len(wParts) == 2 and wParts[0].isdigit():
-                        tNode = self.getNodeByIndex(int(wParts[0]))
-                        fVar = f"${wParts[1]}"
-                        if tNode is not None:
-                            for sw in tNode.getElementSwitches():
-                                if sw.getForce() == fVar and sw.getValue():
-                                    pVar = sw.getValue() if str(sw.getValue()).startswith("$") else f"${sw.getValue()}"
-                                    allowedReading.add(f"${wParts[0]}{pVar}")
+                for wRef in self._iterWritingRefs(wItem):
+                    if wRef.startswith("$"):
+                        allowedReading.add(wRef)
+                        wParts = wRef[1:].split("$", 1)
+                        if len(wParts) == 2 and wParts[0].isdigit():
+                            tNode = self.getNodeByIndex(int(wParts[0]))
+                            fVar = f"${wParts[1]}"
+                            if tNode is not None:
+                                for sw in tNode.getElementSwitches():
+                                    if sw.getForce() == fVar and sw.getValue():
+                                        pVar = sw.getValue() if str(sw.getValue()).startswith("$") else f"${sw.getValue()}"
+                                        allowedReading.add(f"${wParts[0]}{pVar}")
+                                for ls in tNode.getElementLists():
+                                    if ls.getForce() == fVar and ls.getState():
+                                        pVar = ls.getState() if str(ls.getState()).startswith("$") else f"${ls.getState()}"
+                                        allowedReading.add(f"${wParts[0]}{pVar}")
+                                for tr in tNode.getElementTriggers():
+                                    if tr.getForce() == fVar and tr.getValue():
+                                        pVar = tr.getValue() if str(tr.getValue()).startswith("$") else f"${tr.getValue()}"
+                                        allowedReading.add(f"${wParts[0]}{pVar}")
 
         tokens = [t.strip() for t in str(text).split(" ") if t.strip() != ""]
         responses = list()
@@ -646,16 +664,19 @@ class nodeFactory:
 
             if delegateNode is not None:
                 for wItem in delegateNode.getDelegateWriting():
-                    ref = str(wItem.get("ref", "")).strip()
-                    prefix = f"${targetIdx}$"
-                    if ref.startswith(prefix):
-                        candidateVar = ref[len(prefix):]
-                        if rest.startswith(candidateVar + "_") or rest.startswith("$" + candidateVar + "_"):
-                            matchedVarName = f"${candidateVar}"
-                            prefixLen = len(candidateVar) + 1 if rest.startswith(candidateVar + "_") else len(candidateVar) + 2
-                            rawVal = rest[prefixLen:]
-                            expectedType = str(wItem.get("type", "string")).strip()
-                            break
+                    isGroup = (str(wItem.get("type", "")).strip() == "array" and str(wItem.get("ref", "")).strip().startswith("["))
+                    for ref in self._iterWritingRefs(wItem):
+                        prefix = f"${targetIdx}$"
+                        if ref.startswith(prefix):
+                            candidateVar = ref[len(prefix):]
+                            if rest.startswith(candidateVar + "_") or rest.startswith("$" + candidateVar + "_"):
+                                matchedVarName = f"${candidateVar}"
+                                prefixLen = len(candidateVar) + 1 if rest.startswith(candidateVar + "_") else len(candidateVar) + 2
+                                rawVal = rest[prefixLen:]
+                                expectedType = None if isGroup else str(wItem.get("type", "string")).strip()
+                                break
+                    if matchedVarName is not None:
+                        break
 
             if matchedVarName is None:
                 if delegateNode is not None:

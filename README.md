@@ -3,17 +3,12 @@
 # Forge Node
 
 ## News
-- Since November 22: Forge Node is ready for testing.
-- Since November 29: Telemetry nodes have been introduced into the system as a major architectural improvement.
-- Since November 30:
-  - The Telemetry node has been replaced by the Delegate node, which can both read and write allowed system values.
-  - The counter program is now supported.
-  - The signal element is now supported.
-  - The Bridge node gained an additional feature called BRIDGE SUPERIOR for situations where the internet is accessible to a subnetwork.
-  - The Shunt node can now support multiple bridges.
+- Since December 8: you can download `fn_ai_guide.md` and feed it to your favorite AI assistant (Gemini, Grok, ChatGPT, or any other) to teach it how to write `.fn` scripts for you.
 
-## Video tutorials
+## Useful links
 - [YouTube tutorials](https://www.youtube.com/playlist?list=PLGrycSvrOKWc)
+- [Project page](https://aleksandardamnjanovic.github.io/Forge-Node/)
+- [Docker Image](https://hub.docker.com/r/kindspirittechnology/forge-node)
 
 ## Intro
 
@@ -33,6 +28,7 @@ Navigate into project root directory and use docker to create image with command
 - [How communication works](./docs/how_communication_works.md)
 - [Communication over administrative channel](./docs/communication_over_administrative_channel.md)
 - [FN Script](./docs/fn_script.md)
+- [AI `.fn` Script Guide (`fn_ai_guide.md`)](./docs/fn_ai_guide.md) — Compact specification you can feed to Gemini, Grok, ChatGPT, or any other AI so it can write valid `.fn` scripts for your setup.
 - [AU](./docs/au.md)
 - [Split system and wrappers](./docs/split_system_and_wrappers.md)
 - [REST API](./docs/rest_api.md)

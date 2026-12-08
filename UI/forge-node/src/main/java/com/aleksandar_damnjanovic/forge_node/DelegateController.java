@@ -96,10 +96,27 @@ public class DelegateController {
 		final Map<String, List<Map<String, String>>> listOptionsByVar = new LinkedHashMap<>();
 		final Map<String, String> forceToProgVar = new LinkedHashMap<>();
 		final Set<String> elementProgVars = new LinkedHashSet<>();
+		final Map<String, String> elementLabels = new LinkedHashMap<>();
 
 		TargetNodeInfo(int index, String name) {
 			this.index = index;
 			this.name = name;
+		}
+	}
+
+	private static final class WritingEntry {
+		final String type;
+		final String ref;
+		final List<String> refs;
+		final String unit;
+		final String label;
+
+		WritingEntry(String type, String ref, List<String> refs, String unit, String label) {
+			this.type = type;
+			this.ref = ref;
+			this.refs = refs;
+			this.unit = unit;
+			this.label = label;
 		}
 	}
 
@@ -111,6 +128,7 @@ public class DelegateController {
 		final String username;
 		final String password;
 		final List<String> readingRefs = new ArrayList<>();
+		final List<WritingEntry> writingEntries = new ArrayList<>();
 		final Map<String, String> writingRefTypes = new LinkedHashMap<>();
 		final Map<String, String> itemUnits = new LinkedHashMap<>();
 		final Map<String, String> itemLabels = new LinkedHashMap<>();
@@ -243,32 +261,52 @@ public class DelegateController {
 			Set<String> seenRefs = new LinkedHashSet<>();
 			StringBuilder cmd = new StringBuilder();
 			for (Map<String, Object> item : def.items) {
-				if (!Boolean.TRUE.equals(item.get("readable"))) {
-					continue;
-				}
-				String ref = String.valueOf(item.get("ref"));
-				int targetId = ((Number) item.get("targetNodeId")).intValue();
-				String varName = String.valueOf(item.get("varName"));
-				if (seenRefs.add(ref)) {
-					if (cmd.length() > 0) cmd.append(' ');
-					cmd.append("TL_").append(targetId).append("_$").append(varName);
-					refs.add(ref);
-				}
-				Object compObj = item.get("companionRef");
-				if (compObj != null) {
-					String compRef = String.valueOf(compObj).trim();
-					int[] compParsed = parseRef(compRef);
-					if (compParsed != null && seenRefs.add(compRef)) {
-						String compVar = compRef.substring(compRef.indexOf('$', 1) + 1);
-						if (cmd.length() > 0) cmd.append(' ');
-						cmd.append("TL_").append(compParsed[0]).append("_$").append(compVar);
-						refs.add(compRef);
-					}
-				}
+				appendTelemetryItem(item, seenRefs, refs, cmd);
 			}
 			if (cmd.length() > 0) {
 				this.lastRequestedRefs = refs;
 				publishLine(cmd.toString());
+			}
+		}
+
+		@SuppressWarnings("unchecked")
+		private void appendTelemetryItem(Map<String, Object> item, Set<String> seenRefs, List<String> refs, StringBuilder cmd) {
+			Object subObj = item.get("subItems");
+			if (subObj instanceof List) {
+				for (Object sub : (List<?>) subObj) {
+					if (sub instanceof Map) {
+						appendTelemetryItem((Map<String, Object>) sub, seenRefs, refs, cmd);
+					}
+				}
+				return;
+			}
+			if (!Boolean.TRUE.equals(item.get("readable"))) {
+				return;
+			}
+			Object refObj = item.get("ref");
+			Object idObj = item.get("targetNodeId");
+			Object varObj = item.get("varName");
+			if (refObj == null || !(idObj instanceof Number) || varObj == null) {
+				return;
+			}
+			String ref = String.valueOf(refObj);
+			int targetId = ((Number) idObj).intValue();
+			String varName = String.valueOf(varObj);
+			if (seenRefs.add(ref)) {
+				if (cmd.length() > 0) cmd.append(' ');
+				cmd.append("TL_").append(targetId).append("_$").append(varName);
+				refs.add(ref);
+			}
+			Object compObj = item.get("companionRef");
+			if (compObj != null) {
+				String compRef = String.valueOf(compObj).trim();
+				int[] compParsed = parseRef(compRef);
+				if (compParsed != null && seenRefs.add(compRef)) {
+					String compVar = compRef.substring(compRef.indexOf('$', 1) + 1);
+					if (cmd.length() > 0) cmd.append(' ');
+					cmd.append("TL_").append(compParsed[0]).append("_$").append(compVar);
+					refs.add(compRef);
+				}
 			}
 		}
 
@@ -392,6 +430,8 @@ public class DelegateController {
 		String username = stringVal(body.get("username"));
 		String password = body.get("password") == null ? "" : String.valueOf(body.get("password"));
 		String requestedTopic = stringVal(body.get("topic"));
+		String requestedName = stringVal(body.get("delegateName"));
+		String delegateFilter = !requestedTopic.isEmpty() ? requestedTopic : requestedName;
 		Integer requestedNodeId = null;
 		if (body.get("nodeId") != null) {
 			try {
@@ -410,7 +450,7 @@ public class DelegateController {
 			if (requestedNodeId != null && d.index != requestedNodeId) {
 				continue;
 			}
-			if (!requestedTopic.isEmpty() && !d.topic.equals(requestedTopic)) {
+			if (!delegateFilter.isEmpty() && !d.topic.equals(delegateFilter) && !d.name.equals(delegateFilter)) {
 				continue;
 			}
 			if (d.username.isEmpty() || d.password.isEmpty()) {
@@ -522,7 +562,7 @@ public class DelegateController {
 		}
 
 		for (Map<String, Object> item : def.items) {
-			if (ref.equals(item.get("ref")) && Boolean.FALSE.equals(item.get("writable"))) {
+			if (isNonWritableItemMatch(item, ref)) {
 				return ResponseEntity.status(403).body(Map.of(
 						"ok", false,
 						"error", "Only force variables can be written by a delegate; programmable variables are controlled by programs."
@@ -704,16 +744,36 @@ public class DelegateController {
 						if (clean.isEmpty()) {
 							continue;
 						}
+						Matcher arrM = Pattern.compile("^array\\s*\\[([^\\]]*)\\]\\s*$").matcher(clean);
+						if (arrM.matches()) {
+							List<String> groupRefs = new ArrayList<>();
+							for (String rawRef : arrM.group(1).split(",")) {
+								String trimmed = rawRef.trim();
+								if (!trimmed.isEmpty()) {
+									groupRefs.add(trimmed);
+								}
+							}
+							if (!groupRefs.isEmpty()) {
+								String normRef = "[" + String.join(", ", groupRefs) + "]";
+								def.writingEntries.add(new WritingEntry("array", normRef, groupRefs, ulMeta[1], ulMeta[2]));
+								for (String memberRef : groupRefs) {
+									def.writingRefTypes.putIfAbsent(memberRef, "string");
+								}
+							}
+							continue;
+						}
 						String[] parts = clean.split(" ");
 						String ref = null;
+						String wType = "string";
 						if (parts.length >= 2) {
+							wType = parts[0].trim();
 							ref = parts[1].trim();
-							def.writingRefTypes.put(ref, parts[0].trim());
 						} else if (parts[0].startsWith("$")) {
 							ref = parts[0].trim();
-							def.writingRefTypes.put(ref, "string");
 						}
 						if (ref != null) {
+							def.writingEntries.add(new WritingEntry(wType, ref, List.of(ref), ulMeta[1], ulMeta[2]));
+							def.writingRefTypes.put(ref, wType);
 							if (!ulMeta[1].isEmpty()) def.itemUnits.put(ref, ulMeta[1]);
 							if (!ulMeta[2].isEmpty()) def.itemLabels.put(ref, ulMeta[2]);
 						}
@@ -744,6 +804,17 @@ public class DelegateController {
 										for (String part : inner.split(",")) {
 											String itemVal = unquote(part.trim());
 											if (!itemVal.isEmpty()) {
+												Matcher rangeM = Pattern.compile("^([0-9]+)\\s*-\\s*([0-9]+)$").matcher(itemVal);
+												if (rangeM.matches()) {
+													int startNum = Integer.parseInt(rangeM.group(1));
+													int endNum = Integer.parseInt(rangeM.group(2));
+													if (endNum >= startNum && (endNum - startNum) <= 2000) {
+														for (int rv = startNum; rv <= endNum; rv++) {
+															arrItems.add(String.valueOf(rv));
+														}
+														continue;
+													}
+												}
 												arrItems.add(itemVal);
 											}
 										}
@@ -761,6 +832,11 @@ public class DelegateController {
 						if (clean.isEmpty()) {
 							continue;
 						}
+						String elemDisplayName = "";
+						Matcher qNameM = Pattern.compile("\"([^\"]+)\"").matcher(clean);
+						if (qNameM.find()) {
+							elemDisplayName = qNameM.group(1).trim();
+						}
 						List<String> eVars = new ArrayList<>();
 						Matcher refM = Pattern.compile("\\$[A-Za-z0-9_]+").matcher(clean);
 						while (refM.find()) {
@@ -771,23 +847,27 @@ public class DelegateController {
 								info.switchVars.add(eVars.get(0));
 								info.elementRoles.put(eVars.get(0), "switch");
 								info.elementProgVars.add(eVars.get(0));
+								if (!elemDisplayName.isEmpty()) info.elementLabels.putIfAbsent(eVars.get(0), elemDisplayName);
 							}
 							if (eVars.size() >= 2) {
 								info.elementRoles.put(eVars.get(1), "switch_force");
 								if (!eVars.get(1).equals(eVars.get(0))) {
 									info.forceToProgVar.put(eVars.get(1), eVars.get(0));
 								}
+								if (!elemDisplayName.isEmpty()) info.elementLabels.putIfAbsent(eVars.get(1), elemDisplayName);
 							}
 						} else if (clean.startsWith("trigger")) {
 							if (eVars.size() >= 1) {
 								info.elementRoles.put(eVars.get(0), "trigger");
 								info.elementProgVars.add(eVars.get(0));
+								if (!elemDisplayName.isEmpty()) info.elementLabels.putIfAbsent(eVars.get(0), elemDisplayName);
 							}
 							if (eVars.size() >= 2) {
 								info.elementRoles.put(eVars.get(1), "trigger_force");
 								if (!eVars.get(1).equals(eVars.get(0))) {
 									info.forceToProgVar.put(eVars.get(1), eVars.get(0));
 								}
+								if (!elemDisplayName.isEmpty()) info.elementLabels.putIfAbsent(eVars.get(1), elemDisplayName);
 							}
 						} else if (clean.startsWith("list")) {
 							List<String> idxVals = eVars.size() >= 1 ? info.arrayLiterals.getOrDefault(eVars.get(0), List.of()) : List.of();
@@ -805,6 +885,7 @@ public class DelegateController {
 								if (!opts.isEmpty()) {
 									info.listOptionsByVar.put(eVars.get(2), opts);
 								}
+								if (!elemDisplayName.isEmpty()) info.elementLabels.putIfAbsent(eVars.get(2), elemDisplayName);
 							}
 							if (eVars.size() >= 4) {
 								info.elementRoles.put(eVars.get(3), "list_force");
@@ -814,6 +895,7 @@ public class DelegateController {
 								if (!opts.isEmpty()) {
 									info.listOptionsByVar.put(eVars.get(3), opts);
 								}
+								if (!elemDisplayName.isEmpty()) info.elementLabels.putIfAbsent(eVars.get(3), elemDisplayName);
 							}
 						}
 					}
@@ -832,78 +914,171 @@ public class DelegateController {
 		}
 
 		for (DelegateDef def : delegates) {
-			Set<String> allRefs = new LinkedHashSet<>(def.readingRefs);
-			allRefs.addAll(def.writingRefTypes.keySet());
-			for (String ref : allRefs) {
-				int[] parsed = parseRef(ref);
-				if (parsed == null) {
+			Set<String> emittedWritingRefs = new LinkedHashSet<>();
+
+			for (String ref : def.readingRefs) {
+				if (def.writingRefTypes.containsKey(ref)) {
 					continue;
 				}
-				int targetId = parsed[0];
-				String varWithDollar = ref.substring(ref.indexOf('$', 1));
-				String varName = varWithDollar.substring(1);
-				TargetNodeInfo target = targetNodes.get(targetId);
-
-				boolean readable = def.readingRefs.contains(ref) || def.writingRefTypes.containsKey(ref);
-				boolean writable = def.writingRefTypes.containsKey(ref);
-				if (writable && target != null && target.elementProgVars.contains(varWithDollar)) {
-					// Element programmable variables are controlled by programs only; force variables are for delegates
-					writable = false;
-				}
-				String dataType = def.writingRefTypes.getOrDefault(
+				Map<String, Object> item = buildDelegateItem(
 						ref,
-						target != null ? target.varTypes.getOrDefault(varWithDollar, "string") : "string"
+						null,
+						def.itemLabels.getOrDefault(ref, ""),
+						def.itemUnits.getOrDefault(ref, ""),
+						true,
+						false,
+						targetNodes
 				);
+				if (item != null) {
+					def.items.add(item);
+				}
+			}
 
-				String kind = "sensor";
-				if (target != null && target.switchVars.contains(varWithDollar)) {
-					kind = "switch";
-				} else if (writable) {
-					String lower = varName.toLowerCase(Locale.ROOT);
-					if ("int".equals(dataType) && (lower.contains("switch") || lower.contains("light") || lower.contains("relay") || lower.contains("power") || lower.contains("led"))) {
-						kind = "switch";
-					} else {
-						kind = "control";
+			for (WritingEntry entry : def.writingEntries) {
+				if ("array".equals(entry.type) && entry.ref.startsWith("[")) {
+					List<Map<String, Object>> subItems = new ArrayList<>();
+					String firstNodeName = "";
+					for (String memberRef : entry.refs) {
+						Map<String, Object> sub = buildDelegateItem(
+								memberRef,
+								null,
+								def.itemLabels.getOrDefault(memberRef, ""),
+								def.itemUnits.getOrDefault(memberRef, ""),
+								true,
+								true,
+								targetNodes
+						);
+						if (sub != null) {
+							subItems.add(sub);
+							emittedWritingRefs.add(memberRef);
+							if (firstNodeName.isEmpty()) {
+								firstNodeName = String.valueOf(sub.getOrDefault("targetNodeName", ""));
+							}
+						}
 					}
-				} else if (target != null && target.sensorVars.contains(varWithDollar)) {
-					kind = "sensor";
-				}
-
-				String role = target != null ? target.elementRoles.getOrDefault(varWithDollar, "") : "";
-				if (role.isEmpty()) {
-					if (writable) {
-						role = "fun".equals(dataType) ? "fun" : "variable";
-					} else {
-						role = "sensor";
+					if (!subItems.isEmpty()) {
+						Map<String, Object> groupItem = new LinkedHashMap<>();
+						groupItem.put("ref", "group:" + entry.ref);
+						groupItem.put("targetNodeId", 0);
+						groupItem.put("targetNodeName", firstNodeName);
+						groupItem.put("varName", entry.ref);
+						groupItem.put("label", entry.label.isEmpty() ? "Control Group" : entry.label);
+						groupItem.put("unit", entry.unit);
+						groupItem.put("dataType", "array");
+						groupItem.put("readable", true);
+						groupItem.put("writable", true);
+						groupItem.put("kind", "group");
+						groupItem.put("role", "group");
+						groupItem.put("subItems", subItems);
+						def.items.add(groupItem);
+					}
+				} else if (!emittedWritingRefs.contains(entry.ref)) {
+					Map<String, Object> item = buildDelegateItem(
+							entry.ref,
+							entry.type,
+							entry.label,
+							entry.unit,
+							true,
+							true,
+							targetNodes
+					);
+					if (item != null) {
+						def.items.add(item);
+						emittedWritingRefs.add(entry.ref);
 					}
 				}
-
-				String scriptLabel = def.itemLabels.getOrDefault(ref, "");
-				String scriptUnit = def.itemUnits.getOrDefault(ref, "");
-
-				Map<String, Object> item = new LinkedHashMap<>();
-				item.put("ref", ref);
-				item.put("targetNodeId", targetId);
-				item.put("targetNodeName", target != null ? target.name : ("Node " + targetId));
-				item.put("varName", varName);
-				item.put("label", scriptLabel.isEmpty() ? formatFriendlyLabel(varName) : scriptLabel);
-				item.put("unit", scriptUnit);
-				item.put("dataType", dataType);
-				item.put("readable", readable);
-				item.put("writable", writable);
-				item.put("kind", kind);
-				item.put("role", role);
-				if (target != null && target.forceToProgVar.containsKey(varWithDollar)) {
-					item.put("companionRef", "$" + targetId + target.forceToProgVar.get(varWithDollar));
-				}
-				if (target != null && target.listOptionsByVar.containsKey(varWithDollar)) {
-					item.put("options", target.listOptionsByVar.get(varWithDollar));
-				}
-				def.items.add(item);
 			}
 		}
 
 		return delegates;
+	}
+
+	@SuppressWarnings("unchecked")
+	private boolean isNonWritableItemMatch(Map<String, Object> item, String ref) {
+		Object subObj = item.get("subItems");
+		if (subObj instanceof List) {
+			for (Object sub : (List<?>) subObj) {
+				if (sub instanceof Map && isNonWritableItemMatch((Map<String, Object>) sub, ref)) {
+					return true;
+				}
+			}
+			return false;
+		}
+		return ref.equals(item.get("ref")) && Boolean.FALSE.equals(item.get("writable"));
+	}
+
+	private Map<String, Object> buildDelegateItem(
+			String ref,
+			String declaredType,
+			String labelOverride,
+			String unitOverride,
+			boolean readable,
+			boolean allowWrite,
+			Map<Integer, TargetNodeInfo> targetNodes) {
+		int[] parsed = parseRef(ref);
+		if (parsed == null) {
+			return null;
+		}
+		int targetId = parsed[0];
+		String varWithDollar = ref.substring(ref.indexOf('$', 1));
+		String varName = varWithDollar.substring(1);
+		TargetNodeInfo target = targetNodes.get(targetId);
+
+		boolean writable = allowWrite;
+		if (writable && target != null && target.elementProgVars.contains(varWithDollar)) {
+			writable = false;
+		}
+		String dataType = (declaredType != null && !declaredType.isBlank())
+				? declaredType
+				: (target != null ? target.varTypes.getOrDefault(varWithDollar, "string") : "string");
+
+		String kind = "sensor";
+		if (target != null && target.switchVars.contains(varWithDollar)) {
+			kind = "switch";
+		} else if (writable) {
+			String lower = varName.toLowerCase(Locale.ROOT);
+			if ("int".equals(dataType) && (lower.contains("switch") || lower.contains("light") || lower.contains("relay") || lower.contains("power") || lower.contains("led"))) {
+				kind = "switch";
+			} else {
+				kind = "control";
+			}
+		} else if (target != null && target.sensorVars.contains(varWithDollar)) {
+			kind = "sensor";
+		}
+
+		String role = target != null ? target.elementRoles.getOrDefault(varWithDollar, "") : "";
+		if (role.isEmpty()) {
+			if (writable) {
+				role = "fun".equals(dataType) ? "fun" : "variable";
+			} else {
+				role = "sensor";
+			}
+		}
+
+		String elementLabel = target != null ? target.elementLabels.getOrDefault(varWithDollar, "") : "";
+		String effectiveLabel = (labelOverride != null && !labelOverride.isEmpty())
+				? labelOverride
+				: (!elementLabel.isEmpty() ? elementLabel : formatFriendlyLabel(varName));
+
+		Map<String, Object> item = new LinkedHashMap<>();
+		item.put("ref", ref);
+		item.put("targetNodeId", targetId);
+		item.put("targetNodeName", target != null ? target.name : ("Node " + targetId));
+		item.put("varName", varName);
+		item.put("label", effectiveLabel);
+		item.put("unit", unitOverride == null ? "" : unitOverride);
+		item.put("dataType", dataType);
+		item.put("readable", readable);
+		item.put("writable", writable);
+		item.put("kind", kind);
+		item.put("role", role);
+		if (target != null && target.forceToProgVar.containsKey(varWithDollar)) {
+			item.put("companionRef", "$" + targetId + target.forceToProgVar.get(varWithDollar));
+		}
+		if (target != null && target.listOptionsByVar.containsKey(varWithDollar)) {
+			item.put("options", target.listOptionsByVar.get(varWithDollar));
+		}
+		return item;
 	}
 
 	private String[] extractUnitAndLabel(String rawLine) {

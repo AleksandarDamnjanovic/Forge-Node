@@ -162,14 +162,19 @@ class node:
                 return item
         return None
 
-    def addDelegateWriting(self, varType, varRef):
+    def addDelegateWriting(self, varType, varRef, refs=None):
         support.lock.acquire()
         try:
             for item in self.__delegateWriting:
                 if item.get("ref") == varRef:
                     item["type"] = varType
+                    if refs is not None:
+                        item["refs"] = list(refs)
                     return True
-            self.__delegateWriting.append({"type": varType, "ref": varRef})
+            entry = {"type": varType, "ref": varRef}
+            if refs is not None:
+                entry["refs"] = list(refs)
+            self.__delegateWriting.append(entry)
             return True
         finally:
             support.lock.release()
@@ -776,13 +781,14 @@ class node:
     def processSerial(self):
         t = round(time.time())
         for s in self.__serials:
+            funName = s.getFunName()
+            if funName != None and self.getVariableValueByName(funName) != 1:
+                if self.getVariableValueByName(s.getSwitchTime()) != 0:
+                    self.setVariableValueByName(s.getSwitchTime(), 0)
+                continue
             if self.getVariableValueByName(s.getSwitchTime()) == 0:
                 self.setVariableValueByName(s.getSwitchTime(), t)
-            if s.getFunName() != None:
-                if self.getVariableValueByName(s.getFunName())==1:
-                    self.changeSwitch(s)
-            else:
-                self.changeSwitch(s)
+            self.changeSwitch(s)
     # **********************************************************************************************************
 
     # 📎 three function that deal with val condition program

@@ -45,7 +45,7 @@ class BRIDGE:
             return message + "\n"
 
         def processInstructions(this, rawMessage: str):
-            if not rawMessage or rawMessage.strip().startswith("Cr"):
+            if not rawMessage or rawMessage.strip().startswith("Cr") or rawMessage.strip().startswith("Ci"):
                 return
             all_instructions = NODE_INSTRUCTION.getListOfInstructions(rawMessage)
             if not all_instructions:

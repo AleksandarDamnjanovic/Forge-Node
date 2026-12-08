@@ -692,6 +692,49 @@ function renderDelegateCardsHtml(node) {
   const writingRowsHtml = node.delegateWriting
     .map((wItem, idx) => {
       const ref = wItem?.ref || "";
+      const isGroup = (wItem?.type === "array" && String(ref).trim().startsWith("["));
+      if (isGroup) {
+        const memberRefs = Array.isArray(wItem.refs) && wItem.refs.length > 0
+          ? wItem.refs
+          : String(ref).slice(1, -1).split(",").map((s) => s.trim()).filter(Boolean);
+        const wUnit = wItem?.unit || "";
+        const wLabel = wItem?.label || "";
+        const resolvedCount = memberRefs.filter((r) => readableMap.has(r)).length;
+        return `
+        <tr>
+          <td style="width:52px;font-family:var(--font-mono);color:var(--text-muted);border-bottom:none;">#${idx + 1}</td>
+          <td style="width:105px;border-bottom:none;">
+            <select class="select select-sm input-mono delegate-writing-type-select type-select-array" data-idx="${idx}">
+              <option value="array" selected>array</option>
+              <option value="string">string</option>
+              <option value="int">int</option>
+              <option value="float">float</option>
+              <option value="fun">fun</option>
+            </select>
+          </td>
+          <td style="min-width:200px;border-bottom:none;">
+            <input type="text" class="input input-sm input-mono delegate-writing-group-input" data-idx="${idx}" value="${escapeHtml(ref)}" placeholder="[$8$rf, $8$gf, $8$bf]" />
+          </td>
+          <td style="width:100px;border-bottom:none;">
+            <input type="text" class="input input-sm delegate-writing-unit" data-idx="${idx}" value="${escapeHtml(wUnit)}" placeholder="°C / %" />
+          </td>
+          <td style="min-width:180px;border-bottom:none;">
+            <input type="text" class="input input-sm delegate-writing-label" data-idx="${idx}" value="${escapeHtml(wLabel)}" placeholder="Group title (e.g. Light color)" />
+          </td>
+          <td style="width:44px;text-align:right;border-bottom:none;">
+            <button class="btn-icon danger delegate-writing-del" data-idx="${idx}" title="Remove from <writing>">✕</button>
+          </td>
+        </tr>
+        <tr>
+          <td colspan="6" style="padding-top:0;padding-bottom:10px;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:6px 10px;border-radius:6px;background:var(--bg-subtle, rgba(255,255,255,0.03));border:1px solid var(--border);font-size:11.5px;color:var(--text-muted);">
+              <span style="color:${resolvedCount === memberRefs.length && memberRefs.length > 0 ? "var(--text-main)" : "var(--danger)"};"><strong>Group:</strong> ${resolvedCount}/${memberRefs.length} variables resolved</span>
+              <span><strong>Role:</strong> <code>grouped controls</code></span>
+            </div>
+          </td>
+        </tr>
+      `;
+      }
       const info = readableMap.get(ref);
       const wType = wItem?.type || (info ? info.type : "string");
       const wUnit = wItem?.unit || "";
@@ -809,6 +852,7 @@ function renderDelegateCardsHtml(node) {
               ${writingPickerOptionsHtml}
             </select>
             <button type="button" class="btn btn-xs btn-primary" id="btnAddDelegateWriting">＋ Add to &lt;writing&gt;</button>
+            <button type="button" class="btn btn-xs btn-secondary" id="btnAddDelegateWritingGroup">＋ Add Group</button>
           `
           }
         </div>
@@ -1761,6 +1805,30 @@ function bindWorkspaceEvents(node) {
       showToast(`Added ${inferredType} ${picker.value} to <writing>`);
     });
   }
+
+  const btnAddDelegateWritingGroup = document.getElementById("btnAddDelegateWritingGroup");
+  if (btnAddDelegateWritingGroup) {
+    btnAddDelegateWritingGroup.addEventListener("click", () => {
+      if (!Array.isArray(node.delegateWriting)) node.delegateWriting = [];
+      const picker = document.getElementById("selDelegateAddWriting");
+      const firstRef = picker && picker.value ? picker.value : "$1$f1";
+      node.delegateWriting.push({ type: "array", ref: `[${firstRef}]`, refs: [firstRef], unit: "", label: "Control Group" });
+      markDirtyAndSync();
+    });
+  }
+
+  document.querySelectorAll(".delegate-writing-group-input").forEach((inp) => {
+    inp.addEventListener("input", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (!Array.isArray(node.delegateWriting) || !node.delegateWriting[idx]) return;
+      const raw = e.target.value;
+      const stripped = raw.replace(/^\[|\]$/g, "");
+      const refs = stripped.split(",").map((s) => s.trim()).filter(Boolean);
+      node.delegateWriting[idx].ref = raw.trim();
+      node.delegateWriting[idx].refs = refs;
+      syncWithoutFullWorkspaceRerender();
+    });
+  });
 
   document.querySelectorAll(".delegate-writing-type-select").forEach((sel) => {
     sel.addEventListener("change", (e) => {

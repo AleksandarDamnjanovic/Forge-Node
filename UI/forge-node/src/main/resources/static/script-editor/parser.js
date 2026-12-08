@@ -682,6 +682,17 @@ function parseFnScript(text) {
       if (!line) continue;
       const { stripped, unit: u, label: lbl } = extractQuotedUnitLabel(line);
       const clean = stripped.replace(/\s+/g, " ");
+      const arrMatch = clean.match(/^array\s*\[([^\]]*)\]\s*$/);
+      if (arrMatch) {
+        const refs = arrMatch[1]
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (refs.length > 0) {
+          delegateWriting.push({ type: "array", ref: `[${refs.join(", ")}]`, refs, unit: u, label: lbl });
+        }
+        continue;
+      }
       const parts = clean ? clean.split(" ") : [];
       if (parts.length >= 2) {
         delegateWriting.push({ type: parts[0].trim(), ref: parts[1].trim(), unit: u, label: lbl });
@@ -1203,6 +1214,54 @@ function validateFnModel(model) {
             section: "Writing",
             message: `Delegate <writing> entry "${wType} ${ref}" has invalid data type "${wType}" (must be int, float, string, array, or fun).`,
           });
+        }
+        if (wType === "array" && ref.startsWith("[") && ref.endsWith("]")) {
+          const memberRefs = Array.isArray(wItem.refs) && wItem.refs.length > 0
+            ? wItem.refs
+            : ref.slice(1, -1).split(",").map((s) => s.trim()).filter(Boolean);
+          if (memberRefs.length === 0) {
+            diagnostics.push({
+              severity: "error",
+              nodeIndex: nIdx,
+              section: "Writing",
+              message: `Delegate <writing> group "${ref}" must contain at least one $<node>$<var> reference.`,
+            });
+            continue;
+          }
+          for (const memberRef of memberRefs) {
+            const mm = memberRef.match(/^\$([0-9]+)(\$[a-zA-Z0-9_]+)$/);
+            if (!mm) {
+              diagnostics.push({
+                severity: "error",
+                nodeIndex: nIdx,
+                section: "Writing",
+                message: `Invalid group member "${memberRef}" in <writing> "${ref}". Expected $<nodeIndex>$<varName>.`,
+              });
+              continue;
+            }
+            const targetNodeId = parseInt(mm[1], 10);
+            const targetVarName = mm[2];
+            const targetNode = nodeMap.get(targetNodeId);
+            if (!targetNode || targetNode.type === "DELEGATE") {
+              diagnostics.push({
+                severity: "error",
+                nodeIndex: nIdx,
+                section: "Writing",
+                message: `Delegate <writing> group "${ref}" references "${memberRef}", but Node #${targetNodeId} does not exist (or is a DELEGATE node).`,
+              });
+            } else {
+              const found = (targetNode.variables || []).find((tv) => tv.name === targetVarName);
+              if (!found) {
+                diagnostics.push({
+                  severity: "error",
+                  nodeIndex: nIdx,
+                  section: "Writing",
+                  message: `Delegate <writing> group "${ref}" references "${memberRef}", but variable "${targetVarName}" does not exist on Node #${targetNodeId}.`,
+                });
+              }
+            }
+          }
+          continue;
         }
         const m = ref.match(/^\$([0-9]+)(\$[a-zA-Z0-9_]+)$/);
         if (!m) {

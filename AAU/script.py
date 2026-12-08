@@ -406,6 +406,23 @@ def addDelegateWriting(index, varType, varRef):
         varRef = str(varRef).strip()
         if varType not in ("int", "float", "string", "array", "fun"):
             return "ERROR"
+        if varType == "array" and varRef.startswith("[") and varRef.endswith("]"):
+            rawRefs = [r.strip() for r in varRef[1:-1].split(",") if r.strip() != ""]
+            if len(rawRefs) == 0:
+                return "ERROR"
+            for rr in rawRefs:
+                m = re.match(r"^\$([0-9]+)\$([a-zA-Z0-9_]+)$", rr)
+                if not m:
+                    return "ERROR"
+                tIdx = int(m.group(1))
+                tVar = f"${m.group(2)}"
+                tNode = support.factory.getNodeByIndex(tIdx)
+                if tNode == None or tNode.getVariable(tVar) == None:
+                    return "ERROR"
+            normRef = "[" + ", ".join(rawRefs) + "]"
+            if n.addDelegateWriting(varType, normRef, rawRefs):
+                return "UPDATED"
+            return "ERROR"
         m = re.match(r"^\$([0-9]+)\$([a-zA-Z0-9_]+)$", varRef)
         if not m:
             return "ERROR"

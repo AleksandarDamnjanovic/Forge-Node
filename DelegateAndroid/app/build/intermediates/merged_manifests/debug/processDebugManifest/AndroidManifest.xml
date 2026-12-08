@@ -29,7 +29,7 @@
         android:theme="@style/Theme.AppCompat.NoActionBar"
         android:usesCleartextTraffic="true" >
         <activity
-            android:name="com.aleksandar_damnjanovic.forge_node_delegate.LoginActivity"
+            android:name="com.aleksandar_damnjanovic.forge_node_delegate.DelegatesActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="true"
             android:windowSoftInputMode="adjustResize" >

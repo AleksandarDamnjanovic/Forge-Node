@@ -222,6 +222,9 @@ boolean NODE::processInstruction(char* instruction){
         return false;
     strncpy(inst, token, sizeof(inst) - 1);
 
+    if(strcmp(inst, "I") != 0)
+        return false;
+
     token = strtok_r(NULL, "_", &saveptr);
     if(token == NULL)
         return false;

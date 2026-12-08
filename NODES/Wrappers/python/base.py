@@ -22,7 +22,7 @@ def onConnect(client, data, flags, returnCode):
 
 def onMessage(client, data, message):
     messageText = message.payload.decode("utf-8")
-    if str(messageText).startswith("Cr"):
+    if str(messageText).startswith("Cr") or str(messageText).startswith("Ci"):
         return
     support.node.processInstructions(messageText)
     print(messageText)

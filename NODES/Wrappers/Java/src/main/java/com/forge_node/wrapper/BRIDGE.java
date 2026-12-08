@@ -408,7 +408,7 @@ public class BRIDGE {
 
         @Override 
         public void processInstructions(String rawMessage){
-            if(rawMessage == null || rawMessage.startsWith("Cr"))
+            if(rawMessage == null || rawMessage.startsWith("Cr") || rawMessage.startsWith("Ci"))
                 return;
             List<NODE_INSTRUCTION> allInstructions= NODE_INSTRUCTION.getListOfInstructions(rawMessage);
             if(allInstructions.isEmpty())

@@ -171,6 +171,13 @@ def parseNodes(factory, __nodes, __globalVars):
                         if line != "":
                             stripped, u, lbl = extract_unit_label(line)
                             clean = " ".join(stripped.split())
+                            arrMatch = re.match(r"^array\s*\[([^\]]*)\]\s*$", clean)
+                            if arrMatch:
+                                refs = [r.strip() for r in arrMatch.group(1).split(",") if r.strip() != ""]
+                                if len(refs) > 0:
+                                    normRef = "[" + ", ".join(refs) + "]"
+                                    delegateWriting.append({"type": "array", "ref": normRef, "refs": refs, "unit": u, "label": lbl})
+                                continue
                             parts = clean.split(" ") if clean else []
                             if len(parts) >= 2:
                                 wType = parts[0].strip()

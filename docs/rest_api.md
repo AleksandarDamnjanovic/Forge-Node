@@ -336,16 +336,23 @@ async function sendForgeNodeCommand(command) {
 
 ## Delegate Channel API (`/api/delegate/*`)
 
-For user-facing delegate clients (such as the `DelegateAndroid` / **FN Delegate** app), `UI/forge-node` exposes a dedicated, scoped channel isolated from admin endpoints. Clients authenticate using the `username` and SHA-256 `password` configured in the `DELEGATE` node's `<meta>` block in `AAU/script/working.fn`, so no MQTT certificates need to be deployed to mobile devices.
+For user-facing delegate clients (such as the `DelegateAndroid` / **FN Delegate** app), `UI/forge-node` exposes a dedicated, scoped channel isolated from admin endpoints. A single `FN Delegate` installation can store and connect to multiple delegates across multiple Forge Node servers simultaneously; each delegate card stores `(serverUrl, delegateTopicOrName, username, password)` locally so expired sessions (`HTTP 401`) trigger automatic silent re-login (falling back to a credential prompt only if rejected), prevents duplicate cards on the same server, and supports editing credentials or deleting delegates.
+
+Clients authenticate using the `username` and SHA-256 `password` configured in the `DELEGATE` node's `<meta>` block in `AAU/script/working.fn`, so no MQTT certificates need to be deployed to mobile devices.
 
 | Method & Path | Auth | Description |
 | :--- | :--- | :--- |
-| `POST /api/delegate/login` | Public | Authenticates `{ "username", "password" }` (optional `nodeId` / `topic`) against `DELEGATE` nodes in `working.fn`. Returns a Bearer `token` and the delegate's `items` schema (`switch`, `sensor`, `control`). |
-| `GET /api/delegate/config` | Bearer token | Returns the authenticated delegate's current configuration and permitted `items` from `working.fn`. |
-| `GET /api/delegate/stream` | Bearer token or `?token=` | Server-Sent Events (`text/event-stream`) pushing real-time `telemetry` (`RD_...` values) for that delegate's topic, polling `TL_...` every `epoh` seconds while connected. |
+| `POST /api/delegate/login` | Public | Authenticates `{ "username", "password", "topic"?, "delegateName"?, "nodeId"? }` against `DELEGATE` nodes in `working.fn` (`topic` / `delegateName` matches either the script MQTT `topic` or human-readable `name`). Returns a Bearer `token` and the delegate's `items` schema (`switch_force`, `sensor`, `list_force`, `trigger_force`, `group`, etc.). |
+| `GET /api/delegate/config` | Bearer token | Returns the authenticated delegate's current configuration and permitted `items` from `working.fn`, expanding `[start-end]` range arrays into options and returning `role: "group"` (`dataType: "array"`, `subItems: [...]`) for grouped `<writing>` controls. |
+| `GET /api/delegate/stream` | Bearer token or `?token=` | Server-Sent Events (`text/event-stream`) pushing real-time `telemetry` (`RD_...` values) for that delegate's topic, polling `TL_...` every `epoh` seconds (including all `subItems` and companion programmable refs) while connected. |
 | `POST /api/delegate/read` | Bearer token | Triggers an immediate `TL_...` telemetry read on the delegate's topic. |
-| `POST /api/delegate/write` | Bearer token | Sends `{ "ref": "$<nodeIdx>$<varName>", "value": "<val>" }` as `RI_...` if `ref` is permitted in the delegate's `<writing>` block. |
+| `POST /api/delegate/write` | Bearer token | Sends `{ "ref": "$<nodeIdx>$<varName>", "value": "<val>" }` as `RI_...` if `ref` (single or inside a `group` `subItems`) is permitted in the delegate's `<writing>` block. Writes to element programmable variables are rejected (force-only). |
 | `POST /api/delegate/logout` | Bearer token | Invalidates the delegate session token. |
+
+In `FN Delegate`, returned items render dynamically by role:
+- `list_force` / `list`: option buttons + `Release` for `<= 10` options, or a `SeekBar` slider + `Release` for `> 10` options (e.g., `[0-255]`), with `Auto: <val>` companion readout.
+- `trigger_force` / `trigger`: transmitter text card supporting arbitrary non-space strings up to 40 characters + `Release` + `Auto: <val>` readout.
+- `group` (`array [...]`): unified card grouping related `subItems` with a `Release All` action; a 3-channel `0–255` group also displays a live RGB color preview swatch.
 
 ### Nginx Reverse Proxy Configuration for SSE (`/api/delegate/stream`)
 

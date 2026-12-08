@@ -13,11 +13,24 @@ import java.nio.charset.StandardCharsets;
 
 public class DelegateApiClient {
 
+    public static final class ApiHttpException extends Exception {
+        public final int statusCode;
+
+        public ApiHttpException(int statusCode, String message) {
+            super(message);
+            this.statusCode = statusCode;
+        }
+
+        public boolean isUnauthorized() {
+            return statusCode == 401;
+        }
+    }
+
     public interface StreamListener {
         void onConnected();
         void onTelemetry(JSONObject values);
         void onStatus(String message);
-        void onDisconnected(String reason);
+        void onDisconnected(String reason, boolean authError);
     }
 
     private volatile boolean streamRunning = false;
@@ -35,9 +48,19 @@ public class DelegateApiClient {
     }
 
     public JSONObject login(String baseUrl, String username, String password) throws Exception {
+        return login(baseUrl, username, password, null, null);
+    }
+
+    public JSONObject login(String baseUrl, String username, String password, String topicOrName, Integer nodeId) throws Exception {
         JSONObject body = new JSONObject();
         body.put("username", username);
         body.put("password", password);
+        if (topicOrName != null && !topicOrName.trim().isEmpty()) {
+            body.put("topic", topicOrName.trim());
+        }
+        if (nodeId != null && nodeId > 0) {
+            body.put("nodeId", nodeId);
+        }
         return postJson(normalizeBaseUrl(baseUrl) + "/api/delegate/login", null, body);
     }
 
@@ -84,7 +107,7 @@ public class DelegateApiClient {
                     if (code != 200) {
                         if (code == 401) {
                             streamRunning = false;
-                            listener.onDisconnected("Session expired (401)");
+                            listener.onDisconnected("Session expired (401)", true);
                             break;
                         }
                         throw new Exception("HTTP " + code);
@@ -202,7 +225,7 @@ public class DelegateApiClient {
             JSONObject obj = sb.length() > 0 ? new JSONObject(sb.toString()) : new JSONObject();
             if (code < 200 || code >= 300) {
                 String err = obj.optString("error", "Request failed (HTTP " + code + ")");
-                throw new Exception(err);
+                throw new ApiHttpException(code, err);
             }
             return obj;
         } finally {

@@ -1,8 +1,1 @@
-- Since November 22: Forge Node is ready for testing.
-- Since November 29: Telemetry nodes have been introduced into the system as a major architectural improvement.
-- Since November 30:
-  - The Telemetry node has been replaced by the Delegate node, which can both read and write allowed system values.
-  - The counter program is now supported.
-  - The signal element is now supported.
-  - The Bridge node gained an additional feature called BRIDGE SUPERIOR for situations where the internet is accessible to a subnetwork.
-  - The Shunt node can now support multiple bridges.
+- Since December 8: you can download fn_ai_guide.md and feed it to your favorite AI assistant (Gemini, Grok, ChatGPT, or any other) to teach it how to write .fn scripts for you.

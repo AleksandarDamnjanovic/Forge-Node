@@ -112,7 +112,7 @@ public class NODE {
     }
 
     public void processInstructions(String rawMessage){
-        if(rawMessage.startsWith("Cr"))
+        if(rawMessage == null || rawMessage.startsWith("Cr") || rawMessage.startsWith("Ci"))
             return;
         ArrayList<NODE_INSTRUCTION> lista= NODE_INSTRUCTION.getListOfInstructions(rawMessage);
         for(int i = 0; i < lista.size(); i++){

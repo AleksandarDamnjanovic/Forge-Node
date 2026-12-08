@@ -57,7 +57,7 @@ String BRIDGE::bridgeNODE::getResponse() {
 
 void BRIDGE::bridgeNODE::processMessage(String rawMessage) {
     rawMessage.trim();
-    if (rawMessage.length() == 0 || rawMessage.startsWith("Cr"))
+    if (rawMessage.length() == 0 || rawMessage.startsWith("Cr") || rawMessage.startsWith("Ci"))
         return;
 
     std::vector<NODE_INSTRUCTION> allInstructions = NODE_INSTRUCTION::getListOfInstructions(rawMessage);

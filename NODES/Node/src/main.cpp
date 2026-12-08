@@ -20,10 +20,10 @@ Adafruit_MQTT_Publish *publishing;
 Adafruit_MQTT_Subscribe *subscribing;
 
 NODE *node;
-int switches[2]={D7, D8};
-boolean states[2]= {false, false};
-String transmitters[2] = {"none", "none"};
-float sensors[2]={0.0, 0.0}; 
+int switches[1]={D8};
+boolean states[1]= {false};
+String transmitters[0] = {};
+String signals[0] = {};
 
 void MQTT_CONNECT();
 
@@ -60,9 +60,11 @@ void setup() {
                     states,
                     transmitters,
                     sensors,
-                    2,
-                    2,
-                    2);
+                    1,
+                    0,
+                    0,
+                    signals,
+                    0);
 }
 
 unsigned long t = 0;
@@ -79,7 +81,7 @@ void loop() {
     while((sub= mqtt->readSubscription(1000)))
         if(sub==subscribing){
             String message = String((char*)subscribing->lastread);
-            if(message.startsWith("Cr"))
+            if(message.startsWith("Cr") || message.startsWith("Ci"))
                 break;
             node->processMessage(message);
             String response = node->getResponse();
