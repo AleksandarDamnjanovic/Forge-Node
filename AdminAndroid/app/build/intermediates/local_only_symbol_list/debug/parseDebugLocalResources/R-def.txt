@@ -1,4 +1,13 @@
 R_DEF: Internal format may change without notice
 local
+drawable ic_delete
 drawable ic_forge_node
+drawable ic_mic
+drawable ic_send
+drawable ic_settings
+drawable ic_stop
+drawable ic_tab_admin
+drawable ic_tab_ai
+drawable ic_volume_off
+drawable ic_volume_up
 string app_name

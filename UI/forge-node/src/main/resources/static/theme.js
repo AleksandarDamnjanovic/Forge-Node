@@ -1106,4 +1106,15 @@
   };
 
   syncThemeFromServer();
+
+  // Load Spark AI Assistant drawer on all authenticated web pages (skipped on login or inside AdminAndroid WebViews)
+  try {
+    const p = String(window.location.pathname || "").toLowerCase();
+    if (p !== "/login" && !p.endsWith("/login.html") && !window.__fnDisableWebAi && !window.__fnAndroidFetchPatched) {
+      const s = document.createElement("script");
+      s.src = "/ai-assistant.js?v=1";
+      s.defer = true;
+      document.head.appendChild(s);
+    }
+  } catch (_) {}
 })();

@@ -44,6 +44,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
     private final AtomicBoolean reauthInProgress = new AtomicBoolean(false);
     private volatile boolean activityDestroyed = false;
 
+    private ImageView headerIcon;
     private TextView txtTitle;
     private TextView txtStatusPill;
     private LinearLayout cardsContainer;
@@ -111,12 +112,15 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         btnBack.setOnClickListener(v -> goToDelegates());
         header.addView(btnBack);
 
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(R.drawable.ic_delegate);
+        headerIcon = DelegateIcons.createBadgeView(
+                this,
+                profile != null ? profile.iconKey : DelegateIcons.DEFAULT_KEY,
+                38
+        );
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(38), dp(38));
         iconLp.rightMargin = dp(10);
-        icon.setLayoutParams(iconLp);
-        header.addView(icon);
+        headerIcon.setLayoutParams(iconLp);
+        header.addView(headerIcon);
 
         LinearLayout titleCol = new LinearLayout(this);
         titleCol.setOrientation(LinearLayout.VERTICAL);
@@ -269,7 +273,13 @@ public class DelegateDashboardActivity extends AppCompatActivity {
     private void renderDelegate(JSONObject delegate) {
         this.currentDelegateObj = delegate;
         this.currentDelegateIndex = delegate.optInt("index", 0);
-        String name = delegate.optString("name", "FN Delegate");
+        String name = delegate.optString("name", "").trim();
+        if (name.isEmpty() && profile != null) {
+            name = profile.getDisplayTitle();
+        }
+        if (name.isEmpty()) {
+            name = "FN Delegate";
+        }
         txtTitle.setText(name);
 
         cardsContainer.removeAllViews();
@@ -1549,6 +1559,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
 
     private void openPreferencesDialog() {
         String[] options = new String[]{
+                "Change delegate icon",
                 "Change delegate credentials",
                 "Reset all custom labels & units to script defaults",
                 "Clean up customizations for removed script items"
@@ -1557,14 +1568,23 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                 .setTitle("Delegate Preferences")
                 .setItems(options, (dlg, which) -> {
                     if (which == 0) {
-                        promptCredentialsDialog(false, "Update server, delegate name, or credentials:");
+                        DelegateIcons.showIconPickerDialog(this, profile.iconKey, chosenKey -> {
+                            profile.iconKey = chosenKey;
+                            session.updateProfile(profile);
+                            if (headerIcon != null) {
+                                DelegateIcons.applyIcon(headerIcon, chosenKey, 38);
+                            }
+                            Toast.makeText(this, "Delegate icon updated", Toast.LENGTH_SHORT).show();
+                        });
                     } else if (which == 1) {
+                        promptCredentialsDialog(false, "Update server, delegate name, or credentials:");
+                    } else if (which == 2) {
                         session.clearAllOverrides(profile.serverUrl, currentDelegateIndex);
                         if (currentDelegateObj != null) {
                             renderDelegate(currentDelegateObj);
                         }
                         Toast.makeText(this, "Reset to script defaults", Toast.LENGTH_SHORT).show();
-                    } else if (which == 2) {
+                    } else if (which == 3) {
                         Set<String> activeRefs = new HashSet<>();
                         if (currentDelegateObj != null) {
                             JSONArray items = currentDelegateObj.optJSONArray("items");
@@ -1766,7 +1786,10 @@ public class DelegateDashboardActivity extends AppCompatActivity {
 
         layout.addView(makeDialogLabel("Delegate Name / MQTT Topic"));
         EditText inpDel = makeDialogInput("Full delegate name or topic", InputType.TYPE_CLASS_TEXT);
-        inpDel.setText(profile.getEffectiveFilterTopicOrName());
+        String displayOrFilter = (profile.delegateName != null && !profile.delegateName.trim().isEmpty())
+                ? profile.delegateName.trim()
+                : profile.getEffectiveFilterTopicOrName();
+        inpDel.setText(displayOrFilter);
         layout.addView(inpDel);
 
         layout.addView(makeDialogLabel("Username"));

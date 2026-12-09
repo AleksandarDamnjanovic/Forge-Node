@@ -623,7 +623,16 @@ drawable ic_call_answer_video
 drawable ic_call_answer_video_low
 drawable ic_call_decline
 drawable ic_call_decline_low
+drawable ic_delete
 drawable ic_forge_node
+drawable ic_mic
+drawable ic_send
+drawable ic_settings
+drawable ic_stop
+drawable ic_tab_admin
+drawable ic_tab_ai
+drawable ic_volume_off
+drawable ic_volume_up
 drawable notification_action_background
 drawable notification_bg
 drawable notification_bg_low

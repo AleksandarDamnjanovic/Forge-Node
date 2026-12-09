@@ -308,10 +308,10 @@ function renderWorkspace() {
           </div>
           <div class="field-group">
             <label class="field-label">Human Name</label>
-            <input type="text" class="input" id="inpNodeName" value="${escapeHtml(node.name)}" placeholder="e.g. First floor" />
+            <input type="text" class="input" id="inpNodeName" value="${escapeHtml(node.name)}" placeholder="e.g. First floor / Дневна соба" />
           </div>
           <div class="field-group">
-            <label class="field-label">Machine Topic (no spaces)</label>
+            <label class="field-label">Machine Topic (Latin only, no spaces)</label>
             <input type="text" class="input input-mono" id="inpNodeTopic" value="${escapeHtml(node.topic)}" placeholder="e.g. 1f" />
           </div>
           <div class="field-group">

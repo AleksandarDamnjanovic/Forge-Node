@@ -1,11 +1,47 @@
 [
     {
-        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_switch_node.xml.flat",
-        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_switch_node.xml"
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_fan.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_fan.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_security.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_security.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_kitchen.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_kitchen.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_light.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_light.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_room.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_room.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_garage.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_garage.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_lock.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_lock.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_garden.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_garden.xml"
     },
     {
         "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_delegate.png.flat",
         "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_delegate.png"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_water.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_water.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_thermostat.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_thermostat.xml"
     },
     {
         "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_control_node.xml.flat",
@@ -14,5 +50,33 @@
     {
         "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_sensor_node.xml.flat",
         "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_sensor_node.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_factory.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_factory.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_bolt.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_bolt.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_switch_node.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_switch_node.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_solar.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_solar.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_home.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_home.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_tune.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_tune.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node_delegate.app-debug-23:/drawable_ic_del_server.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node_delegate.app-main-25:/drawable/ic_del_server.xml"
     }
 ]

@@ -141,6 +141,11 @@ public class LiveMqttStreamActivity extends BaseForgeActivity {
 
     @Override
     protected int getNavTabIndex() {
+        return 0;
+    }
+
+    @Override
+    protected int getAdminSubTabIndex() {
         return 2;
     }
 

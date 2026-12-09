@@ -21,6 +21,7 @@ public class SessionManager {
     private static final String KEY_COLOR_THEME = "color_theme";
     private static final String KEY_UI_STYLE = "ui_style";
     private static final String KEY_ICON_PACK = "icon_pack";
+    private static final String KEY_LAST_ADMIN_SUB_TAB = "last_admin_sub_tab";
 
     private final SharedPreferences prefs;
 
@@ -175,5 +176,16 @@ public class SessionManager {
 
     public String getIconPack() {
         return prefs.getString(KEY_ICON_PACK, "emoji");
+    }
+
+    public int getLastAdminSubTab() {
+        int idx = prefs.getInt(KEY_LAST_ADMIN_SUB_TAB, 0);
+        return (idx >= 0 && idx <= 3) ? idx : 0;
+    }
+
+    public void setLastAdminSubTab(int idx) {
+        if (idx >= 0 && idx <= 3) {
+            prefs.edit().putInt(KEY_LAST_ADMIN_SUB_TAB, idx).apply();
+        }
     }
 }

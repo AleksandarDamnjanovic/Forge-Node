@@ -1,6 +1,22 @@
 R_DEF: Internal format may change without notice
 local
 drawable ic_control_node
+drawable ic_del_bolt
+drawable ic_del_factory
+drawable ic_del_fan
+drawable ic_del_garage
+drawable ic_del_garden
+drawable ic_del_home
+drawable ic_del_kitchen
+drawable ic_del_light
+drawable ic_del_lock
+drawable ic_del_room
+drawable ic_del_security
+drawable ic_del_server
+drawable ic_del_solar
+drawable ic_del_thermostat
+drawable ic_del_tune
+drawable ic_del_water
 drawable ic_delegate
 drawable ic_sensor_node
 drawable ic_switch_node

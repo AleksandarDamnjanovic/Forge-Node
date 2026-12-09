@@ -36,6 +36,7 @@ public class DelegateSession {
         public String password;
         public String token;
         public String delegateJson;
+        public String iconKey;
 
         public DelegateProfile() {
             this.id = UUID.randomUUID().toString();
@@ -48,17 +49,28 @@ public class DelegateSession {
             this.password = "";
             this.token = "";
             this.delegateJson = "";
+            this.iconKey = DelegateIcons.DEFAULT_KEY;
         }
 
         public String getDisplayTitle() {
             if (delegateName != null && !delegateName.trim().isEmpty()) {
                 return delegateName.trim();
             }
-            if (delegateTopicOrName != null && !delegateTopicOrName.trim().isEmpty()) {
-                return delegateTopicOrName.trim();
+            if (delegateJson != null && !delegateJson.trim().isEmpty()) {
+                try {
+                    String parsedName = new JSONObject(delegateJson).optString("name", "").trim();
+                    if (!parsedName.isEmpty()) {
+                        this.delegateName = parsedName;
+                        return parsedName;
+                    }
+                } catch (Exception ignored) {
+                }
             }
-            if (delegateTopic != null && !delegateTopic.trim().isEmpty()) {
-                return delegateTopic.trim();
+            if (delegateTopicOrName != null && !delegateTopicOrName.trim().isEmpty()) {
+                String val = delegateTopicOrName.trim();
+                if (delegateTopic == null || delegateTopic.trim().isEmpty() || !val.equals(delegateTopic.trim())) {
+                    return val;
+                }
             }
             return "Delegate";
         }
@@ -112,6 +124,7 @@ public class DelegateSession {
                 obj.put("password", password == null ? "" : password);
                 obj.put("token", token == null ? "" : token);
                 obj.put("delegateJson", delegateJson == null ? "" : delegateJson);
+                obj.put("iconKey", DelegateIcons.resolve(iconKey).key);
             } catch (Exception ignored) {
             }
             return obj;
@@ -132,6 +145,10 @@ public class DelegateSession {
             p.password = obj.optString("password", "");
             p.token = obj.optString("token", "");
             p.delegateJson = obj.optString("delegateJson", "");
+            p.iconKey = DelegateIcons.resolve(obj.optString("iconKey", "")).key;
+            if (p.delegateName.isEmpty() && !p.delegateJson.isEmpty()) {
+                p.applyDelegateJson(p.delegateJson);
+            }
             return p;
         }
     }

@@ -43,14 +43,14 @@ class nodeFactory:
     # 📎 the backup-script file, while new content is stored into script.kst 
     def updateScript(self):
         content = self.readAll()
-        f = open(support.scriptFile, "r")
+        f = open(support.scriptFile, "r", encoding="utf-8")
         old= f.read()
         f.close()
         if support.backupScriptFile != "":
-            f = open(support.backupScriptFile, "w")
+            f = open(support.backupScriptFile, "w", encoding="utf-8")
             f.write(old)
             f.close()
-        f = open(support.scriptFile, "w")
+        f = open(support.scriptFile, "w", encoding="utf-8")
         f.write(content)
         f.close()
 

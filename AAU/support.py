@@ -19,7 +19,7 @@ password = ""
 lock = threading.RLock()
 rerunLock = threading.RLock()
 
-file = open("./configuration.conf", "r")
+file = open("./configuration.conf", "r", encoding="utf-8")
 configuration = file.read()
 configuration = configuration.split("\n")
 file.close()

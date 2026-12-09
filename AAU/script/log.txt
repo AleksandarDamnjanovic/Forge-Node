@@ -1167,3 +1167,7 @@
 *** 08.12.2026 22:17:57 *** MESSAGE: Processing script
 *** 08.12.2026 23:04:36 *** MESSAGE: Processing script
 *** 08.12.2026 23:04:36 *** WARNING: Delegate node 11 attempted unauthorized or malformed write: RI_8_$r_10
+*** 09.12.2026 21:33:38 *** MESSAGE: Processing script
+*** 09.12.2026 21:33:52 *** MESSAGE: Processing script
+*** 09.12.2026 21:33:52 *** ERROR: Script parsing error!!! Headers or meta, not formed properly!!!
+*** 09.12.2026 21:33:52 *** ERROR: AAU terminated!!!

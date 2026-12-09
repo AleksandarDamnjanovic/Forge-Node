@@ -231,8 +231,10 @@ public class FileTransferController {
     }
 
     private static final Pattern FN_HEADER_PATTERN = Pattern.compile(
-            "^\\s*([0-9]+)\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*\"([^\"]*)\"\\s*,\\s*\\[\\s*(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE)\\s*\\]\\s*\\)\\s*$"
+            "^\\s*([0-9]+)\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*\"([^\"]*)\"\\s*,\\s*\\[\\s*(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE|STREAM)\\s*\\]\\s*\\)\\s*$"
     );
+
+    private static final Pattern FN_TOPIC_PATTERN = Pattern.compile("^[A-Za-z0-9_-]+$");
 
     private static final Pattern FN_COUNTER_PATTERN = Pattern.compile(
             "^\\s*(?:(\\$[a-zA-Z0-9_]+)\\s*=\\s*)?counter\\s*\\(\\s*\"([^\"]+)\"\\s*,\\s*(0|1)\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+|[0-9]+)\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+)\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+)\\s*\\)\\s*$"
@@ -300,7 +302,23 @@ public class FileTransferController {
             if (!seenIds.add(nodeId)) {
                 return "Invalid .fn script: duplicate node index " + nodeId;
             }
+            String humanName = m.group(2);
+            if (humanName.isBlank() || humanName.contains("{") || humanName.contains("}")
+                    || humanName.contains("\n") || humanName.contains("\r")) {
+                return "Invalid .fn script: node #" + nodeId + " human-readable name cannot be empty or contain braces or line breaks";
+            }
+            String topic = m.group(3);
+            if (!FN_TOPIC_PATTERN.matcher(topic).matches()) {
+                return "Invalid .fn script: node #" + nodeId + " topic \"" + topic + "\" must use only Latin letters, digits, '-' or '_'";
+            }
             String role = m.group(4);
+            if ("STREAM".equals(role)) {
+                if (!hasTagPair(unit, "meta")) {
+                    return "Invalid .fn script: STREAM node #" + nodeId + " is missing <meta>...</meta>";
+                }
+                nodeCount++;
+                continue;
+            }
             if ("DELEGATE".equals(role)) {
                 if (!hasTagPair(unit, "meta")) {
                     return "Invalid .fn script: DELEGATE node #" + nodeId + " is missing <meta>...</meta>";

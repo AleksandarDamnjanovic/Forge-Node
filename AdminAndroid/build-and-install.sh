@@ -27,6 +27,12 @@ if [ ! -f "$SCRIPT_DIR/app/src/main/res/drawable/ic_forge_node.png" ]; then
     fi
 fi
 
+# 1b. Sync forge-node-skill/SKILL.md into app/src/main/assets/forge-node-skill.md
+mkdir -p "$SCRIPT_DIR/app/src/main/assets"
+if [ -f "$SCRIPT_DIR/../forge-node-skill/SKILL.md" ]; then
+    cp "$SCRIPT_DIR/../forge-node-skill/SKILL.md" "$SCRIPT_DIR/app/src/main/assets/forge-node-skill.md"
+fi
+
 # 2. Install Android Command-Line Tools if sdkmanager is not present
 if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
     echo ">>> Downloading official Android Command-Line Tools (~150 MB)..."

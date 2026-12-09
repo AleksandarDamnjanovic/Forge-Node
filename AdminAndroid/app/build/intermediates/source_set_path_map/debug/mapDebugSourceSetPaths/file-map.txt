@@ -17,10 +17,10 @@ com.aleksandar_damnjanovic.forge_node.app-savedstate-1.2.1-15 /home/irishpub/.gr
 com.aleksandar_damnjanovic.forge_node.app-core-runtime-2.2.0-16 /home/irishpub/.gradle/caches/9.1.0/transforms/b6a1a498782c562807379cfd6c1c1d77/transformed/core-runtime-2.2.0/res
 com.aleksandar_damnjanovic.forge_node.app-appcompat-resources-1.7.0-17 /home/irishpub/.gradle/caches/9.1.0/transforms/cc77d2f95c4e368791d64e5366bb51ee/transformed/appcompat-resources-1.7.0/res
 com.aleksandar_damnjanovic.forge_node.app-annotation-experimental-1.4.0-18 /home/irishpub/.gradle/caches/9.1.0/transforms/eb714fca44c4b8669df376402d5217c0/transformed/annotation-experimental-1.4.0/res
-com.aleksandar_damnjanovic.forge_node.app-pngs-19 /home/irishpub/Programming/Forge Node/Android/app/build/generated/res/pngs/debug
-com.aleksandar_damnjanovic.forge_node.app-resValues-20 /home/irishpub/Programming/Forge Node/Android/app/build/generated/res/resValues/debug
-com.aleksandar_damnjanovic.forge_node.app-packageDebugResources-21 /home/irishpub/Programming/Forge Node/Android/app/build/intermediates/incremental/debug/packageDebugResources/merged.dir
-com.aleksandar_damnjanovic.forge_node.app-packageDebugResources-22 /home/irishpub/Programming/Forge Node/Android/app/build/intermediates/incremental/debug/packageDebugResources/stripped.dir
-com.aleksandar_damnjanovic.forge_node.app-debug-23 /home/irishpub/Programming/Forge Node/Android/app/build/intermediates/merged_res/debug/mergeDebugResources
-com.aleksandar_damnjanovic.forge_node.app-debug-24 /home/irishpub/Programming/Forge Node/Android/app/src/debug/res
-com.aleksandar_damnjanovic.forge_node.app-main-25 /home/irishpub/Programming/Forge Node/Android/app/src/main/res
+com.aleksandar_damnjanovic.forge_node.app-pngs-19 /home/irishpub/Programming/Forge Node/AdminAndroid/app/build/generated/res/pngs/debug
+com.aleksandar_damnjanovic.forge_node.app-resValues-20 /home/irishpub/Programming/Forge Node/AdminAndroid/app/build/generated/res/resValues/debug
+com.aleksandar_damnjanovic.forge_node.app-packageDebugResources-21 /home/irishpub/Programming/Forge Node/AdminAndroid/app/build/intermediates/incremental/debug/packageDebugResources/merged.dir
+com.aleksandar_damnjanovic.forge_node.app-packageDebugResources-22 /home/irishpub/Programming/Forge Node/AdminAndroid/app/build/intermediates/incremental/debug/packageDebugResources/stripped.dir
+com.aleksandar_damnjanovic.forge_node.app-debug-23 /home/irishpub/Programming/Forge Node/AdminAndroid/app/build/intermediates/merged_res/debug/mergeDebugResources
+com.aleksandar_damnjanovic.forge_node.app-debug-24 /home/irishpub/Programming/Forge Node/AdminAndroid/app/src/debug/res
+com.aleksandar_damnjanovic.forge_node.app-main-25 /home/irishpub/Programming/Forge Node/AdminAndroid/app/src/main/res

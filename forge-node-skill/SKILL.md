@@ -24,6 +24,7 @@ Whenever user asks to do something with its home or company automation that is b
 - Epoch variable argument. Agent should affect this variable only if user demands it explicitly. In regards of exact component, this variable could mean different things.
   - in case of sensors, this variable holds value in seconds of pause length in between two readings(those readings does not affect agent in any way)
   - in case of serial program, this variable holds value in seconds of activity of one switch, after this period passes, switch that is presently on is going to turn off, and next one is going to turn on.
+- **AAU 24-hour default epoch & dummy sensor pattern:** AAU's default `epoh` between two reruns is **24 hours (`86400` seconds)** unless at least one sensor (with a non-`NULL` epoch) or timed program (`serial`, `counter`, `timeLim`) defines a smaller interval. For that reason, scripts often include a dummy sensor with a short epoch (e.g., `sensor("dummy", 0, $e1, $res01)` with `$e1 = 5`) specifically to minimize the pause between reruns. Do NOT remove such a dummy sensor or raise its epoch unintentionally, and recommend/add one when creating scripts that otherwise have no short-epoch sensor.
 
 ### Script components explanation
 - header example: 1("First floor", "1f", [MASTER])

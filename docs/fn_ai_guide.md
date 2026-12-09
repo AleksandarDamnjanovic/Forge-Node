@@ -10,7 +10,7 @@ Use this specification to design and generate valid `.fn` scripts for **Forge No
   1. **Phase 1 (Programs):** Evaluates all nodes' `<programs>` (`timeLim` → `counter` → `valCondition` → `serial` → `counter`), updating local and `global` variables across all nodes.
   2. **Phase 2 (Outputs):** Generates MQTT instructions (`I_<node>_C_<idx>_<val>` for switches, `I_<node>_T_<idx>_<val>` for triggers/lists, `I_<node>_S_<idx>` for sensors) and sends them to nodes.
   - Hardware nodes reply with confirmations (`Cr_<node>_C_<idx>_<val>`, `Cr_<node>_R_<idx>_<val>`, `Ci_<node>_SI_<idx>_<msg>`).
-- **Execution Interval (`epoh`):** AAU sleeps for the smallest active sensor/program interval (`epoh` in seconds, minimum `1`). **Never** set a sensor or program `epoh` variable to `0` (causes `0.1s` busy-looping).
+- **Execution Interval (`epoh`) & 24-Hour Default:** AAU's default `epoh` is **24 hours (`86400` seconds)**. Every cycle (`rerun()`), AAU sleeps for the smallest active sensor/program interval across all nodes (`>= 1` second). **If no sensor or timed program (`serial`, `counter`, `timeLim`) defines a shorter epoch, AAU will pause 24 hours between two reruns!** To minimize the pause between reruns in scripts that have no timed sensors (or only `NULL`-epoch sensors), always add a **dummy sensor** with a short epoch (e.g. `sensor("dummy", 0, $e1, $res01)` with `int $e1 = 5` or `10`). **Never** set a sensor or program `epoh` variable to `0` (causes `0.1s` busy-looping).
 - **AU & UI:** Administrative/REST layer (`UI/forge-node`, `DelegateAndroid`, MQTT Monitor).
 
 ---
@@ -21,8 +21,8 @@ Every `.fn` file is a sequence of node blocks. Each node requires a **unique non
 ```text
 <index>("<Human Name>", "<machine_topic>", [<TYPE>]){ ... }
 ```
-- `<Human Name>`: `[0-9a-zA-Z .,_-]+` (used by humans/AI to identify the node).
-- `<machine_topic>`: `[a-zA-Z0-9_-]+` (no spaces; MQTT topic & local MQTT username).
+- `<Human Name>`: any non-empty UTF-8 text (supports Latin, Cyrillic, and other international alphabets; cannot contain `"`, `{`, `}`, or line breaks).
+- `<machine_topic>`: `[a-zA-Z0-9_-]+` (Latin letters, digits, `-`, and `_` only; no spaces; MQTT topic & local MQTT username).
 
 | Type | Role | `<meta>` Requirements |
 |---|---|---|
@@ -74,6 +74,7 @@ One declaration per line: `[global] <type> $<name> = <value>`
 ### 3.2 `<sensors>`
 - `sensor("<name>", <hwIdx>, <$epochVar | NULL>, $<resultVar>)`
   - Read-only. `$epochVar` must be an `int >= 1` (e.g., `10`), or `NULL` if passive/pushed with another sensor. **Never** overwrite a sensor's `$epochVar` with `0`.
+  - **Tip (Dummy Sensor for Fast Reruns):** Remember AAU's default `epoh` is **24 hours (`86400` seconds)**. If your script has no real sensor with a short `$epochVar` (or uses `NULL` on all sensors), include a dummy sensor (e.g. `sensor("dummy", 0, $e1, $res01)` with `$e1 = 5` or `10`) so AAU runs periodic checks every few seconds instead of waiting 24 hours between reruns.
 - `signal("<name>", <hwIdx>, $<stringVar>)`
   - Node-to-AAU event only (`Ci_<node>_SI_<hwIdx>_<msg>`). `$stringVar` must be `string`, max **10 chars**, **no spaces**.
 

@@ -1,5 +1,41 @@
 [
     {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_delete.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_delete.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_volume_up.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_volume_up.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_tab_ai.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_tab_ai.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_stop.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_stop.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_volume_off.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_volume_off.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_send.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_send.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_settings.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_settings.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_mic.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_mic.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_tab_admin.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_tab_admin.xml"
+    },
+    {
         "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_forge_node.png.flat",
         "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_forge_node.png"
     }

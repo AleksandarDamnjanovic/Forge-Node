@@ -52,7 +52,7 @@ def writeNode(index, text):
     
     text= text.replace("}", "")
     
-    file = open(support.scriptFile, "r")
+    file = open(support.scriptFile, "r", encoding="utf-8")
     content = file.read()
     file.close()
 
@@ -69,7 +69,7 @@ def writeNode(index, text):
         newContent = f"{newContent}{NODES[i]}"
         newContent = newContent + "}"
 
-    file = open(support.scriptFile, "w")
+    file = open(support.scriptFile, "w", encoding="utf-8")
     file.write(newContent)
     file.close()
 

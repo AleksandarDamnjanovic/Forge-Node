@@ -22,7 +22,7 @@ def parseNodes(factory, __nodes, __globalVars):
     file = None
     
     if p.exists():
-        file = open(support.scriptFile, "r")
+        file = open(support.scriptFile, "r", encoding="utf-8")
         logit("Processing script", 0)
     else:
         logit("There is no existing kst script. Can't process with parsing!!!", 1)
@@ -41,14 +41,22 @@ def parseNodes(factory, __nodes, __globalVars):
         try:
             if not (unit.__contains__("MASTER")) and not (unit.__contains__("SLAVE")) and not (unit.__contains__("SHUNT")) and not (unit.__contains__("BRIDGE")) and not (unit.__contains__("DELEGATE")) and not (unit.__contains__("STREAM")):
                 continue 
-            start = unit.index(")")
-            nameIndexType = unit[0:start]
-            unitIndex = int(re.search("[0-9]+", nameIndexType)[0])
-            unitNameTopic = re.findall("\"[\\d\\w\\s\\.\\,\\-\\_]+\"", nameIndexType)
-            unitName = unitNameTopic[0].replace("\"", "")
-            unitTopic = unitNameTopic[1].replace("\"", "")
-            nameIndexType = nameIndexType[nameIndexType.index(unitName)+ len(unitName):len(nameIndexType)]
-            unitType = re.search("(MASTER)|(SLAVE)|(SHUNT)|(BRIDGE)|(DELEGATE)|(STREAM)", nameIndexType)[0]
+            brace_idx = unit.index("{")
+            header_part = unit[:brace_idx].strip()
+            header_match = re.match(
+                r'^\s*([0-9]+)\s*\(\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,\s*\[\s*(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE|STREAM)\s*\]\s*\)\s*$',
+                header_part
+            )
+            if not header_match:
+                raise Exception(f"Malformed node header: {header_part}")
+            unitIndex = int(header_match.group(1))
+            unitName = header_match.group(2)
+            unitTopic = header_match.group(3)
+            unitType = header_match.group(4)
+            if not unitName.strip() or "{" in unitName or "}" in unitName or "\n" in unitName or "\r" in unitName:
+                raise Exception(f"Invalid human-readable name in node {unitIndex}")
+            if not re.match(r'^[A-Za-z0-9_-]+$', unitTopic):
+                raise Exception(f"Invalid topic '{unitTopic}' in node {unitIndex}")
             slaveOf = None
             masterOf = list()
             delegateEpoh = 1

@@ -12,6 +12,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -41,6 +42,7 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
 
     private LinearLayout rootContainer;
     private LinearLayout topBar;
+    private LinearLayout adminSubNav;
     private TextView tvTopTitle;
     private TextView tvTopSubtitle;
     private TextView btnSignOut;
@@ -57,7 +59,11 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
 
     protected abstract String getScreenTitle();
     protected abstract String getScreenSubtitle();
-    protected abstract int getNavTabIndex(); // 0=Studio, 1=Monitor, 2=Stream, 3=Meta
+    protected abstract int getNavTabIndex(); // 0=Admin, 1=AI Assistant
+
+    protected int getAdminSubTabIndex() {
+        return -1; // 0=Studio, 1=Monitor, 2=Stream, 3=Meta (for Admin screens)
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -70,6 +76,9 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
         }
 
         buildShellLayout();
+        if (getNavTabIndex() == 0 && getAdminSubTabIndex() >= 0) {
+            session.setLastAdminSubTab(getAdminSubTabIndex());
+        }
         applyNativeTheme();
         syncThemeFromServerAsync();
     }
@@ -77,6 +86,9 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (getNavTabIndex() == 0 && getAdminSubTabIndex() >= 0) {
+            session.setLastAdminSubTab(getAdminSubTabIndex());
+        }
         themePollHandler.removeCallbacks(themePollRunnable);
         themePollHandler.post(themePollRunnable);
     }
@@ -141,6 +153,29 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
         topDiv.setTag("divider");
         rootContainer.addView(topDiv);
 
+        // Compact Admin Section Switcher (visible only inside the Admin tab)
+        adminSubNav = new LinearLayout(this);
+        adminSubNav.setOrientation(LinearLayout.HORIZONTAL);
+        adminSubNav.setGravity(Gravity.CENTER);
+        adminSubNav.setPadding((int) (8 * d), (int) (6 * d), (int) (8 * d), (int) (6 * d));
+        adminSubNav.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (getNavTabIndex() == 0) {
+            addAdminSubTab(0, "Studio", ScriptStudioActivity.class);
+            addAdminSubTab(1, "Monitor", RealTimeMonitorActivity.class);
+            addAdminSubTab(2, "Stream", LiveMqttStreamActivity.class);
+            addAdminSubTab(3, "Meta", MetaActivity.class);
+            rootContainer.addView(adminSubNav);
+
+            View subDiv = new View(this);
+            subDiv.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, (int) d)));
+            subDiv.setTag("divider");
+            rootContainer.addView(subDiv);
+        } else {
+            adminSubNav.setVisibility(View.GONE);
+        }
+
         // Content Frame
         contentContainer = new LinearLayout(this);
         contentContainer.setOrientation(LinearLayout.VERTICAL);
@@ -155,32 +190,30 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
         botDiv.setTag("divider");
         rootContainer.addView(botDiv);
 
-        // Bottom Navigation Bar
+        // Bottom Navigation Bar (2 icon-only tabs: Admin & AI Assistant)
         bottomNav = new LinearLayout(this);
         bottomNav.setOrientation(LinearLayout.HORIZONTAL);
         bottomNav.setGravity(Gravity.CENTER);
-        bottomNav.setPadding((int) (6 * d), (int) (6 * d), (int) (6 * d), (int) (6 * d));
+        bottomNav.setPadding((int) (12 * d), (int) (7 * d), (int) (12 * d), (int) (7 * d));
         bottomNav.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        addNavTab(0, "Script Studio", ScriptStudioActivity.class);
-        addNavTab(1, "Real Time Monitor", RealTimeMonitorActivity.class);
-        addNavTab(2, "Live Stream", LiveMqttStreamActivity.class);
-        addNavTab(3, "Meta", MetaActivity.class);
+        addIconNavTab(0, R.drawable.ic_tab_admin, "Admin");
+        addIconNavTab(1, R.drawable.ic_tab_ai, "AI Assistant");
 
         rootContainer.addView(bottomNav);
         setContentView(rootContainer);
     }
 
-    private void addNavTab(int idx, String label, Class<?> targetActivity) {
+    private void addAdminSubTab(int subIdx, String label, Class<?> targetActivity) {
         float d = getResources().getDisplayMetrics().density;
         TextView tab = new TextView(this);
         tab.setText(label);
         tab.setTextSize(11.5f);
         tab.setGravity(Gravity.CENTER);
-        tab.setPadding((int) (6 * d), (int) (9 * d), (int) (6 * d), (int) (9 * d));
-        tab.setTypeface(null, idx == getNavTabIndex() ? Typeface.BOLD : Typeface.NORMAL);
-        tab.setTag("nav_tab_" + idx);
+        tab.setPadding((int) (6 * d), (int) (6 * d), (int) (6 * d), (int) (6 * d));
+        tab.setTypeface(null, subIdx == getAdminSubTabIndex() ? Typeface.BOLD : Typeface.NORMAL);
+        tab.setTag("admin_sub_" + subIdx);
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -188,13 +221,60 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
         tab.setLayoutParams(lp);
 
         tab.setOnClickListener(v -> {
-            if (idx == getNavTabIndex()) return;
+            if (subIdx == getAdminSubTabIndex()) return;
+            session.setLastAdminSubTab(subIdx);
             Intent intent = new Intent(this, targetActivity);
             intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
             startActivity(intent);
             overridePendingTransition(0, 0);
         });
-        bottomNav.addView(tab);
+        adminSubNav.addView(tab);
+    }
+
+    private Class<?> resolveLastAdminActivity() {
+        switch (session.getLastAdminSubTab()) {
+            case 1:
+                return RealTimeMonitorActivity.class;
+            case 2:
+                return LiveMqttStreamActivity.class;
+            case 3:
+                return MetaActivity.class;
+            case 0:
+            default:
+                return ScriptStudioActivity.class;
+        }
+    }
+
+    private void addIconNavTab(int idx, int iconRes, String contentDesc) {
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout tabWrap = new LinearLayout(this);
+        tabWrap.setGravity(Gravity.CENTER);
+        tabWrap.setPadding((int) (8 * d), (int) (8 * d), (int) (8 * d), (int) (8 * d));
+        tabWrap.setContentDescription(contentDesc);
+        tabWrap.setTag("nav_tab_" + idx);
+        tabWrap.setClickable(true);
+        tabWrap.setFocusable(true);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins((int) (6 * d), 0, (int) (6 * d), 0);
+        tabWrap.setLayoutParams(lp);
+
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(iconRes);
+        iv.setTag("nav_icon_" + idx);
+        iv.setLayoutParams(new LinearLayout.LayoutParams((int) (24 * d), (int) (24 * d)));
+        tabWrap.addView(iv);
+
+        tabWrap.setOnClickListener(v -> {
+            if (idx == getNavTabIndex()) return;
+            Class<?> target = (idx == 1) ? AiAssistantActivity.class : resolveLastAdminActivity();
+            Intent intent = new Intent(this, target);
+            intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            startActivity(intent);
+            overridePendingTransition(0, 0);
+        });
+        bottomNav.addView(tabWrap);
     }
 
     protected LinearLayout getContentContainer() {
@@ -226,17 +306,35 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
             }
         }
 
+        if (adminSubNav != null && getNavTabIndex() == 0) {
+            adminSubNav.setBackgroundColor(p.bgPanel);
+            for (int i = 0; i < 4; i++) {
+                View v = adminSubNav.findViewWithTag("admin_sub_" + i);
+                if (v instanceof TextView tv) {
+                    boolean active = (i == getAdminSubTabIndex());
+                    if (active) {
+                        ThemeEngine.styleRoundedBox(tv, p.primary, p.primary, btnRadius, 0);
+                        tv.setTextColor(0xFFFFFFFF);
+                    } else {
+                        ThemeEngine.styleRoundedBox(tv, p.bgCard, p.border, btnRadius, 2);
+                        tv.setTextColor(p.textMuted);
+                    }
+                }
+            }
+        }
+
         bottomNav.setBackgroundColor(p.bgPanel);
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 2; i++) {
             View v = bottomNav.findViewWithTag("nav_tab_" + i);
-            if (v instanceof TextView tv) {
+            View iconV = bottomNav.findViewWithTag("nav_icon_" + i);
+            if (v != null && iconV instanceof ImageView iv) {
                 boolean active = (i == getNavTabIndex());
                 if (active) {
-                    ThemeEngine.styleRoundedBox(tv, p.primary, p.primary, btnRadius, 0);
-                    tv.setTextColor(0xFFFFFFFF);
+                    ThemeEngine.styleRoundedBox(v, p.primary, p.primary, btnRadius, 0);
+                    iv.setColorFilter(0xFFFFFFFF);
                 } else {
-                    ThemeEngine.styleRoundedBox(tv, p.bgCard, p.border, btnRadius, 2);
-                    tv.setTextColor(p.textMuted);
+                    ThemeEngine.styleRoundedBox(v, p.bgCard, p.border, btnRadius, 2);
+                    iv.setColorFilter(p.textMuted);
                 }
             }
         }
@@ -337,6 +435,8 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
     private void installAuthPatchJs(WebView view, String token) {
         String authFetchPatch =
                 "(function(){" +
+                "  window.__fnDisableWebAi = true;" +
+                "  const aiBtn = document.getElementById('btnOpenSparkAi'); if(aiBtn) aiBtn.style.display='none';" +
                 "  document.cookie = 'FN_ACCESS_TOKEN=" + escapeJs(token) + "; path=/; SameSite=Lax';" +
                 "  if(window.__fnAndroidFetchPatched) return;" +
                 "  window.__fnAndroidFetchPatched = true;" +

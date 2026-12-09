@@ -561,19 +561,33 @@ function parseFnScript(text) {
       continue;
     }
 
+    const openBrace = unit.indexOf("{");
     const closeParen = unit.indexOf(")");
-    if (closeParen === -1) continue;
-    const headerPart = unit.slice(0, closeParen);
+    if (openBrace === -1 && closeParen === -1) continue;
+    const headerPart = (openBrace !== -1 ? unit.slice(0, openBrace) : unit.slice(0, closeParen + 1)).trim();
+    const headerMatch = headerPart.match(
+      /^([0-9]+)\s*\(\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,\s*\[\s*(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE|STREAM)\s*\]\s*\)$/
+    );
 
-    const idxMatch = headerPart.match(/[0-9]+/);
-    const unitIndex = idxMatch ? parseInt(idxMatch[0], 10) : nodes.length + 1;
+    let unitIndex;
+    let unitName;
+    let unitTopic;
+    let unitType;
 
-    const quoted = headerPart.match(/"[^"]*"/g) || [];
-    const unitName = quoted[0] ? quoted[0].slice(1, -1) : `Node ${unitIndex}`;
-    const unitTopic = quoted[1] ? quoted[1].slice(1, -1) : `${unitIndex}f`;
-
-    const typeMatch = headerPart.match(/(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE|STREAM)/);
-    const unitType = typeMatch ? typeMatch[1] : "MASTER";
+    if (headerMatch) {
+      unitIndex = parseInt(headerMatch[1], 10);
+      unitName = headerMatch[2];
+      unitTopic = headerMatch[3];
+      unitType = headerMatch[4];
+    } else {
+      const idxMatch = headerPart.match(/[0-9]+/);
+      unitIndex = idxMatch ? parseInt(idxMatch[0], 10) : nodes.length + 1;
+      const quoted = headerPart.match(/"[^"]*"/g) || [];
+      unitName = quoted[0] ? quoted[0].slice(1, -1) : `Node ${unitIndex}`;
+      unitTopic = quoted[1] ? quoted[1].slice(1, -1) : `${unitIndex}f`;
+      const typeMatch = headerPart.match(/(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE|STREAM)/);
+      unitType = typeMatch ? typeMatch[1] : "MASTER";
+    }
 
     const metaRaw = extractTagContent(unit, "meta");
     let master = null;
@@ -1133,21 +1147,22 @@ function validateFnModel(model) {
     }
     seenNodeIds.add(nIdx);
 
-    if (!node.name || !/^[0-9a-zA-Z\s.,\-_]+$/.test(node.name)) {
+    const rawName = String(node.name ?? "");
+    if (!rawName.trim() || /["{}\r\n]/.test(rawName)) {
       diagnostics.push({
         severity: "error",
         nodeIndex: nIdx,
         section: "Header",
-        message: `Node name "${node.name}" contains characters not matched by AAU script_parser.py.`,
+        message: `Node name "${node.name}" must be non-empty and cannot contain quotes ('"'), braces ('{' or '}'), or line breaks. Cyrillic and other international letters are supported.`,
       });
     }
 
-    if (!node.topic || /\s/.test(node.topic)) {
+    if (!node.topic || !/^[A-Za-z0-9_-]+$/.test(node.topic)) {
       diagnostics.push({
         severity: "error",
         nodeIndex: nIdx,
         section: "Header",
-        message: `Node machine topic "${node.topic}" cannot be empty or contain spaces.`,
+        message: `Node machine topic "${node.topic}" must be non-empty and use only Latin letters (A-Z, a-z), digits (0-9), '-' or '_'.`,
       });
     }
 
@@ -1533,6 +1548,39 @@ function validateFnModel(model) {
         checkVarExists(p.endVar, "Programs", `timeLim end`);
       }
     }
+  }
+
+  // Warn if no sensor or timed program shortens AAU's 24-hour (86400s) default epoch
+  const hasActiveShortEpoch = model.nodes.some((node) => {
+    if (node.type === "DELEGATE" || node.type === "STREAM") return false;
+    const varByName = new Map((node.variables || []).map((v) => [v.name, v]));
+    const hasSensorEpoch = (node.sensors || []).some((s) => {
+      if (s.senType === "signal") return false;
+      const ep = String(s.epoch ?? "").trim();
+      if (!ep || ep.toUpperCase() === "NULL") return false;
+      if (ep.startsWith("$")) {
+        const v = varByName.get(ep);
+        if (!v) return true;
+        const num = Number(v.value);
+        return !isNaN(num) && num > 0 && num < 86400;
+      }
+      const num = Number(ep);
+      return !isNaN(num) && num > 0 && num < 86400;
+    });
+    const hasTimedProgram = (node.programs || []).some(
+      (p) => p.progType === "serial" || p.progType === "counter" || p.progType === "timeLim"
+    );
+    return hasSensorEpoch || hasTimedProgram;
+  });
+
+  if (!hasActiveShortEpoch) {
+    diagnostics.push({
+      severity: "warn",
+      nodeIndex: "-",
+      section: "AAU Epoch",
+      message:
+        "AAU's default epoch is 24 hours (86400s). No sensor or timed program defines a shorter epoch, so AAU will pause 24h between reruns—add a dummy sensor with a short epoch (e.g. 1–10s) to minimize the pause.",
+    });
   }
 
   return diagnostics;

@@ -187,6 +187,11 @@ public class ScriptStudioActivity extends BaseForgeActivity {
     }
 
     @Override
+    protected int getAdminSubTabIndex() {
+        return 0;
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (isFinishing()) return;

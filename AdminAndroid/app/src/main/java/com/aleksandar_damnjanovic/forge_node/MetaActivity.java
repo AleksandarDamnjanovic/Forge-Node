@@ -50,6 +50,11 @@ public class MetaActivity extends BaseForgeActivity {
 
     @Override
     protected int getNavTabIndex() {
+        return 0;
+    }
+
+    @Override
+    protected int getAdminSubTabIndex() {
         return 3;
     }
 

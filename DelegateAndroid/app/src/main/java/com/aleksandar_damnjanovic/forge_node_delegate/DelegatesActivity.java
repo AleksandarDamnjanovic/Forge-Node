@@ -202,8 +202,7 @@ public class DelegatesActivity extends AppCompatActivity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(R.drawable.ic_delegate);
+        ImageView icon = DelegateIcons.createBadgeView(this, profile.iconKey, 44);
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(44), dp(44));
         iconLp.rightMargin = dp(12);
         icon.setLayoutParams(iconLp);
@@ -216,36 +215,9 @@ public class DelegatesActivity extends AppCompatActivity {
         TextView tvName = new TextView(this);
         tvName.setText(profile.getDisplayTitle());
         tvName.setTextColor(Color.parseColor("#F0F6FC"));
-        tvName.setTextSize(16);
+        tvName.setTextSize(16.5f);
         tvName.setTypeface(Typeface.DEFAULT_BOLD);
         infoCol.addView(tvName);
-
-        String topic = profile.getEffectiveFilterTopicOrName();
-        StringBuilder metaSb = new StringBuilder();
-        if (!topic.isEmpty()) {
-            metaSb.append(topic);
-        }
-        if (profile.delegateIndex > 0) {
-            if (metaSb.length() > 0) metaSb.append("  ·  ");
-            metaSb.append("Node #").append(profile.delegateIndex);
-        }
-        if (metaSb.length() > 0) {
-            TextView tvMeta = new TextView(this);
-            tvMeta.setText(metaSb.toString());
-            tvMeta.setTextColor(Color.parseColor("#58A6FF"));
-            tvMeta.setTextSize(12.5f);
-            infoCol.addView(tvMeta);
-        }
-
-        TextView tvServer = new TextView(this);
-        tvServer.setText(profile.serverUrl + "  ·  " + profile.username);
-        tvServer.setTextColor(Color.parseColor("#8B949E"));
-        tvServer.setTextSize(12);
-        LinearLayout.LayoutParams srvLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        srvLp.topMargin = dp(2);
-        tvServer.setLayoutParams(srvLp);
-        infoCol.addView(tvServer);
 
         row.addView(infoCol);
 
@@ -276,7 +248,7 @@ public class DelegatesActivity extends AppCompatActivity {
     private void confirmDeleteDelegate(DelegateSession.DelegateProfile profile) {
         new AlertDialog.Builder(this)
                 .setTitle("Delete Delegate")
-                .setMessage("Remove \"" + profile.getDisplayTitle() + "\" (" + profile.serverUrl + ") from this phone?")
+                .setMessage("Remove \"" + profile.getDisplayTitle() + "\" from this phone?")
                 .setPositiveButton("Delete", (dlg, which) -> {
                     String oldUrl = profile.serverUrl;
                     String oldToken = profile.token;
@@ -293,11 +265,27 @@ public class DelegatesActivity extends AppCompatActivity {
 
     private void openDelegateFormDialog(DelegateSession.DelegateProfile existing) {
         boolean isEdit = (existing != null);
+        final String[] selectedIcon = {isEdit
+                ? DelegateIcons.resolve(existing.iconKey).key
+                : DelegateIcons.DEFAULT_KEY};
+        final String initialDelegateField = isEdit
+                ? ((existing.delegateName != null && !existing.delegateName.trim().isEmpty())
+                        ? existing.delegateName.trim()
+                        : existing.getEffectiveFilterTopicOrName())
+                : "";
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
         container.setPadding(dp(20), dp(12), dp(20), dp(8));
+
+        container.addView(makeLabel("Icon"));
+        View iconPicker = DelegateIcons.buildInlinePickerGrid(this, selectedIcon[0], key -> selectedIcon[0] = key);
+        LinearLayout.LayoutParams pickerLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pickerLp.bottomMargin = dp(4);
+        iconPicker.setLayoutParams(pickerLp);
+        container.addView(iconPicker);
 
         container.addView(makeLabel("Server Address (Path)"));
         EditText inpUrl = makeInput("http://192.168.0.201:10011", InputType.TYPE_TEXT_VARIATION_URI);
@@ -309,7 +297,7 @@ public class DelegatesActivity extends AppCompatActivity {
         container.addView(makeLabel("Delegate Name / MQTT Topic"));
         EditText inpDelegateName = makeInput("Full delegate name or topic (e.g. delegat)", InputType.TYPE_CLASS_TEXT);
         if (isEdit) {
-            inpDelegateName.setText(existing.getEffectiveFilterTopicOrName());
+            inpDelegateName.setText(initialDelegateField);
         }
         container.addView(inpDelegateName);
 
@@ -361,7 +349,7 @@ public class DelegatesActivity extends AppCompatActivity {
         scroll.addView(container);
 
         AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle(isEdit ? "Edit Delegate Credentials" : "Add Delegate")
+                .setTitle(isEdit ? "Edit Delegate" : "Add Delegate")
                 .setView(scroll)
                 .setPositiveButton(isEdit ? "Save" : "Sign In & Add", null)
                 .setNegativeButton("Cancel", null)
@@ -383,6 +371,22 @@ public class DelegatesActivity extends AppCompatActivity {
                 }
 
                 String normalizedUrl = DelegateApiClient.normalizeBaseUrl(rawUrl);
+
+                boolean credentialsUnchanged = isEdit
+                        && normalizedUrl.equalsIgnoreCase(DelegateApiClient.normalizeBaseUrl(existing.serverUrl))
+                        && delegateNameOrTopic.equals(initialDelegateField)
+                        && user.equals(existing.username)
+                        && pass.equals(existing.password != null ? existing.password : "")
+                        && existing.token != null && !existing.token.isEmpty();
+                if (credentialsUnchanged) {
+                    existing.iconKey = selectedIcon[0];
+                    session.updateProfile(existing);
+                    dlg.dismiss();
+                    renderProfiles();
+                    Toast.makeText(this, "Delegate updated", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+
                 String excludeId = isEdit ? existing.id : null;
                 DelegateSession.DelegateProfile preDup = session.findDuplicate(
                         normalizedUrl, 0, delegateNameOrTopic, excludeId);
@@ -429,6 +433,7 @@ public class DelegatesActivity extends AppCompatActivity {
                             target.username = user;
                             target.password = pass;
                             target.token = newToken;
+                            target.iconKey = selectedIcon[0];
                             target.applyDelegateJson(delegateObj.toString());
 
                             if (isEdit) {
