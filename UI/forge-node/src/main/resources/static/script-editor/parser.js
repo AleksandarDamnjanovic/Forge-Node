@@ -592,6 +592,7 @@ function parseFnScript(text) {
     const metaRaw = extractTagContent(unit, "meta");
     let master = null;
     let slaves = [];
+    let mainEpoch = null;
     let epoh = 3;
     let username = "";
     let password = "";
@@ -618,6 +619,14 @@ function parseFnScript(text) {
         } else if (mLine.startsWith("epoh")) {
           const nums = mLine.match(/[0-9]+/g);
           if (nums && nums.length > 0) epoh = parseInt(nums[0], 10);
+        } else if (mLine.startsWith("main_epoch") && mLine.includes("=")) {
+          const raw = mLine.slice(mLine.indexOf("=") + 1).trim();
+          if (!raw || /\bnull\b/i.test(raw)) {
+            mainEpoch = null;
+          } else {
+            const num = parseFloat(raw);
+            mainEpoch = !isNaN(num) ? num : raw;
+          }
         } else if (mLine.startsWith("username") && mLine.includes("=")) {
           let val = mLine.slice(mLine.indexOf("=") + 1).trim();
           if (val.length >= 2 && val.startsWith('"') && val.endsWith('"')) {
@@ -742,6 +751,7 @@ function parseFnScript(text) {
       meta: {
         master,
         slaves,
+        mainEpoch,
         epoh,
         username,
         password,
@@ -843,11 +853,15 @@ function serializeFnScript(model) {
       continue;
     }
 
+    const hasMainEpoch =
+      node.meta?.mainEpoch !== null &&
+      node.meta?.mainEpoch !== undefined &&
+      String(node.meta.mainEpoch).trim() !== "";
     const needsMeta =
       node.type === "SHUNT" ||
       node.type === "BRIDGE" ||
       node.type === "SLAVE" ||
-      node.hasMetaBlock ||
+      hasMainEpoch ||
       node.meta.master !== null ||
       (node.meta.slaves && node.meta.slaves.length > 0);
 
@@ -860,6 +874,9 @@ function serializeFnScript(model) {
       }
       if (node.meta.slaves && node.meta.slaves.length > 0) {
         out += `        slaves = [${node.meta.slaves.join(", ")}]\n`;
+      }
+      if (hasMainEpoch) {
+        out += `        main_epoch = ${String(node.meta.mainEpoch).trim()}\n`;
       }
       out += `    </meta>\n\n`;
     }
@@ -1336,6 +1353,18 @@ function validateFnModel(model) {
         message: `${node.type} node usually specifies "slaves = [...]" inside <meta>.`,
       });
     }
+    const rawMainEp = node.meta?.mainEpoch;
+    if (rawMainEp !== null && rawMainEp !== undefined && String(rawMainEp).trim() !== "") {
+      const mainEpNum = Number(rawMainEp);
+      if (!Number.isFinite(mainEpNum) || mainEpNum <= 0) {
+        diagnostics.push({
+          severity: "error",
+          nodeIndex: nIdx,
+          section: "Meta",
+          message: `Node #${nIdx} main_epoch ("${rawMainEp}") must be a positive number in seconds (e.g. 0.02).`,
+        });
+      }
+    }
 
     const localVars = new Map();
     for (const v of node.variables) {
@@ -1403,6 +1432,38 @@ function validateFnModel(model) {
           nodeIndex: nIdx,
           section,
           message: `${contextDesc} references undefined variable "${varRef}".`,
+        });
+      }
+    };
+
+    const checkTimestampVarZero = (varRef, contextDesc) => {
+      const refStr = String(varRef ?? "").trim();
+      if (!refStr || !refStr.startsWith("$")) {
+        diagnostics.push({
+          severity: "error",
+          nodeIndex: nIdx,
+          section: "Programs",
+          message: `${contextDesc} must reference an int variable initialized to 0 (found "${refStr}").`,
+        });
+        return;
+      }
+      let targetVar = null;
+      const crossMatch = refStr.match(/^\$([0-9]+)(\$[a-zA-Z0-9_]+)$/);
+      if (crossMatch) {
+        const targetNode = nodeMap.get(parseInt(crossMatch[1], 10));
+        if (targetNode) {
+          targetVar = targetNode.variables.find((tv) => tv.name === crossMatch[2] && tv.isGlobal) || null;
+        }
+      } else {
+        targetVar = localVars.get(refStr) || null;
+      }
+      if (!targetVar) return;
+      if (targetVar.type !== "int" || String(targetVar.value ?? "").trim() !== "0") {
+        diagnostics.push({
+          severity: "error",
+          nodeIndex: nIdx,
+          section: "Programs",
+          message: `${contextDesc} variable "${refStr}" must be of type "int" initialized to 0 (found ${targetVar.type} = "${targetVar.value}").`,
         });
       }
     };
@@ -1502,6 +1563,7 @@ function validateFnModel(model) {
         checkVarExists(p.switches, "Programs", `serial "${p.name}" switches`);
         if (String(p.epoch).startsWith("$")) checkVarExists(p.epoch, "Programs", `serial "${p.name}" epoch`);
         if (String(p.time).startsWith("$")) checkVarExists(p.time, "Programs", `serial "${p.name}" time`);
+        checkTimestampVarZero(p.time, `serial "${p.name}" timestamp`);
         if (String(p.lastIndex).startsWith("$")) checkVarExists(p.lastIndex, "Programs", `serial "${p.name}" lastIndex`);
       } else if (p.progType === "counter") {
         if (!p.name || !String(p.name).trim()) {
@@ -1527,6 +1589,7 @@ function validateFnModel(model) {
         }
         checkVarExists(p.targetVar, "Programs", `counter "${p.name}" target variable`);
         checkVarExists(p.tick, "Programs", `counter "${p.name}" tick variable`);
+        checkTimestampVarZero(p.tick, `counter "${p.name}" tick`);
 
         if (p.targetVar && localVars.has(p.targetVar)) {
           const tv = localVars.get(p.targetVar);
@@ -1567,10 +1630,19 @@ function validateFnModel(model) {
       const num = Number(ep);
       return !isNaN(num) && num > 0 && num < 86400;
     });
+    const mainEpRaw = node.meta?.mainEpoch;
+    const mainEpNum = Number(mainEpRaw);
+    const hasMainEpoch =
+      mainEpRaw !== null &&
+      mainEpRaw !== undefined &&
+      String(mainEpRaw).trim() !== "" &&
+      !isNaN(mainEpNum) &&
+      mainEpNum > 0 &&
+      mainEpNum < 86400;
     const hasTimedProgram = (node.programs || []).some(
       (p) => p.progType === "serial" || p.progType === "counter" || p.progType === "timeLim"
     );
-    return hasSensorEpoch || hasTimedProgram;
+    return hasMainEpoch || hasSensorEpoch || hasTimedProgram;
   });
 
   if (!hasActiveShortEpoch) {
@@ -1760,6 +1832,23 @@ function computeFnModelDiff(oldModel, newModel) {
     const removeProgElemSensorChanges = [];
     const addProgElemSensorChanges = [];
     const removeVarChanges = [];
+
+    const normMainEp = (n) => {
+      const v = n.meta?.mainEpoch;
+      if (v === null || v === undefined || String(v).trim() === "") return null;
+      const num = Number(v);
+      return Number.isFinite(num) && num > 0 ? String(num) : null;
+    };
+    const oldMainEp = normMainEp(oldNode);
+    const newMainEp = normMainEp(newNode);
+    if (oldMainEp !== newMainEp && newNode.type !== "STREAM" && oldNode.type !== "STREAM") {
+      createAndWriteVarChanges.push({
+        nodeIndex: nIdx,
+        category: "Node Meta",
+        summary: `${nodeLabel}: ${newMainEp === null ? "Clear main_epoch" : `Set main_epoch = ${newMainEp}s`}`,
+        command: `setMainEpoch(${nIdx}, ${newMainEp === null ? "null" : newMainEp})`,
+      });
+    }
 
     // 1. Variables diff
     const oldVarsMap = new Map((oldNode.variables || []).map((v) => [v.name, v]));

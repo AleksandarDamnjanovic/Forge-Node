@@ -1,1 +1,2 @@
+- Since December 11: Forge Node now supports epochs shorter than 1 second and per-node scheduling (for example main_epoch = 0.02 for 20 ms in <meta>, including MASTER nodes), while DELEGATE value-change commands execute instantly.
 - Since December 8: you can download fn_ai_guide.md and feed it to your favorite AI assistant (Gemini, Grok, ChatGPT, or any other) to teach it how to write .fn scripts for you.

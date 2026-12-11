@@ -3,6 +3,7 @@
 # Forge Node
 
 ## News
+- Since December 11: Forge Node supports sub-second epochs (less than 1 second) and per-node scheduling — you can set `main_epoch` (e.g., `main_epoch = 0.02` for 20 ms) in a node's `<meta>` section (including `MASTER` nodes) or use fractional sensor epochs, while `DELEGATE` value-change commands execute instantly.
 - Since December 8: you can download `fn_ai_guide.md` and feed it to your favorite AI assistant (Gemini, Grok, ChatGPT, or any other) to teach it how to write `.fn` scripts for you.
 
 ## Useful links

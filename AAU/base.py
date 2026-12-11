@@ -22,26 +22,31 @@ from accessories.ks_logger import logit
 import traceback
 
 wakeupEvent = threading.Event()
+lastLoggedFactoryEpoh = None
 
 # 📎 function that does all the work
-def rerun():
-    
+def rerun(targetNodes=None):
+    global lastLoggedFactoryEpoh
+
     while support.START == True:
-        time.sleep(0.1)
+        time.sleep(0.005)
 
     with support.rerunLock:
         support.START = True
         try:
+            nowTs = time.monotonic()
             support.factory.clearMessages()
-            script.refresh()
+            executedNodes = script.refresh(targetNodes=targetNodes, now=nowTs)
             support.factory.processStreamControls()
-            support.factory.packMessages()
+            pubIds = support.factory.packMessages(executedNodes=executedNodes)
             support.factory.calculateFactoryEpoh()
             epoh = support.factory.getFactoryEpoh()
-            sendMessages()
+            sendMessages(targetPubIds=pubIds)
         finally:
             support.START = False
-        logit(f"epoh until next rerun: {epoh}", 0)
+        if lastLoggedFactoryEpoh != epoh:
+            lastLoggedFactoryEpoh = epoh
+            logit(f"epoh until next rerun: {epoh}", 0)
         wakeupEvent.set()
 
         return epoh
@@ -93,9 +98,11 @@ def on_message(client, data, message):
 
                 if has_ri:
                     with support.rerunLock:
-                        updated = support.factory.processDelegateWrite(text, message.topic)
+                        updated, touchedIds = support.factory.processDelegateWrite(text, message.topic)
                     if updated:
-                        rerun()
+                        targetNodes = [support.factory.getNodeByIndex(i) for i in touchedIds]
+                        targetNodes = [n for n in targetNodes if n is not None]
+                        rerun(targetNodes=targetNodes if targetNodes else None)
 
                 if has_tl:
                     with support.rerunLock:
@@ -115,7 +122,7 @@ def on_message(client, data, message):
                     return
 
                 __result = True
-                demand = -1
+                demandIds = list()
                 with support.rerunLock:
                     for l in __lines:
                         res = support.factory.processConfirmation(l)
@@ -124,36 +131,49 @@ def on_message(client, data, message):
                         valid, d = res
                         if valid == False:
                             __result= False
-                        if d != -1:
-                            demand = d
-                if demand != -1:
-                    logit(f"update called by sensor on node: {demand}", 0)
-                    rerun()
+                        if d != -1 and d not in demandIds:
+                            demandIds.append(d)
+                if demandIds:
+                    for dId in demandIds:
+                        support.factory.markNodeDue(dId)
+                    demandNodes = [support.factory.getNodeByIndex(dId) for dId in demandIds]
+                    demandNodes = [n for n in demandNodes if n is not None]
+                    rerun(targetNodes=demandNodes if demandNodes else None)
 
     except Exception as e:
         traceback.print_exc()
         logit(f"--onMessage function-- error message:{e}", 2)
 
-# 📎 this function sens messages from all nodes to coresponding MQTT topics
-def sendMessages():
-    for n in support.nodes:
-        ind = n.getNodeIndex()
-        if n.getType() == "MASTER" or n.getType() == "SHUNT" or n.isBridgeSuperior():
-            message = support.factory.getMessagesByIndex(ind)
-            if len(message)>0:
-                message = message[0]
-            else:
-                continue
-            client= clients.get(ind)
-            if client == None:
-                continue
-            try:
-                client.publish(n.getTopic(), message)
-            except Exception as e:
-                logit(f"--sendMessage function-- error message:{e}", 2)
+# 📎 this function sends messages from target (or all) publishing nodes to corresponding MQTT topics
+def sendMessages(targetPubIds=None):
+    if targetPubIds is None:
+        iterNodes = [
+            n for n in support.nodes
+            if n.getType() == "MASTER" or n.getType() == "SHUNT" or n.isBridgeSuperior()
+        ]
+    else:
+        iterNodes = [support.factory.getNodeByIndex(ind) for ind in targetPubIds]
+        iterNodes = [
+            n for n in iterNodes
+            if n is not None and (n.getType() == "MASTER" or n.getType() == "SHUNT" or n.isBridgeSuperior())
+        ]
 
-# 📎 the main purpose of this theread is to run indefinitelly and to call function rerun periodically.
-# 📎 function rerun is what actually does all the work
+    for n in iterNodes:
+        ind = n.getNodeIndex()
+        message = support.factory.getMessagesByIndex(ind)
+        if len(message)>0:
+            message = message[0]
+        else:
+            continue
+        client= clients.get(ind)
+        if client == None:
+            continue
+        try:
+            client.publish(n.getTopic(), message)
+        except Exception as e:
+            logit(f"--sendMessage function-- error message:{e}", 2)
+
+# 📎 the main purpose of this thread is to run indefinitely and execute only nodes whose epoch has elapsed
 class running(threading.Thread):
     def __init__(self):
         super().__init__()
@@ -161,16 +181,18 @@ class running(threading.Thread):
     def run(self):
         while True:
             if support.START == False:
-                epoh = rerun()
                 wakeupEvent.clear()
-                while True:
-                    wokeEarly = wakeupEvent.wait(timeout=max(0.1, float(epoh)))
-                    if not wokeEarly:
-                        break
-                    wakeupEvent.clear()
-                    epoh = support.factory.getFactoryEpoh()
+                nowTs = time.monotonic()
+                dueNodes = support.factory.getDueNodes(nowTs)
+                if dueNodes:
+                    rerun(targetNodes=dueNodes)
+                nowAfter = time.monotonic()
+                if support.factory.getDueNodes(nowAfter):
+                    continue
+                delay = support.factory.getNextSchedulerDelay(nowAfter)
+                wakeupEvent.wait(timeout=delay)
             else:
-                time.sleep(0.1)
+                time.sleep(0.005)
 
   # 📎 entry point
 if __name__ == "__main__":

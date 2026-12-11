@@ -10,7 +10,7 @@ class node:
                 elementSwitches, valConditions, serials, funNames, timeLimits, unitType, slaveOf, masterOf: list,
                 delegateEpoh = None, delegateReading = None, delegateWriting = None, counters = None, signals = None,
                 delegateUsername = "", delegatePassword = "", delegateReadingMeta = None,
-                streamUser = "", streamPassword = "", streamControls = None):
+                streamUser = "", streamPassword = "", streamControls = None, mainEpoch = None):
         self.__nodeIdex = nodeIndex
         self.__nodeName = nodeName
         self.__unitTopic = unitTopic
@@ -37,13 +37,22 @@ class node:
         self.__streamUser = streamUser if streamUser is not None else ""
         self.__streamPassword = streamPassword if streamPassword is not None else ""
         self.__streamControls = streamControls if streamControls is not None else list()
+        try:
+            self.__mainEpoch = float(mainEpoch) if (mainEpoch is not None and float(mainEpoch) > 0) else None
+        except Exception:
+            self.__mainEpoch = None
+        self.__nextRunAt = 0.0
+        self.__dueNow = True
         self.__presence = False
         self.__presenceTimeStamp = 0
         self.resetEpoh()
 
-   # 📎 return epoh to the original value(24 hours)
+   # 📎 return epoh to node main_epoch (when configured) or default 24 hours
     def resetEpoh(self):
-        self.__nodeEpoh = 24 * 60 * 60
+        if self.__mainEpoch is not None and self.__mainEpoch > 0:
+            self.__nodeEpoh = float(self.__mainEpoch)
+        else:
+            self.__nodeEpoh = 24 * 60 * 60
 
    # 📎 returns MQTT topic for the node
     def getTopic(self):
@@ -194,6 +203,31 @@ class node:
 
     def getNodeEpoh(self):
         return self.__nodeEpoh
+
+    def getMainEpoch(self):
+        return self.__mainEpoch
+
+    def setMainEpoch(self, mainEpoch):
+        if mainEpoch is None or str(mainEpoch).strip() == "" or str(mainEpoch).strip().lower() == "null":
+            self.__mainEpoch = None
+            return
+        val = float(mainEpoch)
+        self.__mainEpoch = val if val > 0 else None
+
+    def getNextRunAt(self):
+        return self.__nextRunAt
+
+    def setNextRunAt(self, ts):
+        self.__nextRunAt = float(ts)
+
+    def isDueNow(self):
+        return self.__dueNow
+
+    def markDueNow(self):
+        self.__dueNow = True
+
+    def clearDueNow(self):
+        self.__dueNow = False
 
     def getGlobalVariables(self):
         return self.__globalVariables
@@ -543,9 +577,11 @@ class node:
         return None
 
    # 📎 sets value for variable with the given name
-    def setVariableValueByName(self, name, value):
+    def setVariableValueByName(self, name, value, notify=True):
 
         ind, nm = self.getGlobalPair(name)
+        prevVal = self.getVariableValueByName(name) if notify else None
+        isOwnGlobal = False
 
         if ind == None:
             for v in self.__vars:
@@ -556,6 +592,7 @@ class node:
                 if v.getNodeIndex()== self.getNodeIndex():
                     if v.getName() == name:
                         v.setValue(value)
+                        isOwnGlobal = True
                         break
         else:
             name = f"${nm}"
@@ -569,7 +606,15 @@ class node:
                     for v in n.getVariables():
                         if v.getName() == name:
                             v.setValue(value)
-                            break                            
+                            break
+
+        if notify and support.factory is not None:
+            newVal = self.getVariableValueByName(f"${ind}{name}" if ind is not None else name)
+            if newVal != prevVal:
+                if ind is not None:
+                    support.factory.markNodeDue(ind)
+                elif isOwnGlobal:
+                    support.factory.markNodesReferencingGlobal(self.__nodeIdex, name)
 
    # 📎 processes messages for switches
     def processSwitches(self):
@@ -614,7 +659,7 @@ class node:
                     v = int(val) if val is not None else 0
             except Exception:
                 v = val
-            if elements is not None and isinstance(v, int) and v < len(elements):
+            if elements is not None and isinstance(v, int) and not isinstance(v, bool) and 0 <= v < len(elements):
                 message = f"I_{self.getNodeIndex()}_T_{s.getIndex()}_{v}"
                 support.factory.appendMessage(message)
 
@@ -625,10 +670,15 @@ class node:
                 epVal = self.getVariableValueByName(s.getEpoh())
                 if epVal == None:
                     try:
-                        epVal = int(s.getEpoh())
+                        epVal = float(s.getEpoh())
                     except Exception:
                         epVal = None
-                if epVal != None and self.__nodeEpoh > epVal:
+                else:
+                    try:
+                        epVal = float(epVal)
+                    except Exception:
+                        epVal = None
+                if self.__mainEpoch is None and epVal != None and epVal > 0 and self.__nodeEpoh > epVal:
                     self.__nodeEpoh = epVal
                 message = f"I_{self.getNodeIndex()}_S_{s.getIndex()}"
                 support.factory.appendMessage(message)
@@ -695,7 +745,7 @@ class node:
                 epohSec = float(epohVal) if epohVal is not None else 0.0
             except Exception:
                 epohSec = 0.0
-            epohMs = int(epohSec * 1000)
+            epohMs = max(0, int(epohSec * 1000))
 
             targetVar = c.getTargetVar()
             tickVar = c.getTick()
@@ -731,7 +781,7 @@ class node:
 
             if tickVal <= 0 or tickVal > nowMs:
                 self.setVariableValueByName(tickVar, nowMs)
-                remSec = max(1, int(math.ceil(epohMs / 1000.0))) if epohMs > 0 else 1
+                remSec = max(0.005, epohMs / 1000.0) if epohMs > 0 else 0.005
                 if self.__nodeEpoh > remSec:
                     self.__nodeEpoh = remSec
             else:
@@ -745,36 +795,71 @@ class node:
                     self.setVariableValueByName(tickVar, 0)
                 else:
                     remMs = epohMs - elapsedMs
-                    remSec = max(1, int(math.ceil(remMs / 1000.0)))
+                    remSec = max(0.005, remMs / 1000.0)
                     if self.__nodeEpoh > remSec:
                         self.__nodeEpoh = remSec
 
     # 📎 function for processing program for serial swithcing and function change switch that actually checks 
     # 📎 conditions necessary for next switch to be turned on ***********************************************
     def changeSwitch(self, s):
-        st = self.getVariableValueByName(s.getSwitchTime())
-        ep = self.getVariableValueByName(s.getEpoh())
-        a= st + ep
-        b= round(time.time())
+        rawSt = self.getVariableValueByName(s.getSwitchTime())
+        try:
+            st = int(rawSt) if rawSt is not None else 0
+        except Exception:
+            st = 0
+
+        epRef = s.getEpoh()
+        if str(epRef).startswith("$"):
+            epRaw = self.getVariableValueByName(epRef)
+        else:
+            epRaw = epRef
+        try:
+            ep = max(1, int(epRaw)) if epRaw is not None else 1
+        except Exception:
+            ep = 1
+
+        b = round(time.time())
+        if st <= 0 or st > b:
+            st = b
+            self.setVariableValueByName(s.getSwitchTime(), st)
+
+        a = st + ep
         newVal = a - b
 
         if a > b:
             if self.__nodeEpoh > newVal:
-                self.__nodeEpoh = newVal
+                self.__nodeEpoh = max(1, newVal)
 
         if b >= a:
             self.setVariableValueByName(s.getSwitchTime(), b)
-            if self.__nodeEpoh > self.getVariableValueByName(s.getEpoh()):
-                self.__nodeEpoh = self.getVariableValueByName(s.getEpoh())
-            i = self.getVariableValueByName(s.getLastIndex())
-            l = len(self.getVariableValueByName(s.getElements()))
-            if i == l - 1:
+            if self.__nodeEpoh > ep:
+                self.__nodeEpoh = ep
+            elementsList = self.getVariableValueByName(s.getElements())
+            if not isinstance(elementsList, list) or len(elementsList) == 0:
+                return
+            rawIdx = self.getVariableValueByName(s.getLastIndex())
+            try:
+                i = int(rawIdx) if rawIdx is not None else 0
+            except Exception:
+                i = 0
+            l = len(elementsList)
+            if i < 0 or i >= l - 1:
                 self.setVariableValueByName(s.getLastIndex(), 0)
             else:
-                self.setVariableValueByName(s.getLastIndex() ,self.getVariableValueByName(s.getLastIndex()) + 1)
-            
-        ind = self.getVariableValueByName(s.getLastIndex())
-        working= self.getVariableValueByName(s.getElements())[ind]
+                self.setVariableValueByName(s.getLastIndex(), i + 1)
+
+        elementsList = self.getVariableValueByName(s.getElements())
+        if not isinstance(elementsList, list) or len(elementsList) == 0:
+            return
+        rawInd = self.getVariableValueByName(s.getLastIndex())
+        try:
+            ind = int(rawInd) if rawInd is not None else 0
+        except Exception:
+            ind = 0
+        if ind < 0 or ind >= len(elementsList):
+            ind = 0
+            self.setVariableValueByName(s.getLastIndex(), 0)
+        working = elementsList[ind]
 
         self.setVariableValueByName(working, 1)
     
@@ -786,7 +871,12 @@ class node:
                 if self.getVariableValueByName(s.getSwitchTime()) != 0:
                     self.setVariableValueByName(s.getSwitchTime(), 0)
                 continue
-            if self.getVariableValueByName(s.getSwitchTime()) == 0:
+            rawSt = self.getVariableValueByName(s.getSwitchTime())
+            try:
+                stVal = int(rawSt) if rawSt is not None else 0
+            except Exception:
+                stVal = 0
+            if stVal <= 0 or stVal > t:
                 self.setVariableValueByName(s.getSwitchTime(), t)
             self.changeSwitch(s)
     # **********************************************************************************************************

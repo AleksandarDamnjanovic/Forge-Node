@@ -12,6 +12,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -95,6 +96,8 @@ class ForgeNodeApplicationTests {
 				.andExpect(content().string(containsString("id=\"fullConfigStatusPill\"")))
 				.andExpect(content().string(containsString("id=\"fullConfigStatusLabel\"")))
 				.andExpect(content().string(containsString("id=\"btnSaveFullConfig\"")))
+				.andExpect(content().string(containsString("id=\"btnOpenNotes\"")))
+				.andExpect(content().string(containsString("id=\"notesModal\"")))
 				.andExpect(content().string(containsString("Save Present Forge Node Instance Configuration")));
 
 		mockMvc.perform(get("/script-editor/index.html").cookie(tokenCookie))
@@ -878,6 +881,209 @@ class ForgeNodeApplicationTests {
 			if (origAuCfg != null) {
 				java.nio.file.Files.writeString(auCfgFile, origAuCfg);
 			}
+		}
+	}
+
+	@Test
+	void instanceNotesAreSavedInScriptsNotesForAuthenticatedAdmin() throws Exception {
+		// Unauthenticated access must be rejected
+		mockMvc.perform(get("/api/notes"))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.ok").value(false));
+
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path notesDir = root.resolve("AAU/script/notes");
+		java.nio.file.Path notesFile = notesDir.resolve("notes.txt");
+		String origNotes = java.nio.file.Files.exists(notesFile) ? java.nio.file.Files.readString(notesFile) : null;
+
+		String noteText = "Node 1 IP=192.168.0.55\nRelay pin=GPIO14";
+		String noteJson = noteText.replace("\n", "\\n");
+		try {
+			mockMvc.perform(post("/api/notes")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"content\":\"" + noteJson + "\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.exists").value(true))
+					.andExpect(jsonPath("$.path").value("AAU/script/notes/notes.txt"));
+
+			org.junit.jupiter.api.Assertions.assertTrue(java.nio.file.Files.isRegularFile(notesFile));
+			org.junit.jupiter.api.Assertions.assertEquals(noteText, java.nio.file.Files.readString(notesFile));
+
+			mockMvc.perform(get("/api/notes").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.exists").value(true))
+					.andExpect(jsonPath("$.content").value(noteText));
+
+			mockMvc.perform(delete("/api/notes").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.exists").value(false));
+		} finally {
+			if (origNotes != null) {
+				java.nio.file.Files.createDirectories(notesDir);
+				java.nio.file.Files.writeString(notesFile, origNotes);
+			} else {
+				java.nio.file.Files.deleteIfExists(notesFile);
+				if (java.nio.file.Files.isDirectory(notesDir)) {
+					try (var s = java.nio.file.Files.list(notesDir)) {
+						if (s.findAny().isEmpty()) {
+							java.nio.file.Files.deleteIfExists(notesDir);
+						}
+					}
+				}
+			}
+		}
+	}
+
+	@Test
+	void serialAndCounterTimestampMustBeZero() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		String tempFileName = "test-timestamp-zero.fn";
+		java.nio.file.Path savedPath = root.resolve("AAU/script").resolve(tempFileName);
+
+		String validScript = """
+				0("Test", "test_topic", [MASTER])
+				{
+				<variables>
+				array $sw = [$s1]
+				int $s1 = 0
+				int $serTime = 0
+				int $serIdx = 0
+				int $cntTarget = 0
+				global int $cntTick = 0
+				</variables>
+				<sensors>
+				</sensors>
+				<elements>
+				</elements>
+				<programs>
+				serial("ser", $sw, 1000, $serTime, $serIdx);
+				counter("cnt", 1, 1000, $cntTarget, $cntTick);
+				</programs>
+				}
+				""";
+
+		String nonZeroSerialScript = validScript.replace("int $serTime = 0", "int $serTime = 5");
+		String nonZeroCounterScript = validScript.replace("global int $cntTick = 0", "global int $cntTick = 100");
+		String floatSerialScript = validScript.replace("int $serTime = 0", "float $serTime = 0");
+
+		java.util.function.Function<String, String> toPayload = script -> "{\"fileName\":\"" + tempFileName
+				+ "\",\"content\":\"" + script.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\"}";
+
+		try {
+			mockMvc.perform(post("/api/files/scripts/save")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(toPayload.apply(validScript)))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true));
+
+			String[][] invalidCases = {
+					{nonZeroSerialScript, "initial value 0"},
+					{nonZeroCounterScript, "initial value 0"},
+					{floatSerialScript, "type int"}
+			};
+			for (String[] invalidCase : invalidCases) {
+				mockMvc.perform(post("/api/files/scripts/save")
+								.cookie(tokenCookie)
+								.contentType(MediaType.APPLICATION_JSON)
+								.content(toPayload.apply(invalidCase[0])))
+						.andExpect(status().isBadRequest())
+						.andExpect(jsonPath("$.ok").value(false))
+						.andExpect(jsonPath("$.error", containsString(invalidCase[1])));
+			}
+		} finally {
+			java.nio.file.Files.deleteIfExists(savedPath);
+		}
+	}
+
+	@Test
+	void masterMetaMainEpochValidation() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		String tempFileName = "test-main-epoch.fn";
+		java.nio.file.Path savedPath = root.resolve("AAU/script").resolve(tempFileName);
+
+		String template = """
+				0("Fast Node", "fast_node", [MASTER])
+				{
+				<meta>
+				main_epoch = %s
+				</meta>
+				<variables>
+				</variables>
+				<sensors>
+				</sensors>
+				<elements>
+				</elements>
+				<programs>
+				</programs>
+				}
+				""";
+
+		java.util.function.Function<String, String> toPayload = script -> "{\"fileName\":\"" + tempFileName
+				+ "\",\"content\":\"" + script.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\"}";
+
+		try {
+			mockMvc.perform(post("/api/files/scripts/save")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(toPayload.apply(template.formatted("0.02"))))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true));
+
+			for (String badVal : new String[]{"0", "-0.02", "abc"}) {
+				mockMvc.perform(post("/api/files/scripts/save")
+								.cookie(tokenCookie)
+								.contentType(MediaType.APPLICATION_JSON)
+								.content(toPayload.apply(template.formatted(badVal))))
+						.andExpect(status().isBadRequest())
+						.andExpect(jsonPath("$.ok").value(false))
+						.andExpect(jsonPath("$.error", containsString("main_epoch")));
+			}
+		} finally {
+			java.nio.file.Files.deleteIfExists(savedPath);
 		}
 	}
 }

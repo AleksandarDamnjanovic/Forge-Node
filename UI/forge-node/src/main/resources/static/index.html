@@ -156,6 +156,24 @@
       color: var(--danger);
       font-weight: 600;
     }
+    .btn-icon-only {
+      width: 30px;
+      min-width: 30px;
+      height: 28px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      line-height: 1;
+    }
+    .notes-textarea {
+      min-height: 260px;
+      resize: vertical;
+      line-height: 1.5;
+      font-size: 12.5px;
+      white-space: pre-wrap;
+    }
     @media (max-width: 980px) {
       #hubCardBody {
         grid-template-columns: 1fr 1fr;
@@ -208,6 +226,9 @@
           </div>
           <button type="button" class="btn btn-sm btn-primary" id="btnSaveFullConfig" title="Save all current Forge Node settings to AAU/script/full-configuration/full-configuration.conf">
             💾 Save Present Forge Node Instance Configuration
+          </button>
+          <button type="button" class="btn btn-sm btn-secondary btn-icon-only" id="btnOpenNotes" title="Notes" aria-label="Notes">
+            📝
           </button>
           <button type="button" class="btn btn-sm btn-secondary" onclick="fetch('/api/auth/logout',{method:'POST'}).finally(()=>location.href='/login.html')" title="Sign out">
             Sign Out
@@ -782,6 +803,43 @@
       </div>
       <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="btn btn-secondary" id="btnCancelLoadAauDash">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Instance Notes Modal (saved in AAU/script/notes/notes.txt) -->
+  <div class="modal-backdrop hidden" id="notesModal">
+    <div class="modal" style="width:620px;max-width:95vw;">
+      <div class="modal-header">
+        <h3>📝 Notes</h3>
+        <button type="button" class="btn-icon" id="btnCloseNotes" title="Close" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--text-muted);">
+          <code style="font-size:11px;">AAU/script/notes/notes.txt</code>
+          <span id="notesSavedAtLabel">Not saved yet</span>
+        </div>
+
+        <div id="notesErrorBanner" class="startup-error-banner hidden" role="alert">
+          <div class="startup-error-header">
+            <span>⚠️ Notes Error</span>
+          </div>
+          <div id="notesErrorMessage" style="font-size:11.5px;line-height:1.45;"></div>
+        </div>
+
+        <textarea id="txtInstanceNotes" class="input input-mono notes-textarea" placeholder="Write notes about this Forge Node instance (IPs, node wiring, pinouts, reminders)…"></textarea>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--text-muted);">
+          <span id="notesCounterLabel">0 lines · 0 chars</span>
+          <span id="notesDirtyLabel" style="color:var(--warning);font-weight:600;" class="hidden">Unsaved changes</span>
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <button type="button" class="btn btn-danger btn-sm" id="btnClearNotes">🗑 Clear</button>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button type="button" class="btn btn-secondary" id="btnCloseNotesFooter">Close</button>
+          <button type="button" class="btn btn-primary" id="btnSaveNotes">💾 Save Notes</button>
+        </div>
       </div>
     </div>
   </div>
@@ -2847,6 +2905,194 @@
 
     refreshStreamerStatus();
     setInterval(refreshStreamerStatus, 4000);
+
+    // --- Instance Notes Dialog ---
+    const btnOpenNotes = document.getElementById("btnOpenNotes");
+    const notesModal = document.getElementById("notesModal");
+    const btnCloseNotes = document.getElementById("btnCloseNotes");
+    const btnCloseNotesFooter = document.getElementById("btnCloseNotesFooter");
+    const btnSaveNotes = document.getElementById("btnSaveNotes");
+    const btnClearNotes = document.getElementById("btnClearNotes");
+    const txtInstanceNotes = document.getElementById("txtInstanceNotes");
+    const notesSavedAtLabel = document.getElementById("notesSavedAtLabel");
+    const notesCounterLabel = document.getElementById("notesCounterLabel");
+    const notesDirtyLabel = document.getElementById("notesDirtyLabel");
+    const notesErrorBanner = document.getElementById("notesErrorBanner");
+    const notesErrorMessage = document.getElementById("notesErrorMessage");
+
+    let notesBaselineContent = "";
+    let notesFileExists = false;
+    let notesClearArmed = false;
+    let notesClearTimer = null;
+
+    function updateNotesMeta() {
+      const val = txtInstanceNotes ? txtInstanceNotes.value : "";
+      const lines = val.length === 0 ? 0 : val.split("\n").length;
+      if (notesCounterLabel) {
+        notesCounterLabel.textContent = `${lines} line${lines === 1 ? "" : "s"} · ${val.length} char${val.length === 1 ? "" : "s"}`;
+      }
+      if (notesDirtyLabel) {
+        if (val !== notesBaselineContent) {
+          notesDirtyLabel.classList.remove("hidden");
+        } else {
+          notesDirtyLabel.classList.add("hidden");
+        }
+      }
+    }
+
+    function resetClearArmState() {
+      notesClearArmed = false;
+      if (notesClearTimer) {
+        clearTimeout(notesClearTimer);
+        notesClearTimer = null;
+      }
+      if (btnClearNotes) {
+        btnClearNotes.innerHTML = "🗑 Clear";
+      }
+    }
+
+    function formatNotesTimestamp(iso) {
+      if (!iso) return "Not saved yet";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return `Saved: ${iso}`;
+      return `Last saved: ${d.toLocaleString()}`;
+    }
+
+    async function loadInstanceNotes() {
+      if (!txtInstanceNotes) return;
+      notesErrorBanner.classList.add("hidden");
+      notesErrorMessage.textContent = "";
+      txtInstanceNotes.disabled = true;
+      btnSaveNotes.disabled = true;
+      btnClearNotes.disabled = true;
+      notesSavedAtLabel.textContent = "Loading…";
+      resetClearArmState();
+
+      try {
+        const res = await fetch("/api/notes", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || "Failed to load notes");
+        }
+
+        notesFileExists = Boolean(data.exists);
+        notesBaselineContent = data.content || "";
+        txtInstanceNotes.value = notesBaselineContent;
+        txtInstanceNotes.disabled = false;
+        btnSaveNotes.disabled = false;
+        btnClearNotes.disabled = false;
+        notesSavedAtLabel.textContent = data.exists ? formatNotesTimestamp(data.updatedAt) : "Not saved yet";
+        updateNotesMeta();
+        txtInstanceNotes.focus();
+      } catch (err) {
+        notesErrorMessage.textContent = err.message || "Failed to load notes";
+        notesErrorBanner.classList.remove("hidden");
+        notesSavedAtLabel.textContent = "Error";
+      }
+    }
+
+    async function saveInstanceNotes() {
+      if (!txtInstanceNotes) return;
+      btnSaveNotes.disabled = true;
+      const origHtml = btnSaveNotes.innerHTML;
+      btnSaveNotes.textContent = "Saving…";
+      try {
+        const content = txtInstanceNotes.value;
+        const res = await fetch("/api/notes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || "Failed to save notes");
+        }
+        notesBaselineContent = content;
+        notesFileExists = true;
+        notesSavedAtLabel.textContent = formatNotesTimestamp(data.updatedAt);
+        updateNotesMeta();
+        showToast("Notes saved to AAU/script/notes/notes.txt");
+      } catch (err) {
+        showToast(err.message || "Failed to save notes", true);
+      } finally {
+        btnSaveNotes.disabled = false;
+        btnSaveNotes.innerHTML = origHtml;
+      }
+    }
+
+    function closeNotesModal() {
+      resetClearArmState();
+      if (notesModal) notesModal.classList.add("hidden");
+    }
+
+    if (btnOpenNotes && notesModal) {
+      btnOpenNotes.addEventListener("click", () => {
+        notesModal.classList.remove("hidden");
+        loadInstanceNotes();
+      });
+    }
+    if (btnCloseNotes) btnCloseNotes.addEventListener("click", closeNotesModal);
+    if (btnCloseNotesFooter) btnCloseNotesFooter.addEventListener("click", closeNotesModal);
+
+    if (notesModal) {
+      notesModal.addEventListener("click", (e) => {
+        if (e.target === notesModal) {
+          closeNotesModal();
+        }
+      });
+    }
+
+    if (txtInstanceNotes) {
+      txtInstanceNotes.addEventListener("input", updateNotesMeta);
+      txtInstanceNotes.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+          e.preventDefault();
+          saveInstanceNotes();
+        }
+      });
+    }
+
+    if (btnSaveNotes) {
+      btnSaveNotes.addEventListener("click", saveInstanceNotes);
+    }
+
+    if (btnClearNotes) {
+      btnClearNotes.addEventListener("click", async () => {
+        if (!notesClearArmed) {
+          notesClearArmed = true;
+          btnClearNotes.textContent = "⚠️ Confirm Clear?";
+          notesClearTimer = setTimeout(resetClearArmState, 3500);
+          return;
+        }
+        resetClearArmState();
+        btnClearNotes.disabled = true;
+        try {
+          if (notesFileExists) {
+            const res = await fetch("/api/notes", { method: "DELETE" });
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+              throw new Error(data.error || "Failed to delete notes");
+            }
+          }
+          notesFileExists = false;
+          notesBaselineContent = "";
+          txtInstanceNotes.value = "";
+          notesSavedAtLabel.textContent = "Not saved yet";
+          updateNotesMeta();
+          showToast("Instance notes cleared");
+        } catch (err) {
+          showToast(err.message || "Failed to clear notes", true);
+        } finally {
+          btnClearNotes.disabled = false;
+        }
+      });
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && notesModal && !notesModal.classList.contains("hidden")) {
+        closeNotesModal();
+      }
+    });
   </script>
 </body>
 </html>

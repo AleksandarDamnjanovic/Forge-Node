@@ -200,10 +200,14 @@ function renderTopology() {
       n.meta.slaves && n.meta.slaves.length > 0
         ? `↓ slaves: [${n.meta.slaves.map((s) => "#" + s).join(", ")}]`
         : "";
+    const mainEpPart =
+      n.meta?.mainEpoch !== null && n.meta?.mainEpoch !== undefined && String(n.meta.mainEpoch).trim() !== ""
+        ? `main_epoch=${n.meta.mainEpoch}s`
+        : "";
     const links =
       n.type === "DELEGATE"
         ? `epoh=${n.meta?.epoh ?? 3}s  |  reading: ${(n.delegateReading || []).length} · writing: ${(n.delegateWriting || []).length}`
-        : [masterPart, slavesPart].filter(Boolean).join("  |  ") || "Standalone / Direct AAU";
+        : [masterPart, slavesPart, mainEpPart].filter(Boolean).join("  |  ") || "Standalone / Direct AAU";
 
     row.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;">
@@ -381,6 +385,12 @@ function renderWorkspace() {
             <input type="number" min="1" class="input input-mono input-sm" id="inpMetaMaster" value="${node.meta.master !== null ? escapeHtml(node.meta.master) : ""}" placeholder="${node.type === "BRIDGE" ? "null (Bridge Superior — Direct MQTT)" : "None"}" />
           </div>
           <div class="field-group">
+            <label class="field-label">
+              <span>Main Epoch <code>main_epoch</code> <span>(sec, overrides sensor epochs, e.g. 0.02)</span></span>
+            </label>
+            <input type="number" step="any" min="0.001" class="input input-mono input-sm" id="inpMetaMainEpoch" value="${node.meta?.mainEpoch !== null && node.meta?.mainEpoch !== undefined ? escapeHtml(node.meta.mainEpoch) : ""}" placeholder="Auto (shortest sensor / program)" title="Optional per-node epoch in seconds (e.g. 0.02 for 20 ms). Overrides sensor epochs on this node." />
+          </div>
+          <div class="field-group" style="grid-column: 1 / -1;">
             <label class="field-label">
               <span>Slaves Array <code>[id, id, ...]</code></span>
               <span style="font-weight:400;color:var(--text-dim)">Click chips to toggle or edit comma list</span>
@@ -933,14 +943,65 @@ function appendTokenToArrayString(rawVal, token) {
   return `[${items.join(", ")}]`;
 }
 
+function getTimestampVarNamesSet(node) {
+  const locked = new Set();
+  if (!node) return locked;
+  const allNodes = appState.model?.nodes || [node];
+  const crossPrefix = `$${node.index}$`;
+
+  for (const srcNode of allNodes) {
+    const isSameNode = srcNode.index === node.index;
+    for (const p of srcNode.programs || []) {
+      const refs = [];
+      if (p.progType === "serial" && p.time) refs.push(String(p.time).trim());
+      if (p.progType === "counter" && p.tick) refs.push(String(p.tick).trim());
+      for (const ref of refs) {
+        if (!ref.startsWith("$")) continue;
+        if (ref.startsWith(crossPrefix)) {
+          locked.add("$" + ref.slice(crossPrefix.length));
+        } else if (isSameNode && !/^\$\d+\$/.test(ref)) {
+          locked.add(ref);
+        }
+      }
+    }
+  }
+  return locked;
+}
+
+function enforceTimestampVarZero(node, varRef) {
+  const ref = String(varRef ?? "").trim();
+  if (!ref.startsWith("$")) return false;
+  const crossMatch = ref.match(/^\$([0-9]+)(\$[a-zA-Z0-9_]+)$/);
+  let targetVar = null;
+  if (crossMatch) {
+    const targetNodeId = parseInt(crossMatch[1], 10);
+    const targetNode = (appState.model?.nodes || []).find((n) => n.index === targetNodeId);
+    if (targetNode) {
+      targetVar = (targetNode.variables || []).find((v) => v.name === crossMatch[2]);
+    }
+  } else if (node) {
+    targetVar = (node.variables || []).find((v) => v.name === ref);
+  }
+  if (!targetVar) return false;
+  if (targetVar.type !== "int" || String(targetVar.value ?? "").trim() !== "0") {
+    targetVar.type = "int";
+    targetVar.value = "0";
+    return true;
+  }
+  return false;
+}
+
 function renderVariablesCardHtml(node) {
+  const lockedTimestampVars = getTimestampVarNamesSet(node);
   const rowsHtml = node.variables
     .map((v, i) => {
+      const isLockedTs = lockedTimestampVars.has(v.name);
+      const displayVal = isLockedTs ? "0" : v.value;
       let valueCellHtml = `
-        <input type="text" class="input input-sm input-mono var-val" data-idx="${i}" value="${escapeHtml(v.value)}" placeholder="value" />
+        <input type="text" class="input input-sm input-mono var-val" data-idx="${i}" value="${escapeHtml(displayVal)}" placeholder="value" ${isLockedTs ? 'readonly title="Timestamp variable for serial/counter must remain 0"' : ""} />
       `;
 
-      if (v.type === "array") {
+      if (!isLockedTs && v.type === "array") {
         const items = parseArrayTokens(v.value);
         const chipsHtml = items
           .map(
@@ -973,12 +1034,12 @@ function renderVariablesCardHtml(node) {
           <input type="checkbox" class="var-global" data-idx="${i}" ${v.isGlobal ? "checked" : ""} />
         </td>
         <td class="col-var-type">
-          <select class="select select-sm input-mono var-type type-select-${escapeHtml(v.type)}" data-idx="${i}">
-            <option value="int" ${v.type === "int" ? "selected" : ""}>int</option>
-            <option value="float" ${v.type === "float" ? "selected" : ""}>float</option>
-            <option value="string" ${v.type === "string" ? "selected" : ""}>string</option>
-            <option value="array" ${v.type === "array" ? "selected" : ""}>array</option>
-            <option value="fun" ${v.type === "fun" ? "selected" : ""}>fun</option>
+          <select class="select select-sm input-mono var-type type-select-${escapeHtml(isLockedTs ? "int" : v.type)}" data-idx="${i}" ${isLockedTs ? 'disabled title="Timestamp variable for serial/counter must remain int = 0"' : ""}>
+            <option value="int" ${(isLockedTs || v.type === "int") ? "selected" : ""}>int</option>
+            <option value="float" ${(!isLockedTs && v.type === "float") ? "selected" : ""}>float</option>
+            <option value="string" ${(!isLockedTs && v.type === "string") ? "selected" : ""}>string</option>
+            <option value="array" ${(!isLockedTs && v.type === "array") ? "selected" : ""}>array</option>
+            <option value="fun" ${(!isLockedTs && v.type === "fun") ? "selected" : ""}>fun</option>
           </select>
         </td>
         <td class="col-var-name">
@@ -1051,7 +1112,7 @@ function renderSensorsCardHtml(node) {
           <input type="text" class="input input-sm sen-name" data-idx="${i}" value="${escapeHtml(s.name)}" placeholder="${isSignal ? "doorCode" : "temp"}" />
         </td>
         <td class="col-sen-idx">
-          <input type="number" min="0" class="input input-sm input-mono sen-index" data-idx="${i}" value="${escapeHtml(s.index)}" />
+          <input type="number" min="0" class="input input-sm input-mono sen-index" data-idx="${i}" value="${escapeHtml(s.index)}" title="0-based index for this type on the physical unit (S for sensor, SI for signal)" />
         </td>
         <td class="col-sen-epoch">
           ${
@@ -1077,7 +1138,7 @@ function renderSensorsCardHtml(node) {
         <div class="card-title-group">
           <span class="card-tag">&lt;sensors&gt;</span>
           <span class="card-title">Sensors &amp; Signals (${node.sensors.length})</span>
-          <span class="card-subtitle">sensor("name", hwIndex, epochVar|NULL, readingsVar) · signal("name", hwIndex, stringVar)</span>
+          <span class="card-subtitle">sensor("name", channelIndex, epochVar|NULL, readingsVar) · signal("name", channelIndex, stringVar)</span>
         </div>
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
           <label class="checkbox-label" style="font-size:11.5px;font-weight:600;color:var(--text-muted);" title="Automatically create missing variables in <variables> when adding or editing sensors/signals">
@@ -1101,7 +1162,7 @@ function renderSensorsCardHtml(node) {
                 <tr>
                   <th style="width:105px;">Kind</th>
                   <th class="col-sen-name">Name</th>
-                  <th class="col-sen-idx">HW Index</th>
+                  <th class="col-sen-idx" title="0-based index for this type on the physical unit (S for sensor, SI for signal)">Channel Index</th>
                   <th class="col-sen-epoch">Epoch Variable (or <code>NULL</code>)</th>
                   <th class="col-sen-readings">Target Variable</th>
                   <th class="col-sen-del"></th>
@@ -1133,8 +1194,8 @@ function renderElementsCardHtml(node) {
                 <input type="text" class="input input-sm el-name" data-idx="${i}" value="${escapeHtml(el.name)}" />
               </div>
               <div class="field-group">
-                <label class="field-label">HW Index</label>
-                <input type="number" min="0" class="input input-sm input-mono el-index" data-idx="${i}" value="${escapeHtml(el.index)}" />
+                <label class="field-label" title="0-based index for this element type on the physical unit (C for switch, T for trigger)">Channel Index</label>
+                <input type="number" min="0" class="input input-sm input-mono el-index" data-idx="${i}" value="${escapeHtml(el.index)}" title="0-based index for this element type on the physical unit (C for switch, T for trigger)" />
               </div>
               <div class="field-group">
                 <label class="field-label">Programmable Var</label>
@@ -1160,8 +1221,8 @@ function renderElementsCardHtml(node) {
                 <input type="text" class="input input-sm el-name" data-idx="${i}" value="${escapeHtml(el.name)}" />
               </div>
               <div class="field-group">
-                <label class="field-label">HW Index</label>
-                <input type="number" min="0" class="input input-sm input-mono el-index" data-idx="${i}" value="${escapeHtml(el.index)}" />
+                <label class="field-label" title="0-based index for this element type on the physical unit (T for list)">Channel Index</label>
+                <input type="number" min="0" class="input input-sm input-mono el-index" data-idx="${i}" value="${escapeHtml(el.index)}" title="0-based index for this element type on the physical unit (T for list)" />
               </div>
               <div class="field-group">
                 <label class="field-label">Values Array Var</label>
@@ -1311,8 +1372,8 @@ function renderProgramsCardHtml(node) {
                 <input type="text" list="nodeVarsList" class="input input-sm input-mono prog-ser-epoch" data-idx="${i}" value="${escapeHtml(p.epoch)}" placeholder="$switchEp" />
               </div>
               <div class="field-group">
-                <label class="field-label">Timestamp Var</label>
-                <input type="text" list="nodeVarsList" class="input input-sm input-mono prog-ser-time" data-idx="${i}" value="${escapeHtml(p.time)}" placeholder="$time" />
+                <label class="field-label">Timestamp Var (int = 0)</label>
+                <input type="text" list="nodeVarsList" class="input input-sm input-mono prog-ser-time" data-idx="${i}" value="${escapeHtml(p.time)}" placeholder="$time" title="Initial value is locked to 0" />
               </div>
               <div class="field-group">
                 <label class="field-label">Last Index Var</label>
@@ -1355,8 +1416,8 @@ function renderProgramsCardHtml(node) {
                 <input type="text" list="nodeVarsList" class="input input-sm input-mono prog-cnt-target" data-idx="${i}" value="${escapeHtml(p.targetVar)}" placeholder="$c1, $f1, or $fun" />
               </div>
               <div class="field-group">
-                <label class="field-label">Tick Var (Milliseconds)</label>
-                <input type="text" list="nodeVarsList" class="input input-sm input-mono prog-cnt-tick" data-idx="${i}" value="${escapeHtml(p.tick)}" placeholder="$tick" />
+                <label class="field-label">Tick Var (ms, int = 0)</label>
+                <input type="text" list="nodeVarsList" class="input input-sm input-mono prog-cnt-tick" data-idx="${i}" value="${escapeHtml(p.tick)}" placeholder="$tick" title="Initial value is locked to 0" />
               </div>
             </div>
           </div>
@@ -1898,6 +1959,21 @@ function bindWorkspaceEvents(node) {
     });
   }
 
+  const inpMetaMainEpoch = document.getElementById("inpMetaMainEpoch");
+  if (inpMetaMainEpoch) {
+    inpMetaMainEpoch.addEventListener("input", (e) => {
+      const val = e.target.value.trim();
+      if (val === "") {
+        node.meta.mainEpoch = null;
+      } else {
+        const num = parseFloat(val);
+        node.meta.mainEpoch = !isNaN(num) ? num : val;
+        node.hasMetaBlock = true;
+      }
+      syncWithoutFullWorkspaceRerender();
+    });
+  }
+
   const inpMetaSlaves = document.getElementById("inpMetaSlaves");
   if (inpMetaSlaves) {
     inpMetaSlaves.addEventListener("input", (e) => {
@@ -1988,6 +2064,14 @@ function bindWorkspaceEvents(node) {
   document.querySelectorAll(".var-type").forEach((el) => {
     el.addEventListener("change", (e) => {
       const idx = parseInt(e.target.dataset.idx, 10);
+      if (getTimestampVarNamesSet(node).has(node.variables[idx].name)) {
+        node.variables[idx].type = "int";
+        node.variables[idx].value = "0";
+        e.target.value = "int";
+        markDirtyAndSync();
+        showToast(`Timestamp variable ${node.variables[idx].name} must remain int = 0`);
+        return;
+      }
       const newType = e.target.value;
       node.variables[idx].type = newType;
       if (newType === "array" && !String(node.variables[idx].value).trim().startsWith("[")) {
@@ -2010,11 +2094,26 @@ function bindWorkspaceEvents(node) {
   document.querySelectorAll(".var-val").forEach((el) => {
     el.addEventListener("input", (e) => {
       const idx = parseInt(e.target.dataset.idx, 10);
+      if (getTimestampVarNamesSet(node).has(node.variables[idx].name)) {
+        node.variables[idx].type = "int";
+        node.variables[idx].value = "0";
+        e.target.value = "0";
+        syncWithoutFullWorkspaceRerender();
+        return;
+      }
       node.variables[idx].value = e.target.value;
       syncWithoutFullWorkspaceRerender();
     });
     el.addEventListener("change", (e) => {
       const idx = parseInt(e.target.dataset.idx, 10);
+      if (getTimestampVarNamesSet(node).has(node.variables[idx].name)) {
+        node.variables[idx].type = "int";
+        node.variables[idx].value = "0";
+        e.target.value = "0";
+        markDirtyAndSync();
+        showToast(`Timestamp variable ${node.variables[idx].name} is locked to 0`);
+        return;
+      }
       if (node.variables[idx].type === "array") {
         markDirtyAndSync();
       }
@@ -2756,21 +2855,28 @@ function bindWorkspaceEvents(node) {
     });
   });
 
-  document.querySelectorAll(".prog-ser-time").forEach((el) => {
-    el.addEventListener("input", (e) => {
-      node.programs[parseInt(e.target.dataset.idx, 10)].time = e.target.value.trim();
-      syncWithoutFullWorkspaceRerender();
-    });
-    el.addEventListener("change", (e) => {
-      const val = e.target.value.trim();
-      if (appState.autoAddVarsPrograms && val) {
-        if (ensureVariable(node, val, "int", "0", false)) {
+  const bindTimestampProgramVar = (selector, progField) => {
+    document.querySelectorAll(selector).forEach((el) => {
+      el.addEventListener("input", (e) => {
+        node.programs[parseInt(e.target.dataset.idx, 10)][progField] = e.target.value.trim();
+        syncWithoutFullWorkspaceRerender();
+      });
+      el.addEventListener("change", (e) => {
+        const val = e.target.value.trim();
+        if (!val || !val.startsWith("$")) return;
+        if (appState.autoAddVarsPrograms && ensureVariable(node, val, "int", "0", false)) {
           markDirtyAndSync();
-          showToast(`Auto-added variable ${val}`);
+          showToast(`Auto-added variable ${val} (int = 0)`);
+        } else if (enforceTimestampVarZero(node, val)) {
+          markDirtyAndSync();
+          showToast(`Locked timestamp variable ${val} to int = 0`);
+        } else {
+          markDirtyAndSync();
         }
-      }
+      });
     });
-  });
+  };
+  bindTimestampProgramVar(".prog-ser-time", "time");
 
   document.querySelectorAll(".prog-ser-last").forEach((el) => {
     el.addEventListener("input", (e) => {
@@ -2851,21 +2957,7 @@ function bindWorkspaceEvents(node) {
     });
   });
 
-  document.querySelectorAll(".prog-cnt-tick").forEach((el) => {
-    el.addEventListener("input", (e) => {
-      node.programs[parseInt(e.target.dataset.idx, 10)].tick = e.target.value.trim();
-      syncWithoutFullWorkspaceRerender();
-    });
-    el.addEventListener("change", (e) => {
-      const val = e.target.value.trim();
-      if (appState.autoAddVarsPrograms && val && val.startsWith("$")) {
-        if (ensureVariable(node, val, "int", "0", false)) {
-          markDirtyAndSync();
-          showToast(`Auto-added variable ${val}`);
-        }
-      }
-    });
-  });
+  bindTimestampProgramVar(".prog-cnt-tick", "tick");
 
   // timeLim inputs & linked valConditions
   document.querySelectorAll(".prog-tl-fun").forEach((el) => {
@@ -3713,9 +3805,16 @@ function bindQuickVarModalEvents() {
     let name = document.getElementById("qvName").value.trim();
     if (!name) return;
     if (!name.startsWith("$")) name = "$" + name;
-    const type = document.getElementById("qvType").value;
+    let type = document.getElementById("qvType").value;
     const isGlobal = document.getElementById("qvGlobal").value === "true";
-    const value = document.getElementById("qvValue").value;
+    let value = document.getElementById("qvValue").value;
+
+    const lockedForTimestamp = getTimestampVarNamesSet(node).has(name);
+    if (lockedForTimestamp && (type !== "int" || String(value).trim() !== "0")) {
+      type = "int";
+      value = "0";
+      showToast(`Timestamp variable ${name} forced to int = 0`);
+    }
 
     node.variables.push({ isGlobal, type, name, value });
     close();

@@ -132,6 +132,21 @@ def processAdmin(text):
                 logit(f"index {ind} received by querry, is out of limits", 2)
                 message = "--no result--"
 
+        # 📎 sets or clears main_epoch on a scheduled node
+        elif text.__contains__("setMainEpoch"):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\-\_\+]+")
+            if tokens.__len__() != 3:
+                logit(f"received message {text} in function setMainEpoch, not properly formated", 2)
+                message = "--message not properly formated--"
+                return message
+            ind = int(tokens[1])
+            epoh = tokens[2]
+            if support.factory.getNodeByIndex(ind) != None:
+                message = script.setMainEpoch(ind, epoh)
+            else:
+                logit(f"index {ind} received by querry, is out of limits", 2)
+                message = "--no result--"
+
         # 📎 adds a variable reference ($<nodeIdx>$<varName>) to a DELEGATE node's <reading>
         elif text.__contains__("addDelegateReading"):
             tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\-\_\+]+")

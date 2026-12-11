@@ -240,6 +240,95 @@ public class FileTransferController {
             "^\\s*(?:(\\$[a-zA-Z0-9_]+)\\s*=\\s*)?counter\\s*\\(\\s*\"([^\"]+)\"\\s*,\\s*(0|1)\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+|[0-9]+)\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+)\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+)\\s*\\)\\s*$"
     );
 
+    private static final Pattern FN_SERIAL_PATTERN = Pattern.compile(
+            "^\\s*(?:(\\$[a-zA-Z0-9_]+)\\s*=\\s*)?serial\\s*\\(\\s*\"([^\"]+)\"\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+)\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+|-?[0-9]+)\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+)\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+|-?[0-9]+)\\s*\\)\\s*$"
+    );
+
+    private static final Pattern FN_CROSS_VAR_PATTERN = Pattern.compile("^\\$([0-9]+)(\\$[a-zA-Z0-9_]+)$");
+
+    private record FnVarDef(boolean isGlobal, String type, String value) {}
+
+    private record FnNodePrograms(int nodeId, String progBlock) {}
+
+    private static Map<String, FnVarDef> parseFnVariablesBlock(String varsBlock) {
+        Map<String, FnVarDef> vars = new LinkedHashMap<>();
+        if (varsBlock == null || varsBlock.isBlank()) {
+            return vars;
+        }
+        for (String rawLine : varsBlock.split("\\R")) {
+            String line = rawLine.trim();
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) {
+                continue;
+            }
+            String leftPart;
+            String valuePart;
+            int eqIdx = line.indexOf('=');
+            if (eqIdx != -1) {
+                leftPart = line.substring(0, eqIdx).trim();
+                valuePart = line.substring(eqIdx + 1).trim();
+            } else {
+                String[] fallback = line.split("\\s+");
+                if (fallback.length < 3) {
+                    continue;
+                }
+                boolean g = "global".equals(fallback[0]) || "g".equals(fallback[0]);
+                int off = g ? 1 : 0;
+                if (fallback.length < off + 3) {
+                    continue;
+                }
+                String[] lim = line.split("\\s+", off + 3);
+                leftPart = (g ? fallback[0] + " " : "") + fallback[off] + " " + fallback[off + 1];
+                valuePart = lim.length > off + 2 ? lim[off + 2].trim() : "";
+            }
+            String[] leftTokens = leftPart.split("\\s+");
+            boolean isGlobal = leftTokens.length >= 1 && ("global".equals(leftTokens[0]) || "g".equals(leftTokens[0]));
+            int offset = isGlobal ? 1 : 0;
+            if (leftTokens.length < offset + 2) {
+                continue;
+            }
+            String type = leftTokens[offset];
+            String name = leftTokens[offset + 1];
+            vars.put(name, new FnVarDef(isGlobal, type, valuePart));
+        }
+        return vars;
+    }
+
+    private static String validateTimestampVarZero(
+            int nodeId,
+            String progKind,
+            String varRef,
+            Map<Integer, Map<String, FnVarDef>> varsByNode
+    ) {
+        if (varRef == null || varRef.isBlank()) {
+            return "Invalid .fn script: " + progKind + " timestamp variable cannot be empty in node #" + nodeId;
+        }
+        String trimmedRef = varRef.trim();
+        FnVarDef varDef = null;
+        Matcher crossMatcher = FN_CROSS_VAR_PATTERN.matcher(trimmedRef);
+        if (crossMatcher.matches()) {
+            int targetNodeId = Integer.parseInt(crossMatcher.group(1));
+            Map<String, FnVarDef> targetVars = varsByNode.get(targetNodeId);
+            if (targetVars != null) {
+                varDef = targetVars.get(crossMatcher.group(2));
+                if (varDef != null && !varDef.isGlobal()) {
+                    return "Invalid .fn script: " + progKind + " timestamp variable \"" + trimmedRef
+                            + "\" in node #" + nodeId + " must reference a global int variable initialized to 0";
+                }
+            }
+        } else {
+            Map<String, FnVarDef> localVars = varsByNode.get(nodeId);
+            if (localVars != null) {
+                varDef = localVars.get(trimmedRef);
+            }
+        }
+        if (varDef != null && (!"int".equals(varDef.type()) || !"0".equals(varDef.value()))) {
+            return "Invalid .fn script: " + progKind + " timestamp variable \"" + trimmedRef
+                    + "\" in node #" + nodeId + " must have type int and initial value 0 (found "
+                    + varDef.type() + " = " + varDef.value() + ")";
+        }
+        return null;
+    }
+
     private static boolean hasTagPair(String block, String tag) {
         String open = "<" + tag + ">";
         String close = "</" + tag + ">";
@@ -285,6 +374,8 @@ public class FileTransferController {
         String[] units = content.split("\\}", -1);
         int nodeCount = 0;
         Set<Integer> seenIds = new HashSet<>();
+        Map<Integer, Map<String, FnVarDef>> varsByNode = new LinkedHashMap<>();
+        List<FnNodePrograms> nodePrograms = new ArrayList<>();
         for (String unit : units) {
             if (unit.isBlank()) {
                 continue;
@@ -336,29 +427,73 @@ public class FileTransferController {
                     && !hasTagPair(unit, "meta")) {
                 return "Invalid .fn script: " + role + " node #" + nodeId + " is missing <meta>...</meta>";
             }
+            if (hasTagPair(unit, "meta")) {
+                int metaStart = unit.indexOf("<meta>") + "<meta>".length();
+                int metaEnd = unit.indexOf("</meta>");
+                String metaBlock = unit.substring(metaStart, metaEnd);
+                for (String rawMetaLine : metaBlock.split("\\R")) {
+                    String metaLine = rawMetaLine.trim();
+                    if (metaLine.startsWith("main_epoch")) {
+                        int eq = metaLine.indexOf('=');
+                        if (eq == -1) {
+                            return "Invalid .fn script: node #" + nodeId + " main_epoch requires '='";
+                        }
+                        String rawVal = metaLine.substring(eq + 1).trim();
+                        if (!"null".equalsIgnoreCase(rawVal)) {
+                            try {
+                                double epVal = Double.parseDouble(rawVal);
+                                if (!Double.isFinite(epVal) || epVal <= 0) {
+                                    return "Invalid .fn script: node #" + nodeId + " main_epoch must be a positive number in seconds";
+                                }
+                            } catch (NumberFormatException ex) {
+                                return "Invalid .fn script: node #" + nodeId + " main_epoch must be a positive number in seconds";
+                            }
+                        }
+                    }
+                }
+            }
             for (String tag : List.of("variables", "sensors", "elements", "programs")) {
                 if (!hasTagPair(unit, tag)) {
                     return "Invalid .fn script: node #" + nodeId + " is missing <" + tag + ">...</" + tag + ">";
                 }
             }
+            int varsStart = unit.indexOf("<variables>") + "<variables>".length();
+            int varsEnd = unit.indexOf("</variables>");
+            varsByNode.put(nodeId, parseFnVariablesBlock(unit.substring(varsStart, varsEnd)));
             int progStart = unit.indexOf("<programs>") + "<programs>".length();
             int progEnd = unit.indexOf("</programs>");
-            String progBlock = unit.substring(progStart, progEnd);
-            for (String rawStmt : progBlock.split(";")) {
+            nodePrograms.add(new FnNodePrograms(nodeId, unit.substring(progStart, progEnd)));
+            nodeCount++;
+        }
+        if (nodeCount == 0) {
+            return "Invalid .fn script: at least one node block is required";
+        }
+        for (FnNodePrograms np : nodePrograms) {
+            for (String rawStmt : np.progBlock().split(";")) {
                 String stmt = rawStmt.trim();
                 if (stmt.isEmpty()) {
                     continue;
                 }
                 if (stmt.contains("counter(") || stmt.matches("(?s).*\\bcounter\\s*\\(.*")) {
-                    if (!FN_COUNTER_PATTERN.matcher(stmt).matches()) {
-                        return "Invalid .fn script: malformed counter(...) program in node #" + nodeId;
+                    Matcher counterMatcher = FN_COUNTER_PATTERN.matcher(stmt);
+                    if (!counterMatcher.matches()) {
+                        return "Invalid .fn script: malformed counter(...) program in node #" + np.nodeId();
+                    }
+                    String tickErr = validateTimestampVarZero(np.nodeId(), "counter", counterMatcher.group(6), varsByNode);
+                    if (tickErr != null) {
+                        return tickErr;
+                    }
+                } else if (stmt.contains("serial(") || stmt.matches("(?s).*\\bserial\\s*\\(.*")) {
+                    Matcher serialMatcher = FN_SERIAL_PATTERN.matcher(stmt);
+                    if (!serialMatcher.matches()) {
+                        return "Invalid .fn script: malformed serial(...) program in node #" + np.nodeId();
+                    }
+                    String timeErr = validateTimestampVarZero(np.nodeId(), "serial", serialMatcher.group(5), varsByNode);
+                    if (timeErr != null) {
+                        return timeErr;
                     }
                 }
             }
-            nodeCount++;
-        }
-        if (nodeCount == 0) {
-            return "Invalid .fn script: at least one node block is required";
         }
         return null;
     }

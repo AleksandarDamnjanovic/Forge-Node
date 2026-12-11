@@ -68,6 +68,7 @@ def parseNodes(factory, __nodes, __globalVars):
             streamUser = ""
             streamPassword = ""
             streamControls = list()
+            mainEpoch = None
 
             if unitType == "SHUNT" or unitType == "BRIDGE" or unitType == "SLAVE" or unitType == "DELEGATE" or unitType == "STREAM" or str(unit).__contains__("<meta>"):
                 if str(unit).__contains__("<meta>") and str(unit).__contains__("</meta>"):
@@ -95,6 +96,16 @@ def parseNodes(factory, __nodes, __globalVars):
                                 text = re.findall("[0-9]+", m)
                                 if len(text) > 0:
                                     delegateEpoh = int(text[0])
+                            elif m.startswith("main_epoch") and "=" in m:
+                                rawMainEp = m.split("=", 1)[1].strip()
+                                if "null" in rawMainEp.lower():
+                                    mainEpoch = None
+                                else:
+                                    nums = re.findall(r"[0-9]+(?:\.[0-9]+)?", rawMainEp)
+                                    if len(nums) > 0:
+                                        parsedMainEp = float(nums[0])
+                                        if parsedMainEp > 0:
+                                            mainEpoch = parsedMainEp
                             elif m.startswith("username") and "=" in m:
                                 val = m.split("=", 1)[1].strip()
                                 if len(val) >= 2 and val.startswith('"') and val.endswith('"'):
@@ -316,7 +327,7 @@ def parseNodes(factory, __nodes, __globalVars):
 
         __nodes.append(node(unitIndex, unitName, unitTopic, vars, sens, elLists, elTrigger,
                                  elSwitch, valConditions, serials, funNames, timeLims, unitType, slaveOf, masterOf,
-                                 None, None, None, counters, signals))
+                                 None, None, None, counters, signals, mainEpoch=mainEpoch))
 
 def parseVariables(line):
     varType= None

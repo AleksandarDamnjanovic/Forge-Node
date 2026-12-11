@@ -28,19 +28,66 @@ def buildAll():
     support.factory.buildNodes()
     support.nodes = support.factory.getNodes()
 
-# 📎 this function is called both initially and on every rerun in order to process messages for all of nodes
-def refresh():
-    for node in support.nodes:
-        for s in node.getSerials():
-            v = node.getVariableValueByName(s.getElements())
-            for i in v:
-                node.setVariableValueByName(i, 0)
+# 📎 this function is called both initially and on every rerun in order to process messages for scheduled or due nodes
+def refresh(targetNodes=None, now=None):
+    nowTs = time.monotonic() if now is None else float(now)
+    if targetNodes is None:
+        pending = [n for n in support.nodes if n.getType() not in ("DELEGATE", "STREAM")]
+    else:
+        pending = [n for n in targetNodes if n is not None and n.getType() not in ("DELEGATE", "STREAM")]
 
-    for node in support.nodes:
-        node.processPrograms()
+    executed = list()
+    executedIds = set()
+    maxWaves = max(2, len(support.nodes) + 1)
+    wave = 0
 
-    for node in support.nodes:
+    while pending and wave < maxWaves:
+        wave += 1
+        waveNodes = list()
+        for n in pending:
+            if n.getNodeIndex() not in executedIds:
+                waveNodes.append(n)
+                executedIds.add(n.getNodeIndex())
+        if not waveNodes:
+            break
+
+        remoteSnapshots = dict()
+        for node in waveNodes:
+            for s in node.getSerials():
+                v = node.getVariableValueByName(s.getElements())
+                if not isinstance(v, list):
+                    continue
+                for itemRef in v:
+                    ind, _ = node.getGlobalPair(itemRef)
+                    if ind is not None and itemRef not in remoteSnapshots:
+                        remoteSnapshots[itemRef] = node.getVariableValueByName(itemRef)
+                    node.setVariableValueByName(itemRef, 0, notify=False)
+
+        for node in waveNodes:
+            node.clearDueNow()
+            node.processPrograms()
+            executed.append(node)
+
+        for itemRef, oldVal in remoteSnapshots.items():
+            ind, _ = waveNodes[0].getGlobalPair(itemRef)
+            if ind is not None:
+                newVal = waveNodes[0].getVariableValueByName(itemRef)
+                if newVal != oldVal and support.factory is not None:
+                    support.factory.markNodeDue(ind)
+
+        pending = [
+            n for n in support.nodes
+            if n.getType() not in ("DELEGATE", "STREAM")
+            and n.isDueNow()
+            and n.getNodeIndex() not in executedIds
+        ]
+
+    for node in executed:
         node.processOutputs()
+        if node.getNextRunAt() <= 0.0 or nowTs >= node.getNextRunAt():
+            node.setNextRunAt(nowTs + node.getNodeEpoh())
+
+    return executed
 
 def writeNode(index, text):
     ind = str(text).index(",")
@@ -358,6 +405,27 @@ def setDelegateEpoh(index, epoh):
         return "UPDATED"
     except Exception as e:
         logit(f"Error in setDelegateEpoh on node {index}: {e}", 2)
+        return "ERROR"
+
+# 📎 updates optional main_epoch on a scheduled node (MASTER/SHUNT/BRIDGE/SLAVE)
+def setMainEpoch(index, epoh):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if n == None or n.getType() in ("DELEGATE", "STREAM"):
+            return "ERROR"
+        raw = str(epoh).strip()
+        if raw == "" or raw.lower() == "null" or raw.lower() == "none":
+            n.setMainEpoch(None)
+        else:
+            epVal = float(raw)
+            if epVal <= 0:
+                return "ERROR"
+            n.setMainEpoch(epVal)
+        n.setNextRunAt(0.0)
+        n.markDueNow()
+        return "UPDATED"
+    except Exception as e:
+        logit(f"Error in setMainEpoch on node {index}: {e}", 2)
         return "ERROR"
 
 # 📎 adds a variable reference ($<nodeIdx>$<varName>) to a DELEGATE node's <reading>

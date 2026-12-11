@@ -144,6 +144,8 @@ class nodeFactory:
             if n.getMasterOf() != None and len(n.getMasterOf()) > 0:
                 slavesStr = ", ".join(str(s) for s in n.getMasterOf())
                 varText = f"{varText}\t\tslaves = [{slavesStr}]\n"
+            if n.getMainEpoch() is not None:
+                varText = f"{varText}\t\tmain_epoch = {n.getMainEpoch()}\n"
             return varText
         return ""
 
@@ -645,6 +647,7 @@ class nodeFactory:
 
         tokens = [t.strip() for t in str(text).split(" ") if t.strip() != ""]
         updated = False
+        touchedIds = set()
 
         for tok in tokens:
             if not tok.startswith("RI_"):
@@ -731,16 +734,93 @@ class nodeFactory:
                 else:
                     coercedVal = rawVal
                 targetNode.setVariableValueByName(matchedVarName, coercedVal)
+                targetNode.markDueNow()
+                touchedIds.add(targetIdx)
                 updated = True
             except Exception as e:
                 logit(f"Delegate write type validation failed for {tok} (expected {checkType}): {e}", 2)
 
-        return updated
+        return updated, touchedIds
 
-    # 📎 lists throught epoh of all nodes and takes the shorter epoh among them
+    def _isScheduledNode(self, n):
+        return n is not None and n.getType() not in ("DELEGATE", "STREAM")
+
+    def markNodeDue(self, nodeIndex):
+        n = self.getNodeByIndex(int(nodeIndex))
+        if self._isScheduledNode(n):
+            n.markDueNow()
+
+    def _nodeReferencesRef(self, n, ref):
+        for vc in n.getValueConditions():
+            if vc.getFunName() == ref:
+                return True
+            for st in vc.getConditions():
+                if st.getLeftSide() == ref or st.getRightSide() == ref:
+                    return True
+            for st in vc.getResult():
+                if st.getLeftSide() == ref or st.getRightSide() == ref:
+                    return True
+        for c in n.getCounters():
+            if ref in (c.getFunName(), c.getEpoh(), c.getTargetVar()):
+                return True
+        for s in n.getSerials():
+            if ref in (s.getFunName(), s.getEpoh()):
+                return True
+            elems = n.getVariableValueByName(s.getElements())
+            if isinstance(elems, list) and ref in elems:
+                return True
+        for tl in n.getTimeLimits():
+            if ref in (tl.getFunction(), tl.getStart(), tl.getEnd()):
+                return True
+        for sw in n.getElementSwitches():
+            if ref in (sw.getValue(), sw.getForce()):
+                return True
+        for tr in n.getElementTriggers():
+            if ref in (tr.getValue(), tr.getForce()):
+                return True
+        for ls in n.getElementLists():
+            if ref in (ls.getState(), ls.getForce()):
+                return True
+        return False
+
+    def markNodesReferencingGlobal(self, srcNodeIndex, varName):
+        cleanVar = varName if str(varName).startswith("$") else f"${varName}"
+        ref = f"${int(srcNodeIndex)}{cleanVar}"
+        for n in self.__nodes:
+            if not self._isScheduledNode(n) or n.getNodeIndex() == int(srcNodeIndex):
+                continue
+            if self._nodeReferencesRef(n, ref):
+                n.markDueNow()
+
+    def getDueNodes(self, now):
+        due = list()
+        for n in self.__nodes:
+            if not self._isScheduledNode(n):
+                continue
+            if n.isDueNow() or now >= n.getNextRunAt():
+                due.append(n)
+        return due
+
+    def getNextSchedulerDelay(self, now):
+        minDelay = None
+        for n in self.__nodes:
+            if not self._isScheduledNode(n):
+                continue
+            if n.isDueNow():
+                return 0.005
+            d = n.getNextRunAt() - now
+            if d < 0.005:
+                d = 0.005
+            if minDelay is None or d < minDelay:
+                minDelay = d
+        return minDelay if minDelay is not None else 1.0
+
+    # 📎 lists throught epoh of all scheduled nodes and takes the shorter epoh among them
     def calculateFactoryEpoh(self):
         self.restartEpoh()
         for n in self.getNodes():
+            if not self._isScheduledNode(n):
+                continue
             if self.__factoryEpoh > n.getNodeEpoh():
                 self.__factoryEpoh = n.getNodeEpoh()
 
@@ -798,16 +878,27 @@ class nodeFactory:
                     messages.append(m)
         return messages
 
-   # 📎 create entire pack of messages that are going to be sent to all of clients
-    def packMessages(self):
+   # 📎 create entire pack of messages that are going to be sent to active clients
+    def packMessages(self, executedNodes=None):
         temp = list()
+        pubIds = list()
         self.__packedMessages.clear()
+        execIds = {n.getNodeIndex() for n in executedNodes} if executedNodes is not None else None
+
         for n in self.getNodes():
 
-            if n.getType() == "SLAVE" or n.getType() == "DELEGATE" or (n.getType() == "BRIDGE" and not n.isBridgeSuperior()):
+            if n.getType() == "SLAVE" or n.getType() == "DELEGATE" or n.getType() == "STREAM" or (n.getType() == "BRIDGE" and not n.isBridgeSuperior()):
                 continue
-            
+
             ind = n.getNodeIndex()
+            if execIds is not None:
+                if n.getType() == "MASTER":
+                    if ind not in execIds:
+                        continue
+                else:
+                    if not (execIds & self.getDownstreamNodeIndices(n)):
+                        continue
+
             message = ""
             if n.getType() == "MASTER":
                 messages = self.getMessagesByIndex(ind)
@@ -820,7 +911,9 @@ class nodeFactory:
                     delim = " "
             self.__packedMessages[ind] = message
             temp.append(message)
+            pubIds.append(ind)
         self.__messages = temp
+        return pubIds
 
    # 📎 remove all of messages from the list of messages
     def clearMessages(self):
