@@ -7,50 +7,47 @@
 *************** Location: Kragujevac, Serbia
 '''
 
-import paho.mqtt.client as mqttClient
 import time
-import threading
-import subscribe
-import publisher
 import support
+from MQTT_TRANSPORT import MQTT_TRANSPORT
+from FN_API_BRIDGE_TRANSPORT import FN_API_BRIDGE_TRANSPORT
 
-def onConnect(client, data, flags, returnCode):
-    if(returnCode==0):
-        print(f"Connected");
-    else:
-        print(f"Connection error {str(returnCode)}")
 
-def onMessage(client, data, message):
-    messageText = message.payload.decode("utf-8")
-    if str(messageText).startswith("Cr") or str(messageText).startswith("Ci"):
-        return
-    support.node.processInstructions(messageText)
-    print(messageText)
+def buildTransport(mode: str = None, target_node=None):
+    selected = str(mode or support.transport_mode or "mqtt").strip().lower()
+    active_node = target_node if target_node is not None else support.node
+    if selected in ("fn-api-bridge", "api-bridge", "api_bridge", "bridge", "http", "https"):
+        return FN_API_BRIDGE_TRANSPORT(
+            node=active_node,
+            bridge_url=support.bridge_url,
+            user=support.user,
+            password=support.password,
+            topic=support.topic,
+            certificate=support.bridge_certificate,
+            verify_tls=support.bridge_verify_tls,
+            publish_interval=support.publish_interval,
+            mode=support.bridge_mode,
+        )
+    return MQTT_TRANSPORT(
+        node=active_node,
+        address=support.address,
+        port=support.port,
+        user=support.user,
+        password=support.password,
+        topic=support.topic,
+        certificate=support.certificate,
+        verify_tls=support.verify_tls,
+        publish_interval=support.publish_interval,
+    )
 
-class publisherThread(threading.Thread):
-    def __init__(self):
-        super().__init__()
-
-    def run(self):
-        publisher.run()
-
-class subscriberThread(threading.Thread):
-    def __init__(self):
-        super().__init__()
-
-    def run(self):
-        subscribe.run()
 
 if __name__ == "__main__":
-    support.client.on_connect = onConnect
-    support.client.on_message = onMessage
-    support.client.tls_set(support.certificate)
-    support.client.tls_insecure_set(True)
-    support.client.username_pw_set(support.user, support.password)
-    support.client.connect(support.address, support.port)
-
-    publisherThread().start()
-    subscriberThread().start()
-
-    time.sleep(5)
-    support.control = False
+    # Switch between direct MQTT ("mqtt") and FN-API-BRIDGE ("fn-api-bridge") in support.py
+    # or instantiate MQTT_TRANSPORT(...) / FN_API_BRIDGE_TRANSPORT(...) directly.
+    transport = buildTransport(support.transport_mode, support.node)
+    transport.start()
+    try:
+        time.sleep(5)
+    finally:
+        transport.stop()
+        support.control = False

@@ -8,13 +8,18 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -98,7 +103,7 @@ public class DelegatesActivity extends AppCompatActivity {
         addBg.setCornerRadius(dp(9));
         btnAdd.setBackground(addBg);
         btnAdd.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38)));
-        btnAdd.setOnClickListener(v -> openDelegateFormDialog(null));
+        btnAdd.setOnClickListener(v -> openAddChoiceDialog());
         header.addView(btnAdd);
 
         root.addView(header);
@@ -127,14 +132,14 @@ public class DelegatesActivity extends AppCompatActivity {
         cardsContainer.removeAllViews();
 
         if (profiles.isEmpty()) {
-            txtSubtitle.setText("No delegates added yet");
+            txtSubtitle.setText("No delegates or streams added yet");
             cardsContainer.addView(buildEmptyStateCard());
             return;
         }
 
         txtSubtitle.setText(profiles.size() == 1
-                ? "1 delegate saved on this phone"
-                : profiles.size() + " delegates saved on this phone");
+                ? "1 item saved on this phone"
+                : profiles.size() + " items · Long-press a card to reorder");
 
         for (DelegateSession.DelegateProfile profile : profiles) {
             cardsContainer.addView(buildDelegateCard(profile));
@@ -154,7 +159,7 @@ public class DelegatesActivity extends AppCompatActivity {
         card.addView(icon);
 
         TextView heading = new TextView(this);
-        heading.setText("No Delegates Added");
+        heading.setText("No Delegates or Streams Added");
         heading.setTextColor(Color.parseColor("#F0F6FC"));
         heading.setTextSize(17);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
@@ -162,7 +167,7 @@ public class DelegatesActivity extends AppCompatActivity {
         card.addView(heading);
 
         TextView desc = new TextView(this);
-        desc.setText("Add delegates from one or more Forge Node servers. Each delegate card keeps its own path, delegate name, and credentials on this phone.");
+        desc.setText("Add delegates and stream viewers from one or more Forge Node servers. Each card keeps its own path, credentials, and stream settings on this phone.");
         desc.setTextColor(Color.parseColor("#8B949E"));
         desc.setTextSize(13.5f);
         desc.setGravity(Gravity.CENTER);
@@ -173,21 +178,45 @@ public class DelegatesActivity extends AppCompatActivity {
         desc.setLayoutParams(descLp);
         card.addView(desc);
 
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER);
+
         Button btnAddFirst = new Button(this);
         btnAddFirst.setText("+ Add Delegate");
         btnAddFirst.setAllCaps(false);
         btnAddFirst.setTextColor(Color.WHITE);
-        btnAddFirst.setTextSize(14.5f);
+        btnAddFirst.setTextSize(14f);
         btnAddFirst.setTypeface(Typeface.DEFAULT_BOLD);
-        btnAddFirst.setPadding(dp(20), 0, dp(20), 0);
+        btnAddFirst.setPadding(dp(16), 0, dp(16), 0);
         GradientDrawable btnBg = new GradientDrawable();
         btnBg.setColor(Color.parseColor("#2F81F7"));
         btnBg.setCornerRadius(dp(10));
         btnAddFirst.setBackground(btnBg);
-        btnAddFirst.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)));
+        LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(44));
+        b1Lp.rightMargin = dp(10);
+        btnAddFirst.setLayoutParams(b1Lp);
         btnAddFirst.setOnClickListener(v -> openDelegateFormDialog(null));
-        card.addView(btnAddFirst);
+        btnRow.addView(btnAddFirst);
+
+        Button btnAddStream = new Button(this);
+        btnAddStream.setText("+ Add Stream");
+        btnAddStream.setAllCaps(false);
+        btnAddStream.setTextColor(Color.WHITE);
+        btnAddStream.setTextSize(14f);
+        btnAddStream.setTypeface(Typeface.DEFAULT_BOLD);
+        btnAddStream.setPadding(dp(16), 0, dp(16), 0);
+        GradientDrawable stBg = new GradientDrawable();
+        stBg.setColor(Color.parseColor("#1F6FEB"));
+        stBg.setCornerRadius(dp(10));
+        btnAddStream.setBackground(stBg);
+        btnAddStream.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)));
+        btnAddStream.setOnClickListener(v -> openStreamFormDialog(null));
+        btnRow.addView(btnAddStream);
+
+        card.addView(btnRow);
 
         return card;
     }
@@ -195,8 +224,14 @@ public class DelegatesActivity extends AppCompatActivity {
     private View buildDelegateCard(DelegateSession.DelegateProfile profile) {
         LinearLayout card = makeCardContainer();
         card.setClickable(true);
+        card.setLongClickable(true);
         card.setFocusable(true);
         card.setOnClickListener(v -> openDelegateDashboard(profile));
+        card.setOnLongClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            openReorderDialog(profile);
+            return true;
+        });
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -219,13 +254,38 @@ public class DelegatesActivity extends AppCompatActivity {
         tvName.setTypeface(Typeface.DEFAULT_BOLD);
         infoCol.addView(tvName);
 
+        TextView tvMeta = new TextView(this);
+        if (profile.isStreamProfile()) {
+            String mode = (profile.streamMode == null || profile.streamMode.isEmpty()) ? "once" : profile.streamMode;
+            String ext = (profile.streamExtension == null || profile.streamExtension.isEmpty()) ? ".jpg" : profile.streamExtension;
+            String sHost = (profile.streamerUrl != null && !profile.streamerUrl.trim().isEmpty())
+                    ? (" · " + profile.streamerUrl.trim())
+                    : "";
+            tvMeta.setText("STREAM · " + mode.toUpperCase() + " " + ext + " · " + profile.streamTopic + sHost);
+            tvMeta.setTextColor(Color.parseColor("#39C5CF"));
+        } else {
+            String extra = (profile.streamerUrl != null && !profile.streamerUrl.trim().isEmpty())
+                    ? (" · Streamer: " + profile.streamerUrl.trim())
+                    : "";
+            tvMeta.setText("DELEGATE · " + profile.serverUrl + extra);
+            tvMeta.setTextColor(Color.parseColor("#8B949E"));
+        }
+        tvMeta.setTextSize(11.5f);
+        infoCol.addView(tvMeta);
+
         row.addView(infoCol);
 
         Button btnEdit = makeSmallActionButton("✎", "#21262D", "#C9D1D9");
         LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(dp(36), dp(36));
         editLp.leftMargin = dp(8);
         btnEdit.setLayoutParams(editLp);
-        btnEdit.setOnClickListener(v -> openDelegateFormDialog(profile));
+        btnEdit.setOnClickListener(v -> {
+            if (profile.isStreamProfile()) {
+                openStreamFormDialog(profile);
+            } else {
+                openDelegateFormDialog(profile);
+            }
+        });
         row.addView(btnEdit);
 
         Button btnDelete = makeSmallActionButton("✕", "#21262D", "#F85149");
@@ -245,9 +305,130 @@ public class DelegatesActivity extends AppCompatActivity {
         startActivity(intent);
     }
 
+    private void openReorderDialog(DelegateSession.DelegateProfile profile) {
+        List<DelegateSession.DelegateProfile> all = session.getProfiles();
+        if (all.size() <= 1) {
+            Toast.makeText(this, "Add at least two items to reorder", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setBackgroundColor(Color.parseColor("#0D1117"));
+        container.setPadding(dp(18), dp(14), dp(18), dp(10));
+
+        TextView tvPos = new TextView(this);
+        tvPos.setTextColor(Color.parseColor("#8B949E"));
+        tvPos.setTextSize(13f);
+        tvPos.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams posLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        posLp.bottomMargin = dp(12);
+        tvPos.setLayoutParams(posLp);
+        container.addView(tvPos);
+
+        Button btnTop = makeReorderButton("⤒  Move to Top", "#21262D", "#F0F6FC");
+        Button btnUp = makeReorderButton("▲  Move Up", "#1F6FEB", "#FFFFFF");
+        Button btnDown = makeReorderButton("▼  Move Down", "#1F6FEB", "#FFFFFF");
+        Button btnBottom = makeReorderButton("⤓  Move to Bottom", "#21262D", "#F0F6FC");
+
+        container.addView(btnUp);
+        container.addView(btnDown);
+        container.addView(btnTop);
+        container.addView(btnBottom);
+
+        final Runnable refreshControls = () -> {
+            List<DelegateSession.DelegateProfile> cur = session.getProfiles();
+            int idx = -1;
+            for (int i = 0; i < cur.size(); i++) {
+                if (profile.id.equals(cur.get(i).id)) {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx < 0) return;
+            tvPos.setText("Position " + (idx + 1) + " of " + cur.size());
+            boolean canUp = idx > 0;
+            boolean canDown = idx < cur.size() - 1;
+            btnUp.setEnabled(canUp);
+            btnUp.setAlpha(canUp ? 1f : 0.4f);
+            btnTop.setEnabled(canUp);
+            btnTop.setAlpha(canUp ? 1f : 0.4f);
+            btnDown.setEnabled(canDown);
+            btnDown.setAlpha(canDown ? 1f : 0.4f);
+            btnBottom.setEnabled(canDown);
+            btnBottom.setAlpha(canDown ? 1f : 0.4f);
+        };
+        refreshControls.run();
+
+        btnUp.setOnClickListener(v -> {
+            session.moveProfileBy(profile.id, -1);
+            renderProfiles();
+            refreshControls.run();
+        });
+        btnDown.setOnClickListener(v -> {
+            session.moveProfileBy(profile.id, 1);
+            renderProfiles();
+            refreshControls.run();
+        });
+        btnTop.setOnClickListener(v -> {
+            session.moveProfileToEdge(profile.id, true);
+            renderProfiles();
+            refreshControls.run();
+        });
+        btnBottom.setOnClickListener(v -> {
+            session.moveProfileToEdge(profile.id, false);
+            renderProfiles();
+            refreshControls.run();
+        });
+
+        new AlertDialog.Builder(this)
+                .setTitle("Arrange \"" + profile.getDisplayTitle() + "\"")
+                .setView(container)
+                .setPositiveButton("Done", null)
+                .show();
+    }
+
+    private Button makeReorderButton(String text, String bgHex, String textHex) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextColor(Color.parseColor(textHex));
+        b.setTextSize(14f);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(bgHex));
+        bg.setCornerRadius(dp(9));
+        bg.setStroke(dp(1), Color.parseColor("#30363D"));
+        b.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
+        lp.bottomMargin = dp(8);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private void openAddChoiceDialog() {
+        String[] options = new String[]{
+                "Add Delegate (controls, sensors & linked streams)",
+                "Add Stream (direct fn-streamer viewer)"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Add to FN Delegate")
+                .setItems(options, (dlg, which) -> {
+                    if (which == 0) {
+                        openDelegateFormDialog(null);
+                    } else {
+                        openStreamFormDialog(null);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private void confirmDeleteDelegate(DelegateSession.DelegateProfile profile) {
         new AlertDialog.Builder(this)
-                .setTitle("Delete Delegate")
+                .setTitle(profile.isStreamProfile() ? "Delete Stream" : "Delete Delegate")
                 .setMessage("Remove \"" + profile.getDisplayTitle() + "\" from this phone?")
                 .setPositiveButton("Delete", (dlg, which) -> {
                     String oldUrl = profile.serverUrl;
@@ -257,7 +438,7 @@ public class DelegatesActivity extends AppCompatActivity {
                     if (oldUrl != null && !oldUrl.isEmpty() && oldToken != null && !oldToken.isEmpty()) {
                         new Thread(() -> apiClient.logout(oldUrl, oldToken)).start();
                     }
-                    Toast.makeText(this, "Delegate removed", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, profile.isStreamProfile() ? "Stream removed" : "Delegate removed", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -293,6 +474,13 @@ public class DelegatesActivity extends AppCompatActivity {
             inpUrl.setText(existing.serverUrl);
         }
         container.addView(inpUrl);
+
+        container.addView(makeLabel("Streamer Address (Optional, for STREAM nodes)"));
+        EditText inpStreamerUrl = makeInput("https://192.168.0.201:10443", InputType.TYPE_TEXT_VARIATION_URI);
+        if (isEdit && existing.streamerUrl != null) {
+            inpStreamerUrl.setText(existing.streamerUrl);
+        }
+        container.addView(inpStreamerUrl);
 
         container.addView(makeLabel("Delegate Name / MQTT Topic"));
         EditText inpDelegateName = makeInput("Full delegate name or topic (e.g. delegat)", InputType.TYPE_CLASS_TEXT);
@@ -360,6 +548,10 @@ public class DelegatesActivity extends AppCompatActivity {
             Button btnNegative = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
             btnPositive.setOnClickListener(v -> {
                 String rawUrl = inpUrl.getText().toString().trim();
+                String rawStreamerUrl = inpStreamerUrl.getText().toString().trim();
+                String normalizedStreamerUrl = rawStreamerUrl.isEmpty()
+                        ? ""
+                        : DelegateApiClient.normalizeStreamerUrl(rawStreamerUrl);
                 String delegateNameOrTopic = inpDelegateName.getText().toString().trim();
                 String user = inpUser.getText().toString().trim();
                 String pass = inpPass.getText().toString();
@@ -371,6 +563,7 @@ public class DelegatesActivity extends AppCompatActivity {
                 }
 
                 String normalizedUrl = DelegateApiClient.normalizeBaseUrl(rawUrl);
+                final String finalStreamerUrl = normalizedStreamerUrl;
 
                 boolean credentialsUnchanged = isEdit
                         && normalizedUrl.equalsIgnoreCase(DelegateApiClient.normalizeBaseUrl(existing.serverUrl))
@@ -380,6 +573,7 @@ public class DelegatesActivity extends AppCompatActivity {
                         && existing.token != null && !existing.token.isEmpty();
                 if (credentialsUnchanged) {
                     existing.iconKey = selectedIcon[0];
+                    existing.streamerUrl = finalStreamerUrl;
                     session.updateProfile(existing);
                     dlg.dismiss();
                     renderProfiles();
@@ -428,7 +622,9 @@ public class DelegatesActivity extends AppCompatActivity {
                             String oldUrl = isEdit ? existing.serverUrl : "";
                             String oldToken = isEdit ? existing.token : "";
 
+                            target.profileType = DelegateSession.DelegateProfile.TYPE_DELEGATE;
                             target.serverUrl = normalizedUrl;
+                            target.streamerUrl = finalStreamerUrl;
                             target.delegateTopicOrName = delegateNameOrTopic;
                             target.username = user;
                             target.password = pass;
@@ -461,6 +657,258 @@ public class DelegatesActivity extends AppCompatActivity {
                         });
                     }
                 }).start();
+            });
+        });
+
+        dlg.show();
+    }
+
+    private void openStreamFormDialog(DelegateSession.DelegateProfile existing) {
+        boolean isEdit = (existing != null);
+        final String[] selectedIcon = {isEdit
+                ? DelegateIcons.resolve(existing.iconKey).key
+                : "security"};
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(20), dp(12), dp(20), dp(8));
+
+        container.addView(makeLabel("Icon"));
+        View iconPicker = DelegateIcons.buildInlinePickerGrid(this, selectedIcon[0], key -> selectedIcon[0] = key);
+        LinearLayout.LayoutParams pickerLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pickerLp.bottomMargin = dp(4);
+        iconPicker.setLayoutParams(pickerLp);
+        container.addView(iconPicker);
+
+        container.addView(makeLabel("Stream Title"));
+        EditText inpTitle = makeInput("Front Door Camera", InputType.TYPE_CLASS_TEXT);
+        if (isEdit) inpTitle.setText(existing.delegateName);
+        container.addView(inpTitle);
+
+        container.addView(makeLabel("Streamer Address (fn-streamer)"));
+        EditText inpStreamerUrl = makeInput("https://192.168.0.201:10443", InputType.TYPE_TEXT_VARIATION_URI);
+        if (isEdit) inpStreamerUrl.setText(existing.streamerUrl);
+        container.addView(inpStreamerUrl);
+
+        container.addView(makeLabel("Stream Node Topic"));
+        EditText inpStreamTopic = makeInput("first_stream", InputType.TYPE_CLASS_TEXT);
+        if (isEdit) inpStreamTopic.setText(existing.streamTopic);
+        container.addView(inpStreamTopic);
+
+        container.addView(makeLabel("Control Variable Name"));
+        EditText inpVarName = makeInput("snapOnce", InputType.TYPE_CLASS_TEXT);
+        if (isEdit) inpVarName.setText(existing.streamVarName);
+        container.addView(inpVarName);
+
+        container.addView(makeLabel("Mode"));
+        final String[] modeOptions = new String[]{"once", "continuous"};
+        Spinner spnMode = new Spinner(this);
+        ArrayAdapter<String> modeAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, modeOptions) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView tv = (TextView) super.getView(position, convertView, parent);
+                tv.setTextColor(Color.parseColor("#F0F6FC"));
+                tv.setTextSize(14);
+                tv.setPadding(dp(12), dp(10), dp(12), dp(10));
+                return tv;
+            }
+
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                TextView tv = (TextView) super.getDropDownView(position, convertView, parent);
+                tv.setTextColor(Color.parseColor("#F0F6FC"));
+                tv.setBackgroundColor(Color.parseColor("#161B22"));
+                tv.setTextSize(14);
+                tv.setPadding(dp(14), dp(12), dp(14), dp(12));
+                return tv;
+            }
+        };
+        spnMode.setAdapter(modeAdapter);
+        GradientDrawable spnBg = new GradientDrawable();
+        spnBg.setColor(Color.parseColor("#0D1117"));
+        spnBg.setCornerRadius(dp(8));
+        spnBg.setStroke(dp(1), Color.parseColor("#30363D"));
+        spnMode.setBackground(spnBg);
+        spnMode.setPopupBackgroundDrawable(new GradientDrawable() {{
+            setColor(Color.parseColor("#161B22"));
+            setStroke(dp(1), Color.parseColor("#30363D"));
+        }});
+        boolean initialContinuous = isEdit && existing.streamMode != null
+                && existing.streamMode.trim().toLowerCase().startsWith("continu");
+        spnMode.setSelection(initialContinuous ? 1 : 0);
+
+        FrameLayout modeBox = new FrameLayout(this);
+        modeBox.addView(spnMode, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        TextView arrowTv = new TextView(this);
+        arrowTv.setText("▼");
+        arrowTv.setTextColor(Color.parseColor("#8B949E"));
+        arrowTv.setTextSize(11);
+        arrowTv.setPadding(0, 0, dp(12), 0);
+        FrameLayout.LayoutParams arrowLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        arrowLp.gravity = Gravity.CENTER_VERTICAL | Gravity.END;
+        modeBox.addView(arrowTv, arrowLp);
+        container.addView(modeBox);
+
+        container.addView(makeLabel("Extension"));
+        EditText inpExt = makeInput(".jpg", InputType.TYPE_CLASS_TEXT);
+        inpExt.setText(isEdit && existing.streamExtension != null && !existing.streamExtension.isEmpty() ? existing.streamExtension : ".jpg");
+        container.addView(inpExt);
+
+        container.addView(makeLabel("Authorized Delegate Username"));
+        EditText inpUser = makeInput("phone_user", InputType.TYPE_CLASS_TEXT);
+        if (isEdit) inpUser.setText(existing.username);
+        container.addView(inpUser);
+
+        container.addView(makeLabel("Delegate Password"));
+        EditText inpPass = makeInput("Password", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        if (isEdit && existing.password != null) inpPass.setText(existing.password);
+        container.addView(inpPass);
+
+        container.addView(makeLabel("Forge Node Server Address (Optional, to trigger via Delegate)"));
+        EditText inpServerUrl = makeInput("http://192.168.0.201:10011", InputType.TYPE_TEXT_VARIATION_URI);
+        if (isEdit) inpServerUrl.setText(existing.serverUrl);
+        container.addView(inpServerUrl);
+
+        container.addView(makeLabel("Delegate Name / Topic (Optional, to trigger via Delegate)"));
+        EditText inpDelTopic = makeInput("phone_delegate", InputType.TYPE_CLASS_TEXT);
+        if (isEdit) inpDelTopic.setText(existing.delegateTopicOrName);
+        container.addView(inpDelTopic);
+
+        TextView txtErr = new TextView(this);
+        txtErr.setTextColor(Color.parseColor("#F85149"));
+        txtErr.setTextSize(13);
+        txtErr.setVisibility(View.GONE);
+        LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        errLp.topMargin = dp(10);
+        txtErr.setLayoutParams(errLp);
+        container.addView(txtErr);
+
+        scroll.addView(container);
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle(isEdit ? "Edit Stream" : "Add Stream")
+                .setView(scroll)
+                .setPositiveButton(isEdit ? "Save" : "Add Stream", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+
+        dlg.setOnShowListener(d -> {
+            Button btnPos = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+            Button btnNeg = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
+            btnPos.setOnClickListener(v -> {
+                String title = inpTitle.getText().toString().trim();
+                String sUrl = DelegateApiClient.normalizeStreamerUrl(inpStreamerUrl.getText().toString().trim());
+                String sTopic = inpStreamTopic.getText().toString().trim();
+                String sVar = inpVarName.getText().toString().trim().replaceFirst("^\\$", "");
+                Object selMode = spnMode.getSelectedItem();
+                String mode = (selMode != null && selMode.toString().toLowerCase().startsWith("continu")) ? "continuous" : "once";
+                String ext = inpExt.getText().toString().trim();
+                if (ext.isEmpty()) ext = ".jpg";
+                if (!ext.startsWith(".")) ext = "." + ext;
+                String user = inpUser.getText().toString().trim();
+                String pass = inpPass.getText().toString();
+                String fnUrl = inpServerUrl.getText().toString().trim();
+                String delTopic = inpDelTopic.getText().toString().trim();
+
+                if (sUrl.isEmpty() || sTopic.isEmpty() || sVar.isEmpty() || user.isEmpty() || pass.isEmpty()) {
+                    txtErr.setText("Streamer address, stream topic, control variable, username, and password are required.");
+                    txtErr.setVisibility(View.VISIBLE);
+                    return;
+                }
+
+                String excludeId = isEdit ? existing.id : null;
+                if (session.findDuplicateStream(sUrl, sTopic, sVar, excludeId) != null) {
+                    txtErr.setText("This stream channel is already added.");
+                    txtErr.setVisibility(View.VISIBLE);
+                    return;
+                }
+
+                String normalizedFnUrl = fnUrl.isEmpty() ? "" : DelegateApiClient.normalizeBaseUrl(fnUrl);
+                if (!normalizedFnUrl.isEmpty() && !delTopic.isEmpty()) {
+                    txtErr.setVisibility(View.GONE);
+                    btnPos.setEnabled(false);
+                    btnNeg.setEnabled(false);
+                    btnPos.setText("Connecting...");
+                    final String finalExt = ext;
+                    final String finalFnUrl = normalizedFnUrl;
+                    new Thread(() -> {
+                        try {
+                            JSONObject resp = apiClient.login(finalFnUrl, user, pass, delTopic, null);
+                            String token = resp.getString("token");
+                            JSONObject delObj = resp.getJSONObject("delegate");
+                            runOnUiThread(() -> {
+                                DelegateSession.DelegateProfile target = isEdit ? existing : new DelegateSession.DelegateProfile();
+                                target.profileType = DelegateSession.DelegateProfile.TYPE_STREAM;
+                                target.iconKey = selectedIcon[0];
+                                target.delegateName = title.isEmpty() ? (sTopic + " / " + sVar) : title;
+                                target.streamerUrl = sUrl;
+                                target.streamTopic = sTopic;
+                                target.streamVarName = sVar;
+                                target.streamMode = mode;
+                                target.streamExtension = finalExt;
+                                target.username = user;
+                                target.password = pass;
+                                target.serverUrl = finalFnUrl;
+                                target.delegateTopicOrName = delTopic;
+                                target.token = token;
+                                target.delegateIndex = delObj.optInt("index", 0);
+                                target.delegateTopic = delObj.optString("topic", delTopic);
+                                target.delegateJson = delObj.toString();
+                                if (isEdit) {
+                                    session.updateProfile(target);
+                                    Toast.makeText(this, "Stream updated", Toast.LENGTH_SHORT).show();
+                                } else {
+                                    session.addProfile(target);
+                                }
+                                dlg.dismiss();
+                                renderProfiles();
+                                if (!isEdit) openDelegateDashboard(target);
+                            });
+                        } catch (Exception e) {
+                            runOnUiThread(() -> {
+                                btnPos.setEnabled(true);
+                                btnNeg.setEnabled(true);
+                                btnPos.setText(isEdit ? "Save" : "Add Stream");
+                                txtErr.setText(e.getMessage() != null ? e.getMessage() : "Login failed");
+                                txtErr.setVisibility(View.VISIBLE);
+                            });
+                        }
+                    }).start();
+                } else {
+                    DelegateSession.DelegateProfile target = isEdit ? existing : new DelegateSession.DelegateProfile();
+                    target.profileType = DelegateSession.DelegateProfile.TYPE_STREAM;
+                    target.iconKey = selectedIcon[0];
+                    target.delegateName = title.isEmpty() ? (sTopic + " / " + sVar) : title;
+                    target.streamerUrl = sUrl;
+                    target.streamTopic = sTopic;
+                    target.streamVarName = sVar;
+                    target.streamMode = mode;
+                    target.streamExtension = ext;
+                    target.username = user;
+                    target.password = pass;
+                    target.serverUrl = "";
+                    target.delegateTopicOrName = "";
+                    target.token = "";
+                    target.delegateIndex = 0;
+                    target.delegateTopic = "";
+                    target.delegateJson = "";
+                    if (isEdit) {
+                        session.updateProfile(target);
+                        dlg.dismiss();
+                        renderProfiles();
+                        Toast.makeText(this, "Stream updated", Toast.LENGTH_SHORT).show();
+                    } else {
+                        session.addProfile(target);
+                        dlg.dismiss();
+                        renderProfiles();
+                        openDelegateDashboard(target);
+                    }
+                }
             });
         });
 

@@ -1,10 +1,22 @@
 package com.aleksandar_damnjanovic.forge_node_delegate;
 
+import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.ImageDecoder;
 import android.graphics.Typeface;
+import android.graphics.drawable.AnimatedImageDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.media.MediaPlayer;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.Gravity;
@@ -12,27 +24,45 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.MediaController;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.widget.VideoView;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.SwitchCompat;
+import androidx.core.content.FileProvider;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class DelegateDashboardActivity extends AppCompatActivity {
 
@@ -52,6 +82,46 @@ public class DelegateDashboardActivity extends AppCompatActivity {
     private int currentDelegateIndex = 0;
     private JSONObject currentDelegateObj;
 
+    private byte[] pendingSaveBytes;
+    private String pendingSaveFileName;
+    private DelegateApiClient.StreamFeedHandle activeFeedHandle;
+    private AlertDialog activeFeedDialog;
+
+    private final ActivityResultLauncher<Intent> createDocumentLauncher =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+                    return;
+                }
+                Uri targetUri = result.getData().getData();
+                byte[] bytesToWrite = pendingSaveBytes;
+                String savedName = pendingSaveFileName != null ? pendingSaveFileName : "stream_file";
+                pendingSaveBytes = null;
+                pendingSaveFileName = null;
+                if (targetUri == null || bytesToWrite == null) {
+                    return;
+                }
+                new Thread(() -> {
+                    try (OutputStream os = getContentResolver().openOutputStream(targetUri)) {
+                        if (os == null) {
+                            throw new Exception("Could not open destination file");
+                        }
+                        os.write(bytesToWrite);
+                        os.flush();
+                        runOnUiThread(() -> {
+                            if (!activityDestroyed) {
+                                Toast.makeText(this, "Saved " + savedName, Toast.LENGTH_LONG).show();
+                            }
+                        });
+                    } catch (Exception e) {
+                        runOnUiThread(() -> {
+                            if (!activityDestroyed) {
+                                Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                            }
+                        });
+                    }
+                }).start();
+            });
+
     private interface ValueUpdater {
         void onValue(String val);
     }
@@ -62,6 +132,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
     private final Map<String, TextView> controlCurrentViews = new HashMap<>();
     private final Map<String, ValueUpdater> roleUpdaters = new HashMap<>();
     private final Map<String, List<ValueUpdater>> companionUpdaters = new HashMap<>();
+    private final Map<String, List<ValueUpdater>> syncMemberUpdaters = new HashMap<>();
     private final Map<String, Boolean> suppressSwitchEvents = new HashMap<>();
     private final Map<String, String> effectiveUnits = new HashMap<>();
     private final Map<String, String> lastTelemetryValues = new HashMap<>();
@@ -78,6 +149,17 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         }
 
         buildUi();
+        if (profile.isStreamProfile()) {
+            renderStandaloneStreamProfile();
+            if (profile.serverUrl != null && !profile.serverUrl.trim().isEmpty()
+                    && profile.token != null && !profile.token.trim().isEmpty()) {
+                startSseStream();
+            } else {
+                txtStatusPill.setText("● Direct Stream");
+                txtStatusPill.setTextColor(Color.parseColor("#39C5CF"));
+            }
+            return;
+        }
         renderCachedDelegate();
         if (profile.token == null || profile.token.isEmpty()) {
             handleSessionExpired(null, null);
@@ -90,7 +172,27 @@ public class DelegateDashboardActivity extends AppCompatActivity {
     protected void onDestroy() {
         activityDestroyed = true;
         super.onDestroy();
+        stopActiveContinuousFeed();
         apiClient.stopStream();
+    }
+
+    private void stopActiveContinuousFeed() {
+        DelegateApiClient.StreamFeedHandle handle = activeFeedHandle;
+        activeFeedHandle = null;
+        if (handle != null) {
+            try {
+                handle.close();
+            } catch (Exception ignored) {
+            }
+        }
+        AlertDialog dlg = activeFeedDialog;
+        activeFeedDialog = null;
+        if (dlg != null && dlg.isShowing()) {
+            try {
+                dlg.dismiss();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private void buildUi() {
@@ -152,7 +254,13 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         Button btnRefresh = makeHeaderButton("↻", "#21262D", "#C9D1D9");
         LinearLayout.LayoutParams refLp = new LinearLayout.LayoutParams(dp(38), dp(36));
         btnRefresh.setLayoutParams(refLp);
-        btnRefresh.setOnClickListener(v -> refreshConfigAndRead());
+        btnRefresh.setOnClickListener(v -> {
+            if (profile != null && profile.isStreamProfile()) {
+                renderStandaloneStreamProfile();
+            } else {
+                refreshConfigAndRead();
+            }
+        });
         header.addView(btnRefresh);
 
         root.addView(header);
@@ -289,6 +397,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         controlCurrentViews.clear();
         roleUpdaters.clear();
         companionUpdaters.clear();
+        syncMemberUpdaters.clear();
         suppressSwitchEvents.clear();
         effectiveUnits.clear();
 
@@ -353,6 +462,195 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         }
     }
 
+    private static final class SyncReadState {
+        final boolean isForced;
+        final boolean mixed;
+        final String activeVal;
+        final boolean hasCompanion;
+
+        SyncReadState(boolean isForced, boolean mixed, String activeVal, boolean hasCompanion) {
+            this.isForced = isForced;
+            this.mixed = mixed;
+            this.activeVal = activeVal;
+            this.hasCompanion = hasCompanion;
+        }
+    }
+
+    private List<String> extractMemberRefs(JSONObject item) {
+        List<String> out = new ArrayList<>();
+        if (item == null) return out;
+        JSONArray arr = item.optJSONArray("memberRefs");
+        if (arr != null && arr.length() > 0) {
+            for (int i = 0; i < arr.length(); i++) {
+                String r = arr.optString(i, "").trim();
+                if (!r.isEmpty() && !out.contains(r)) out.add(r);
+            }
+        }
+        if (out.isEmpty()) {
+            String single = item.optString("ref", "").trim();
+            if (!single.isEmpty()) out.add(single);
+        }
+        return out;
+    }
+
+    private List<String> extractCompanionRefs(JSONObject item) {
+        List<String> out = new ArrayList<>();
+        if (item == null) return out;
+        JSONArray arr = item.optJSONArray("companionRefs");
+        if (arr != null && arr.length() > 0) {
+            for (int i = 0; i < arr.length(); i++) {
+                String r = arr.optString(i, "").trim();
+                if (!r.isEmpty() && !out.contains(r)) out.add(r);
+            }
+        } else {
+            String comp = item.optString("companionRef", "").trim();
+            if (!comp.isEmpty()) out.add(comp);
+        }
+        return out;
+    }
+
+    private void registerItemUpdaters(JSONObject item, ValueUpdater updater) {
+        String ref = item.optString("ref", "").trim();
+        if (!ref.isEmpty()) {
+            roleUpdaters.put(ref, updater);
+        }
+        for (String mRef : extractMemberRefs(item)) {
+            if (!mRef.equals(ref)) {
+                syncMemberUpdaters.computeIfAbsent(mRef, k -> new ArrayList<>()).add(updater);
+            }
+        }
+        for (String cRef : extractCompanionRefs(item)) {
+            companionUpdaters.computeIfAbsent(cRef, k -> new ArrayList<>()).add(updater);
+        }
+    }
+
+    private void applyLocalTelemetryValue(JSONObject item, String val) {
+        String ref = item.optString("ref", "").trim();
+        if (!ref.isEmpty()) {
+            lastTelemetryValues.put(ref, val);
+        }
+        for (String mRef : extractMemberRefs(item)) {
+            lastTelemetryValues.put(mRef, val);
+        }
+    }
+
+    private SyncReadState resolveSyncReadState(JSONObject item) {
+        List<String> mRefs = extractMemberRefs(item);
+        List<String> cRefs = extractCompanionRefs(item);
+        String firstNonEmptyForce = null;
+        boolean anyForced = false;
+        boolean forceMixed = false;
+
+        for (String mRef : mRefs) {
+            String fv = lastTelemetryValues.getOrDefault(mRef, "").trim();
+            if (!fv.isEmpty()) {
+                anyForced = true;
+                if (firstNonEmptyForce == null) {
+                    firstNonEmptyForce = fv;
+                } else if (!firstNonEmptyForce.equals(fv)) {
+                    forceMixed = true;
+                }
+            } else if (anyForced) {
+                forceMixed = true;
+            }
+        }
+        if (anyForced) {
+            // Check whether some earlier member was empty before a non-empty one
+            for (String mRef : mRefs) {
+                if (lastTelemetryValues.getOrDefault(mRef, "").trim().isEmpty()) {
+                    forceMixed = true;
+                    break;
+                }
+            }
+            return new SyncReadState(true, forceMixed, firstNonEmptyForce != null ? firstNonEmptyForce : "", !cRefs.isEmpty());
+        }
+
+        if (!cRefs.isEmpty()) {
+            String firstProg = null;
+            boolean progMixed = false;
+            for (String cRef : cRefs) {
+                String pv = lastTelemetryValues.getOrDefault(cRef, "").trim();
+                if (!pv.isEmpty()) {
+                    if (firstProg == null) {
+                        firstProg = pv;
+                    } else if (!firstProg.equals(pv)) {
+                        progMixed = true;
+                    }
+                } else if (firstProg != null) {
+                    progMixed = true;
+                }
+            }
+            if (firstProg != null) {
+                for (String cRef : cRefs) {
+                    if (lastTelemetryValues.getOrDefault(cRef, "").trim().isEmpty()) {
+                        progMixed = true;
+                        break;
+                    }
+                }
+                return new SyncReadState(false, progMixed, firstProg, true);
+            }
+        }
+
+        // Direct fallback for local optimistic writes keyed by sync group ref
+        String directVal = lastTelemetryValues.getOrDefault(item.optString("ref", ""), "").trim();
+        return new SyncReadState(!directVal.isEmpty(), false, directVal, !cRefs.isEmpty());
+    }
+
+    private ImageView makeReleaseIconButton(Runnable onRelease) {
+        return makeReleaseIconButton(R.drawable.ic_link_off, "Release force state", "Release force", onRelease);
+    }
+
+    private ImageView makeReleaseIconButton(int drawableRes, String contentDesc, String tooltip, Runnable onRelease) {
+        ImageView btn = new ImageView(this);
+        btn.setImageResource(drawableRes);
+        btn.setPadding(dp(7), dp(7), dp(7), dp(7));
+        btn.setContentDescription(contentDesc);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            btn.setTooltipText(tooltip);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        lp.leftMargin = dp(8);
+        btn.setLayoutParams(lp);
+        updateReleaseIconButtonState(btn, false);
+        btn.setOnClickListener(v -> onRelease.run());
+        return btn;
+    }
+
+    private void updateReleaseIconButtonState(ImageView btn, boolean isForced) {
+        if (btn == null) return;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(8));
+        if (isForced) {
+            bg.setColor(Color.parseColor("#3A2112"));
+            bg.setStroke(dp(1), Color.parseColor("#F97316"));
+            btn.setColorFilter(Color.parseColor("#F97316"));
+            btn.setAlpha(1.0f);
+            btn.setEnabled(true);
+        } else {
+            bg.setColor(Color.parseColor("#161B22"));
+            bg.setStroke(dp(1), Color.parseColor("#30363D"));
+            btn.setColorFilter(Color.parseColor("#6E7681"));
+            btn.setAlpha(0.45f);
+            btn.setEnabled(false);
+        }
+        btn.setBackground(bg);
+    }
+
+    private TextView makeValueBadgeView(float textSizeSp) {
+        TextView tv = new TextView(this);
+        tv.setText("—");
+        tv.setTextColor(Color.parseColor("#A371F7"));
+        tv.setTextSize(textSizeSp);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding(dp(10), dp(3), dp(10), dp(3));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#0D1117"));
+        bg.setCornerRadius(dp(8));
+        bg.setStroke(dp(1), Color.parseColor("#30363D"));
+        tv.setBackground(bg);
+        return tv;
+    }
+
     private String resolveEffectiveLabel(JSONObject item) {
         String ref = item.optString("ref");
         String serverLabel = item.optString("label", "Item");
@@ -413,12 +711,22 @@ public class DelegateDashboardActivity extends AppCompatActivity {
 
         SwitchCompat sw = new SwitchCompat(this);
         sw.setEnabled(writable);
+        registerItemUpdaters(item, val -> {
+            SyncReadState rs = resolveSyncReadState(item);
+            boolean isOn = "1".equals(rs.activeVal) || "true".equalsIgnoreCase(rs.activeVal) || "on".equalsIgnoreCase(rs.activeVal);
+            suppressSwitchEvents.put(ref, true);
+            sw.setChecked(isOn);
+            suppressSwitchEvents.put(ref, false);
+            updateSwitchLabel(ref, isOn);
+        });
         sw.setOnCheckedChangeListener((btn, isChecked) -> {
             if (Boolean.TRUE.equals(suppressSwitchEvents.get(ref))) {
                 return;
             }
+            String nextVal = isChecked ? "1" : "0";
+            applyLocalTelemetryValue(item, nextVal);
             updateSwitchLabel(ref, isChecked);
-            sendWrite(ref, isChecked ? "1" : "0");
+            sendWrite(ref, nextVal);
         });
         row.addView(sw);
         switchViews.put(ref, sw);
@@ -429,17 +737,18 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         return card;
     }
 
-    private View buildSensorCard(JSONObject item) {
+    private View buildSensorCard(JSONObject item, boolean embedded) {
         String ref = item.optString("ref");
         String label = resolveEffectiveLabel(item);
-        String nodeName = item.optString("targetNodeName", "");
 
-        LinearLayout card = makeCardContainer();
+        LinearLayout container = embedded ? new LinearLayout(this) : makeCardContainer();
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
-        row.addView(makeKindIcon(R.drawable.ic_sensor_node, "#173024"));
+        if (!embedded) {
+            row.addView(makeKindIcon(R.drawable.ic_sensor_node, "#173024"));
+        }
 
         LinearLayout textCol = new LinearLayout(this);
         textCol.setOrientation(LinearLayout.VERTICAL);
@@ -448,7 +757,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         TextView tvLabel = new TextView(this);
         tvLabel.setText(label);
         tvLabel.setTextColor(Color.parseColor("#F0F6FC"));
-        tvLabel.setTextSize(16);
+        tvLabel.setTextSize(embedded ? 14.5f : 16f);
         tvLabel.setTypeface(Typeface.DEFAULT_BOLD);
         textCol.addView(tvLabel);
 
@@ -457,7 +766,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         TextView tvVal = new TextView(this);
         tvVal.setText("—");
         tvVal.setTextColor(Color.parseColor("#3FB950"));
-        tvVal.setTextSize(16);
+        tvVal.setTextSize(embedded ? 14.5f : 16f);
         tvVal.setTypeface(Typeface.DEFAULT_BOLD);
         tvVal.setPadding(dp(12), dp(6), dp(12), dp(6));
         GradientDrawable pillBg = new GradientDrawable();
@@ -468,10 +777,18 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         row.addView(tvVal);
         sensorValueViews.put(ref, tvVal);
 
-        row.addView(makeEditItemButton(item));
+        registerItemUpdaters(item, val -> {
+            String u = effectiveUnits.getOrDefault(ref, "");
+            String clean = val == null ? "" : val.trim();
+            tvVal.setText(clean.isEmpty() ? "—" : (u.isEmpty() ? clean : (clean + " " + u)));
+        });
 
-        card.addView(row);
-        return card;
+        if (!embedded) {
+            row.addView(makeEditItemButton(item));
+        }
+
+        container.addView(row);
+        return container;
     }
 
     private void styleOptionButton(Button btn, boolean active, int activeColor) {
@@ -587,7 +904,8 @@ public class DelegateDashboardActivity extends AppCompatActivity {
 
         final boolean[] isOnState = {false};
         ValueUpdater updater = val -> {
-            String clean = val == null ? "" : val.trim();
+            SyncReadState rs = resolveSyncReadState(item);
+            String clean = rs.activeVal;
             boolean on = "1".equals(clean) || "true".equalsIgnoreCase(clean) || "on".equalsIgnoreCase(clean);
             isOnState[0] = on;
             if (on) {
@@ -596,12 +914,12 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                 applySwitchButtonAppearance(btnPower, "#8B949E", "#000000");
             }
         };
-        roleUpdaters.put(ref, updater);
+        registerItemUpdaters(item, updater);
         updater.onValue(lastTelemetryValues.getOrDefault(ref, "0"));
 
         btnPower.setOnClickListener(v -> {
             String nextVal = isOnState[0] ? "0" : "1";
-            lastTelemetryValues.put(ref, nextVal);
+            applyLocalTelemetryValue(item, nextVal);
             updater.onValue(nextVal);
             sendWrite(ref, nextVal);
         });
@@ -647,8 +965,9 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         final boolean[] isForcedOn = {false};
 
         Runnable refreshVisual = () -> {
-            String forceVal = lastTelemetryValues.getOrDefault(ref, "").trim();
-            String progVal = companionRef.isEmpty() ? "" : lastTelemetryValues.getOrDefault(companionRef, "").trim();
+            SyncReadState rs = resolveSyncReadState(item);
+            String forceVal = rs.isForced ? rs.activeVal : "";
+            String progVal = (!rs.isForced && rs.hasCompanion) ? rs.activeVal : "";
             boolean progOn = "1".equals(progVal) || "true".equalsIgnoreCase(progVal) || "on".equalsIgnoreCase(progVal);
 
             if ("1".equals(forceVal)) {
@@ -668,15 +987,12 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         };
 
         ValueUpdater updater = val -> refreshVisual.run();
-        roleUpdaters.put(ref, updater);
-        if (!companionRef.isEmpty()) {
-            companionUpdaters.computeIfAbsent(companionRef, k -> new ArrayList<>()).add(updater);
-        }
+        registerItemUpdaters(item, updater);
         refreshVisual.run();
 
         btnPower.setOnClickListener(v -> {
             String nextVal = isForcedOn[0] ? "" : "1";
-            lastTelemetryValues.put(ref, nextVal);
+            applyLocalTelemetryValue(item, nextVal);
             refreshVisual.run();
             sendWrite(ref, nextVal);
         });
@@ -698,8 +1014,11 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         if ("group".equals(role) && item.optJSONArray("subItems") != null) {
             return buildGroupCard(item);
         }
+        if ("stream".equals(kind) || "stream".equals(role)) {
+            return buildStreamCard(item, false);
+        }
         if (!writable) {
-            return buildSensorCard(item);
+            return buildSensorCard(item, false);
         }
         if ("switch_force".equals(role)) {
             return buildSwitchForceCard(item);
@@ -729,8 +1048,11 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         String role = item.optString("role", "");
         boolean writable = item.optBoolean("writable", false);
 
+        if ("stream".equals(kind) || "stream".equals(role)) {
+            return buildStreamCard(item, true);
+        }
         if (!writable) {
-            return buildSensorCard(item);
+            return buildSensorCard(item, true);
         }
         if ("switch_force".equals(role)) {
             return buildSwitchForceCard(item);
@@ -755,13 +1077,16 @@ public class DelegateDashboardActivity extends AppCompatActivity {
     private View buildGroupCard(JSONObject item) {
         String label = resolveEffectiveLabel(item);
         JSONArray subItems = item.optJSONArray("subItems");
+        boolean isWritableGroup = item.optBoolean("writable", true);
 
         LinearLayout card = makeCardContainer();
 
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
-        topRow.addView(makeKindIcon(R.drawable.ic_control_node, "#2B1E40"));
+        topRow.addView(isWritableGroup
+                ? makeKindIcon(R.drawable.ic_control_node, "#2B1E40")
+                : makeKindIcon(R.drawable.ic_sensor_node, "#173024"));
 
         LinearLayout textCol = new LinearLayout(this);
         textCol.setOrientation(LinearLayout.VERTICAL);
@@ -773,43 +1098,61 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         tvLabel.setTextSize(16.5f);
         tvLabel.setTypeface(Typeface.DEFAULT_BOLD);
         textCol.addView(tvLabel);
-
-        String nodeName = item.optString("targetNodeName", "");
-        if (!nodeName.isEmpty()) {
-            TextView tvSub = new TextView(this);
-            tvSub.setText(nodeName + "  ·  " + (subItems != null ? subItems.length() : 0) + " controls");
-            tvSub.setTextColor(Color.parseColor("#8B949E"));
-            tvSub.setTextSize(12);
-            textCol.addView(tvSub);
-        }
         topRow.addView(textCol);
 
-        final List<String> forceRefs = new ArrayList<>();
+        final List<JSONObject> forceSubItems = new ArrayList<>();
         if (subItems != null) {
             for (int i = 0; i < subItems.length(); i++) {
                 JSONObject sub = subItems.optJSONObject(i);
                 if (sub == null) continue;
                 String sr = sub.optString("role", "");
                 if (sr.endsWith("_force")) {
-                    forceRefs.add(sub.optString("ref"));
+                    forceSubItems.add(sub);
                 }
             }
         }
 
-        if (!forceRefs.isEmpty()) {
-            Button btnRelAll = makeHeaderButton("Release All", "#21262D", "#C9D1D9");
-            btnRelAll.setTextSize(11.5f);
-            btnRelAll.setPadding(dp(10), 0, dp(10), 0);
-            btnRelAll.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(32)));
-            btnRelAll.setOnClickListener(v -> {
-                for (String fRef : forceRefs) {
-                    lastTelemetryValues.put(fRef, "");
-                    ValueUpdater up = roleUpdaters.get(fRef);
-                    if (up != null) up.onValue("");
-                    sendWrite(fRef, "");
+        final ImageView btnRelAll;
+        final Runnable updateRelAllState;
+        if (!forceSubItems.isEmpty()) {
+            btnRelAll = makeReleaseIconButton(
+                    R.drawable.ic_link_off_all,
+                    "Release all force states",
+                    "Release All",
+                    () -> {
+                        for (JSONObject fSub : forceSubItems) {
+                            String fRef = fSub.optString("ref");
+                            applyLocalTelemetryValue(fSub, "");
+                            ValueUpdater up = roleUpdaters.get(fRef);
+                            if (up != null) up.onValue("");
+                            for (String mRef : extractMemberRefs(fSub)) {
+                                List<ValueUpdater> su = syncMemberUpdaters.get(mRef);
+                                if (su != null) {
+                                    for (ValueUpdater vu : su) vu.onValue("");
+                                }
+                            }
+                            sendWrite(fRef, "");
+                        }
+                    }
+            );
+            updateRelAllState = () -> {
+                boolean anyForced = false;
+                for (JSONObject fSub : forceSubItems) {
+                    if (resolveSyncReadState(fSub).isForced) {
+                        anyForced = true;
+                        break;
+                    }
                 }
-            });
+                updateReleaseIconButtonState(btnRelAll, anyForced);
+            };
+            for (JSONObject fSub : forceSubItems) {
+                registerItemUpdaters(fSub, val -> updateRelAllState.run());
+            }
+            updateRelAllState.run();
             topRow.addView(btnRelAll);
+        } else {
+            btnRelAll = null;
+            updateRelAllState = null;
         }
 
         topRow.addView(makeEditItemButton(item));
@@ -857,6 +1200,13 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             updateRgbSwatch = null;
         }
 
+        final Runnable onGroupSubChanged = (updateRgbSwatch != null || updateRelAllState != null)
+                ? () -> {
+                    if (updateRgbSwatch != null) updateRgbSwatch.run();
+                    if (updateRelAllState != null) updateRelAllState.run();
+                }
+                : null;
+
         if (subItems != null) {
             for (int i = 0; i < subItems.length(); i++) {
                 JSONObject sub = subItems.optJSONObject(i);
@@ -871,7 +1221,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                 sep.setLayoutParams(sepLp);
                 card.addView(sep);
 
-                View subView = buildEmbeddedSubItemView(sub, updateRgbSwatch);
+                View subView = buildEmbeddedSubItemView(sub, onGroupSubChanged);
                 if (subView != null) {
                     card.addView(subView);
                 }
@@ -883,12 +1233,8 @@ public class DelegateDashboardActivity extends AppCompatActivity {
 
     private int parseChannelByte(JSONObject item) {
         if (item == null) return 0;
-        String ref = item.optString("ref");
-        String compRef = item.optString("companionRef", "");
-        String raw = lastTelemetryValues.getOrDefault(ref, "").trim();
-        if (raw.isEmpty() && !compRef.isEmpty()) {
-            raw = lastTelemetryValues.getOrDefault(compRef, "").trim();
-        }
+        SyncReadState rs = resolveSyncReadState(item);
+        String raw = rs.activeVal;
         try {
             int val = (int) Math.round(Double.parseDouble(raw));
             return Math.max(0, Math.min(255, val));
@@ -927,31 +1273,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         textCol.addView(tvLabel);
         topRow.addView(textCol);
 
-        TextView tvCur = new TextView(this);
-        tvCur.setText("—");
-        tvCur.setTextColor(Color.parseColor("#A371F7"));
-        tvCur.setTextSize(13.5f);
-        tvCur.setTypeface(Typeface.DEFAULT_BOLD);
-        topRow.addView(tvCur);
-
-        CheckBox chkRelease = null;
-        if (isForce) {
-            chkRelease = new CheckBox(this);
-            chkRelease.setText("Release");
-            chkRelease.setTextColor(Color.parseColor("#C9D1D9"));
-            chkRelease.setTextSize(12);
-            chkRelease.setChecked(true);
-            LinearLayout.LayoutParams chkLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            chkLp.leftMargin = dp(8);
-            chkRelease.setLayoutParams(chkLp);
-            topRow.addView(chkRelease);
-        }
-
-        if (!embedded) {
-            topRow.addView(makeEditItemButton(item));
-        }
-        container.addView(topRow);
+        TextView tvCur = makeValueBadgeView(13f);
 
         final List<String> optValues = new ArrayList<>();
         final List<String> optLabels = new ArrayList<>();
@@ -971,9 +1293,20 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             }
         }
 
-        boolean useSlider = optValues.size() > LIST_SLIDER_THRESHOLD;
-        final CheckBox finalChkRelease = chkRelease;
-        final boolean[] suppressRelease = {false};
+        boolean isSyncGroup = item.optBoolean("syncGroup", false);
+        boolean useSlider = optValues.size() > LIST_SLIDER_THRESHOLD || (isSyncGroup && optValues.size() > 1);
+        final Runnable[] releaseHandler = {null};
+        final ImageView btnRelease = isForce ? makeReleaseIconButton(() -> {
+            if (releaseHandler[0] != null) releaseHandler[0].run();
+        }) : null;
+        if (btnRelease != null) {
+            topRow.addView(btnRelease);
+        }
+
+        if (!embedded) {
+            topRow.addView(makeEditItemButton(item));
+        }
+        container.addView(topRow);
 
         if (useSlider) {
             SeekBar seekBar = new SeekBar(this);
@@ -986,32 +1319,43 @@ public class DelegateDashboardActivity extends AppCompatActivity {
 
             LinearLayout boundsRow = new LinearLayout(this);
             boundsRow.setOrientation(LinearLayout.HORIZONTAL);
+            boundsRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            brLp.topMargin = dp(4);
+            boundsRow.setLayoutParams(brLp);
+
             TextView tvMin = new TextView(this);
             tvMin.setText(optLabels.isEmpty() ? "" : optLabels.get(0));
             tvMin.setTextColor(Color.parseColor("#8B949E"));
             tvMin.setTextSize(11);
+            tvMin.setGravity(Gravity.START);
             tvMin.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             boundsRow.addView(tvMin);
+
+            LinearLayout.LayoutParams curLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            curLp.leftMargin = dp(8);
+            curLp.rightMargin = dp(8);
+            tvCur.setLayoutParams(curLp);
+            boundsRow.addView(tvCur);
 
             TextView tvMax = new TextView(this);
             tvMax.setText(optLabels.isEmpty() ? "" : optLabels.get(optLabels.size() - 1));
             tvMax.setTextColor(Color.parseColor("#8B949E"));
             tvMax.setTextSize(11);
+            tvMax.setGravity(Gravity.END);
+            tvMax.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             boundsRow.addView(tvMax);
             container.addView(boundsRow);
 
             final boolean[] suppressSeek = {false};
             Runnable refreshListVisual = () -> {
-                String forceVal = lastTelemetryValues.getOrDefault(ref, "").trim();
-                String progVal = companionRef.isEmpty() ? "" : lastTelemetryValues.getOrDefault(companionRef, "").trim();
-                boolean isForcedVal = !forceVal.isEmpty();
-                String activeVal = isForcedVal ? forceVal : progVal;
+                SyncReadState rs = resolveSyncReadState(item);
+                boolean isForcedVal = rs.isForced;
+                String activeVal = rs.activeVal;
 
-                if (finalChkRelease != null) {
-                    suppressRelease[0] = true;
-                    finalChkRelease.setChecked(!isForcedVal);
-                    suppressRelease[0] = false;
-                }
+                updateReleaseIconButtonState(btnRelease, isForcedVal);
 
                 Integer idx = valueToIndex.get(activeVal);
                 if (idx != null) {
@@ -1021,11 +1365,11 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                 }
 
                 String displayLbl = valueToLabel.getOrDefault(activeVal, activeVal.isEmpty() ? "—" : activeVal);
-                if (!isForcedVal && !activeVal.isEmpty() && !companionRef.isEmpty()) {
-                    tvCur.setText("Auto: " + displayLbl);
+                if (!isForcedVal && !activeVal.isEmpty() && rs.hasCompanion) {
+                    tvCur.setText(rs.mixed ? ("Auto: Mixed (" + displayLbl + ")") : ("Auto: " + displayLbl));
                     tvCur.setTextColor(Color.parseColor("#4ADE80"));
                 } else if (isForcedVal) {
-                    tvCur.setText(displayLbl);
+                    tvCur.setText(rs.mixed ? ("Mixed (" + displayLbl + ")") : displayLbl);
                     tvCur.setTextColor(Color.parseColor("#F97316"));
                 } else {
                     tvCur.setText("—");
@@ -1037,10 +1381,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             };
 
             ValueUpdater updater = val -> refreshListVisual.run();
-            roleUpdaters.put(ref, updater);
-            if (!companionRef.isEmpty()) {
-                companionUpdaters.computeIfAbsent(companionRef, k -> new ArrayList<>()).add(updater);
-            }
+            registerItemUpdaters(item, updater);
             refreshListVisual.run();
 
             seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -1048,14 +1389,10 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                 public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
                     if (suppressSeek[0] || !fromUser || progress < 0 || progress >= optValues.size()) return;
                     String chosenVal = optValues.get(progress);
-                    lastTelemetryValues.put(ref, chosenVal);
+                    applyLocalTelemetryValue(item, chosenVal);
                     tvCur.setText(optLabels.get(progress));
                     tvCur.setTextColor(Color.parseColor("#F97316"));
-                    if (finalChkRelease != null) {
-                        suppressRelease[0] = true;
-                        finalChkRelease.setChecked(false);
-                        suppressRelease[0] = false;
-                    }
+                    updateReleaseIconButtonState(btnRelease, true);
                     if (onValueChanged != null) {
                         onValueChanged.run();
                     }
@@ -1070,23 +1407,28 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                     int progress = sb.getProgress();
                     if (progress >= 0 && progress < optValues.size()) {
                         String chosenVal = optValues.get(progress);
-                        lastTelemetryValues.put(ref, chosenVal);
+                        applyLocalTelemetryValue(item, chosenVal);
                         sendWrite(ref, chosenVal);
                     }
                 }
             });
 
-            if (chkRelease != null) {
-                chkRelease.setOnCheckedChangeListener((btn, isChecked) -> {
-                    if (suppressRelease[0]) return;
-                    if (isChecked) {
-                        lastTelemetryValues.put(ref, "");
-                        refreshListVisual.run();
-                        sendWrite(ref, "");
-                    }
-                });
-            }
+            releaseHandler[0] = () -> {
+                applyLocalTelemetryValue(item, "");
+                refreshListVisual.run();
+                sendWrite(ref, "");
+            };
         } else {
+            LinearLayout valueRow = new LinearLayout(this);
+            valueRow.setOrientation(LinearLayout.HORIZONTAL);
+            valueRow.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams vrLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            vrLp.topMargin = dp(8);
+            valueRow.setLayoutParams(vrLp);
+            valueRow.addView(tvCur);
+            container.addView(valueRow);
+
             android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(this);
             hsv.setHorizontalScrollBarEnabled(false);
             LinearLayout.LayoutParams hsvLp = new LinearLayout.LayoutParams(
@@ -1115,27 +1457,22 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             }
 
             Runnable refreshButtonsVisual = () -> {
-                String forceVal = lastTelemetryValues.getOrDefault(ref, "").trim();
-                String progVal = companionRef.isEmpty() ? "" : lastTelemetryValues.getOrDefault(companionRef, "").trim();
-                boolean isForcedVal = !forceVal.isEmpty();
-                String activeVal = isForcedVal ? forceVal : progVal;
+                SyncReadState rs = resolveSyncReadState(item);
+                boolean isForcedVal = rs.isForced;
+                String activeVal = rs.activeVal;
 
                 int activeColor = isForcedVal ? Color.parseColor("#F97316") : Color.parseColor("#8957E5");
                 for (int i = 0; i < optButtons.size(); i++) {
                     boolean active = !activeVal.isEmpty() && activeVal.equals(optValues.get(i));
                     styleOptionButton(optButtons.get(i), active, activeColor);
                 }
-                if (finalChkRelease != null) {
-                    suppressRelease[0] = true;
-                    finalChkRelease.setChecked(!isForcedVal);
-                    suppressRelease[0] = false;
-                }
+                updateReleaseIconButtonState(btnRelease, isForcedVal);
                 String displayLbl = valueToLabel.getOrDefault(activeVal, activeVal.isEmpty() ? "—" : activeVal);
-                if (!isForcedVal && !activeVal.isEmpty() && !companionRef.isEmpty()) {
-                    tvCur.setText("Auto: " + displayLbl);
+                if (!isForcedVal && !activeVal.isEmpty() && rs.hasCompanion) {
+                    tvCur.setText(rs.mixed ? ("Auto: Mixed (" + displayLbl + ")") : ("Auto: " + displayLbl));
                     tvCur.setTextColor(Color.parseColor("#4ADE80"));
                 } else if (isForcedVal) {
-                    tvCur.setText(displayLbl);
+                    tvCur.setText(rs.mixed ? ("Mixed (" + displayLbl + ")") : displayLbl);
                     tvCur.setTextColor(Color.parseColor("#F97316"));
                 } else {
                     tvCur.setText("—");
@@ -1147,30 +1484,22 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             };
 
             ValueUpdater updater = val -> refreshButtonsVisual.run();
-            roleUpdaters.put(ref, updater);
-            if (!companionRef.isEmpty()) {
-                companionUpdaters.computeIfAbsent(companionRef, k -> new ArrayList<>()).add(updater);
-            }
+            registerItemUpdaters(item, updater);
             refreshButtonsVisual.run();
 
             for (int i = 0; i < optButtons.size(); i++) {
                 final String chosenVal = optValues.get(i);
                 optButtons.get(i).setOnClickListener(v -> {
-                    lastTelemetryValues.put(ref, chosenVal);
+                    applyLocalTelemetryValue(item, chosenVal);
                     refreshButtonsVisual.run();
                     sendWrite(ref, chosenVal);
                 });
             }
-            if (chkRelease != null) {
-                chkRelease.setOnCheckedChangeListener((btn, isChecked) -> {
-                    if (suppressRelease[0]) return;
-                    if (isChecked) {
-                        lastTelemetryValues.put(ref, "");
-                        refreshButtonsVisual.run();
-                        sendWrite(ref, "");
-                    }
-                });
-            }
+            releaseHandler[0] = () -> {
+                applyLocalTelemetryValue(item, "");
+                refreshButtonsVisual.run();
+                sendWrite(ref, "");
+            };
 
             container.addView(hsv);
         }
@@ -1213,26 +1542,12 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         textCol.addView(tvHint);
         topRow.addView(textCol);
 
-        TextView tvCur = new TextView(this);
-        tvCur.setText("—");
-        tvCur.setTextColor(Color.parseColor("#A371F7"));
-        tvCur.setTextSize(13.5f);
-        tvCur.setTypeface(Typeface.DEFAULT_BOLD);
-        topRow.addView(tvCur);
-
-        CheckBox chkRelease = null;
-        final boolean[] suppressRelease = {false};
-        if (isForceTrigger) {
-            chkRelease = new CheckBox(this);
-            chkRelease.setText("Release");
-            chkRelease.setTextColor(Color.parseColor("#C9D1D9"));
-            chkRelease.setTextSize(12);
-            chkRelease.setChecked(true);
-            LinearLayout.LayoutParams chkLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            chkLp.leftMargin = dp(8);
-            chkRelease.setLayoutParams(chkLp);
-            topRow.addView(chkRelease);
+        final Runnable[] releaseHandler = {null};
+        final ImageView btnRelease = isForceTrigger ? makeReleaseIconButton(() -> {
+            if (releaseHandler[0] != null) releaseHandler[0].run();
+        }) : null;
+        if (btnRelease != null) {
+            topRow.addView(btnRelease);
         }
 
         if (!embedded) {
@@ -1240,22 +1555,29 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         }
         container.addView(topRow);
 
-        final CheckBox finalChk = chkRelease;
-        Runnable refreshTrigVisual = () -> {
-            String forceVal = lastTelemetryValues.getOrDefault(ref, "").trim();
-            String progVal = companionRef.isEmpty() ? "" : lastTelemetryValues.getOrDefault(companionRef, "").trim();
-            boolean isForcedVal = !forceVal.isEmpty();
+        TextView tvCur = makeValueBadgeView(13f);
+        LinearLayout valueRow = new LinearLayout(this);
+        valueRow.setOrientation(LinearLayout.HORIZONTAL);
+        valueRow.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams vrLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        vrLp.topMargin = dp(8);
+        valueRow.setLayoutParams(vrLp);
+        valueRow.addView(tvCur);
+        container.addView(valueRow);
 
-            if (finalChk != null) {
-                suppressRelease[0] = true;
-                finalChk.setChecked(!isForcedVal);
-                suppressRelease[0] = false;
-            }
+        Runnable refreshTrigVisual = () -> {
+            SyncReadState rs = resolveSyncReadState(item);
+            boolean isForcedVal = rs.isForced;
+            String forceVal = isForcedVal ? rs.activeVal : "";
+            String progVal = (!isForcedVal && rs.hasCompanion) ? rs.activeVal : "";
+
+            updateReleaseIconButtonState(btnRelease, isForcedVal);
             if (isForcedVal) {
-                tvCur.setText(forceVal);
+                tvCur.setText(rs.mixed ? ("Mixed (" + forceVal + ")") : forceVal);
                 tvCur.setTextColor(Color.parseColor("#F97316"));
             } else if (!progVal.isEmpty()) {
-                tvCur.setText("Auto: " + progVal);
+                tvCur.setText(rs.mixed ? ("Auto: Mixed (" + progVal + ")") : ("Auto: " + progVal));
                 tvCur.setTextColor(Color.parseColor("#4ADE80"));
             } else {
                 tvCur.setText("—");
@@ -1264,22 +1586,14 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         };
 
         ValueUpdater updater = val -> refreshTrigVisual.run();
-        roleUpdaters.put(ref, updater);
-        if (!companionRef.isEmpty()) {
-            companionUpdaters.computeIfAbsent(companionRef, k -> new ArrayList<>()).add(updater);
-        }
+        registerItemUpdaters(item, updater);
         refreshTrigVisual.run();
 
-        if (chkRelease != null) {
-            chkRelease.setOnCheckedChangeListener((btn, isChecked) -> {
-                if (suppressRelease[0]) return;
-                if (isChecked) {
-                    lastTelemetryValues.put(ref, "");
-                    refreshTrigVisual.run();
-                    sendWrite(ref, "");
-                }
-            });
-        }
+        releaseHandler[0] = () -> {
+            applyLocalTelemetryValue(item, "");
+            refreshTrigVisual.run();
+            sendWrite(ref, "");
+        };
 
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1325,7 +1639,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                 return;
             }
             if (!raw.isEmpty()) {
-                lastTelemetryValues.put(ref, raw);
+                applyLocalTelemetryValue(item, raw);
                 refreshTrigVisual.run();
                 sendWrite(ref, raw);
                 inp.setText("");
@@ -1368,48 +1682,12 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         textCol.addView(tvLabel);
         topRow.addView(textCol);
 
-        TextView tvCur = new TextView(this);
-        tvCur.setText("—");
-        tvCur.setTextColor(Color.parseColor("#A371F7"));
-        tvCur.setTextSize(15);
-        tvCur.setTypeface(Typeface.DEFAULT_BOLD);
-        topRow.addView(tvCur);
-        controlCurrentViews.put(ref, tvCur);
-
-        CheckBox chkRelease = null;
-        final boolean[] suppressRelease = {false};
-        if (isForceTrigger) {
-            chkRelease = new CheckBox(this);
-            chkRelease.setText("Release");
-            chkRelease.setTextColor(Color.parseColor("#C9D1D9"));
-            chkRelease.setTextSize(12);
-            chkRelease.setChecked(true);
-            LinearLayout.LayoutParams chkLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            chkLp.leftMargin = dp(8);
-            chkRelease.setLayoutParams(chkLp);
-            topRow.addView(chkRelease);
-
-            final CheckBox finalChk = chkRelease;
-            roleUpdaters.put(ref, val -> {
-                String clean = val == null ? "" : val.trim();
-                suppressRelease[0] = true;
-                finalChk.setChecked(clean.isEmpty());
-                suppressRelease[0] = false;
-                if (clean.isEmpty()) {
-                    tvCur.setText("—");
-                } else {
-                    String u = effectiveUnits.getOrDefault(ref, "");
-                    tvCur.setText(u.isEmpty() ? clean : (clean + " " + u));
-                }
-                tvCur.setTextColor(Color.parseColor("#A371F7"));
-            });
-            chkRelease.setOnCheckedChangeListener((btn, isChecked) -> {
-                if (suppressRelease[0]) return;
-                if (isChecked) {
-                    sendWrite(ref, "");
-                }
-            });
+        final Runnable[] releaseHandler = {null};
+        final ImageView btnRelease = isForceTrigger ? makeReleaseIconButton(() -> {
+            if (releaseHandler[0] != null) releaseHandler[0].run();
+        }) : null;
+        if (btnRelease != null) {
+            topRow.addView(btnRelease);
         }
 
         if (!embedded) {
@@ -1417,6 +1695,40 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         }
 
         card.addView(topRow);
+
+        TextView tvCur = makeValueBadgeView(13.5f);
+        controlCurrentViews.put(ref, tvCur);
+        LinearLayout valueRow = new LinearLayout(this);
+        valueRow.setOrientation(LinearLayout.HORIZONTAL);
+        valueRow.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams vrLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        vrLp.topMargin = dp(8);
+        valueRow.setLayoutParams(vrLp);
+        valueRow.addView(tvCur);
+        card.addView(valueRow);
+
+        Runnable refreshCtrlVisual = () -> {
+            SyncReadState rs = resolveSyncReadState(item);
+            String clean = rs.activeVal;
+            updateReleaseIconButtonState(btnRelease, !clean.isEmpty());
+            if (clean.isEmpty()) {
+                tvCur.setText("—");
+            } else if (rs.mixed) {
+                tvCur.setText("Mixed (" + clean + ")");
+            } else {
+                String u = effectiveUnits.getOrDefault(ref, "");
+                tvCur.setText(u.isEmpty() ? clean : (clean + " " + u));
+            }
+            tvCur.setTextColor(Color.parseColor(rs.mixed ? "#F97316" : "#A371F7"));
+        };
+        registerItemUpdaters(item, val -> refreshCtrlVisual.run());
+        refreshCtrlVisual.run();
+        releaseHandler[0] = () -> {
+            applyLocalTelemetryValue(item, "");
+            refreshCtrlVisual.run();
+            sendWrite(ref, "");
+        };
 
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1464,6 +1776,8 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         btnApply.setOnClickListener(v -> {
             String val = inp.getText().toString().trim();
             if (!val.isEmpty()) {
+                applyLocalTelemetryValue(item, val);
+                refreshCtrlVisual.run();
                 sendWrite(ref, val);
                 inp.setText("");
             }
@@ -1472,6 +1786,1689 @@ public class DelegateDashboardActivity extends AppCompatActivity {
 
         card.addView(inputRow);
         return card;
+    }
+
+    private enum StreamPayloadKind {
+        IMAGE,
+        GIF,
+        VIDEO,
+        AUDIO,
+        TEXT,
+        PDF,
+        BINARY
+    }
+
+    private static String normalizeExtension(String ext) {
+        if (ext == null) return "";
+        String clean = ext.trim().toLowerCase(Locale.ROOT);
+        if (clean.isEmpty()) return "";
+        return clean.startsWith(".") ? clean : ("." + clean);
+    }
+
+    private static StreamPayloadKind classifyPayload(String ext, String contentType) {
+        String e = normalizeExtension(ext);
+        String ct = contentType == null ? "" : contentType.trim().toLowerCase(Locale.ROOT);
+
+        if (".gif".equals(e) || ct.startsWith("image/gif")) {
+            return StreamPayloadKind.GIF;
+        }
+        if (".jpg".equals(e) || ".jpeg".equals(e) || ".png".equals(e)
+                || ".webp".equals(e) || ".bmp".equals(e) || ct.startsWith("image/")) {
+            return StreamPayloadKind.IMAGE;
+        }
+        if (".mp4".equals(e) || ".webm".equals(e) || ".3gp".equals(e)
+                || ".mkv".equals(e) || ".mov".equals(e) || ct.startsWith("video/")) {
+            return StreamPayloadKind.VIDEO;
+        }
+        if (".wav".equals(e) || ".mp3".equals(e) || ".ogg".equals(e)
+                || ".m4a".equals(e) || ".aac".equals(e) || ".flac".equals(e)
+                || ".opus".equals(e) || ct.startsWith("audio/")) {
+            return StreamPayloadKind.AUDIO;
+        }
+        if (".txt".equals(e) || ".log".equals(e) || ".json".equals(e)
+                || ".csv".equals(e) || ".xml".equals(e) || ".md".equals(e)
+                || ".yaml".equals(e) || ".yml".equals(e) || ".conf".equals(e)
+                || ".fn".equals(e) || ".ini".equals(e)
+                || ct.startsWith("text/") || ct.contains("application/json") || ct.contains("application/xml")) {
+            return StreamPayloadKind.TEXT;
+        }
+        if (".pdf".equals(e) || ct.contains("application/pdf")) {
+            return StreamPayloadKind.PDF;
+        }
+        return StreamPayloadKind.BINARY;
+    }
+
+    private static String resolveMimeType(String ext, String contentType) {
+        String e = normalizeExtension(ext);
+        String mapped = switch (e) {
+            case ".jpg", ".jpeg" -> "image/jpeg";
+            case ".png" -> "image/png";
+            case ".gif" -> "image/gif";
+            case ".webp" -> "image/webp";
+            case ".bmp" -> "image/bmp";
+            case ".pdf" -> "application/pdf";
+            case ".mp4" -> "video/mp4";
+            case ".webm" -> "video/webm";
+            case ".3gp" -> "video/3gpp";
+            case ".mkv" -> "video/x-matroska";
+            case ".mov" -> "video/quicktime";
+            case ".wav" -> "audio/wav";
+            case ".mp3" -> "audio/mpeg";
+            case ".ogg", ".opus" -> "audio/ogg";
+            case ".m4a" -> "audio/mp4";
+            case ".aac" -> "audio/aac";
+            case ".flac" -> "audio/flac";
+            case ".txt", ".log", ".md", ".conf", ".fn", ".ini", ".yaml", ".yml" -> "text/plain";
+            case ".csv" -> "text/csv";
+            case ".xml" -> "application/xml";
+            case ".json" -> "application/json";
+            default -> "";
+        };
+        if (!mapped.isEmpty()) return mapped;
+        if (contentType != null && !contentType.trim().isEmpty()) {
+            int semi = contentType.indexOf(';');
+            return (semi >= 0 ? contentType.substring(0, semi) : contentType).trim();
+        }
+        return "application/octet-stream";
+    }
+
+    private void renderStandaloneStreamProfile() {
+        cardsContainer.removeAllViews();
+        roleUpdaters.clear();
+        if (profile == null) return;
+
+        try {
+            JSONObject item = new JSONObject();
+            String varName = profile.streamVarName == null ? "" : profile.streamVarName.trim().replaceFirst("^\\$", "");
+            int targetStreamNodeId = findStreamNodeIdInCachedDelegate(profile.streamTopic, varName);
+            String ref = targetStreamNodeId > 0 ? ("$" + targetStreamNodeId + "$" + varName) : ("$0$" + varName);
+            item.put("ref", ref);
+            item.put("label", profile.getDisplayTitle());
+            item.put("targetNodeName", profile.streamTopic);
+            item.put("varName", varName);
+            item.put("streamTopic", profile.streamTopic);
+            item.put("streamMode", profile.streamMode == null ? "once" : profile.streamMode);
+            item.put("streamExtension", profile.streamExtension == null ? ".jpg" : profile.streamExtension);
+            item.put("streamerUrl", profile.streamerUrl == null ? "" : profile.streamerUrl);
+            item.put("writable", targetStreamNodeId > 0 && profile.serverUrl != null && !profile.serverUrl.isEmpty());
+            cardsContainer.addView(buildStreamCard(item, false));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private int findStreamNodeIdInCachedDelegate(String streamTopic, String varName) {
+        if (profile == null || profile.delegateJson == null || profile.delegateJson.isEmpty()) return 0;
+        try {
+            JSONObject del = new JSONObject(profile.delegateJson);
+            JSONArray items = del.optJSONArray("items");
+            if (items == null) return 0;
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject it = items.optJSONObject(i);
+                if (it == null) continue;
+                if ("stream".equals(it.optString("kind"))
+                        && streamTopic.equals(it.optString("streamTopic"))
+                        && varName.equals(it.optString("varName"))) {
+                    return it.optInt("targetNodeId", 0);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return 0;
+    }
+
+    private View buildStreamCard(JSONObject item, boolean embedded) {
+        String ref = item.optString("ref");
+        String label = resolveEffectiveLabel(item);
+        String streamTopic = item.optString("streamTopic", item.optString("targetNodeName", ""));
+        String varName = item.optString("varName", "").replaceFirst("^\\$", "");
+        String mode = item.optString("streamMode", "once").toLowerCase(Locale.ROOT).startsWith("continu")
+                ? "continuous"
+                : "once";
+        String ext = item.optString("streamExtension", ".bin");
+        String itemStreamerUrl = item.optString("streamerUrl", "").trim();
+        boolean isOnce = "once".equals(mode);
+        StreamPayloadKind kindHint = classifyPayload(ext, "");
+        boolean canTrigger = item.optBoolean("writable", true)
+                && ref != null && !ref.startsWith("$0$")
+                && profile != null && profile.serverUrl != null && !profile.serverUrl.trim().isEmpty();
+
+        LinearLayout card = embedded ? new LinearLayout(this) : makeCardContainer();
+        if (embedded) {
+            card.setOrientation(LinearLayout.VERTICAL);
+        }
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        if (!embedded) {
+            topRow.addView(makeKindIcon(R.drawable.ic_del_security, "#132E35"));
+        }
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        textCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tvLabel = new TextView(this);
+        tvLabel.setText(label);
+        tvLabel.setTextColor(Color.parseColor("#F0F6FC"));
+        tvLabel.setTextSize(embedded ? 14.5f : 16f);
+        tvLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        textCol.addView(tvLabel);
+
+        TextView tvSub = new TextView(this);
+        tvSub.setText(streamTopic + " / $" + varName + "  ·  " + mode.toUpperCase(Locale.ROOT) + " " + ext.toUpperCase(Locale.ROOT));
+        tvSub.setTextColor(Color.parseColor("#39C5CF"));
+        tvSub.setTextSize(11.5f);
+        textCol.addView(tvSub);
+        topRow.addView(textCol);
+
+        TextView tvBadge = new TextView(this);
+        tvBadge.setText(isOnce ? "Ready" : "Idle");
+        tvBadge.setTextColor(Color.parseColor("#8B949E"));
+        tvBadge.setTextSize(11.5f);
+        tvBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        tvBadge.setPadding(dp(9), dp(4), dp(9), dp(4));
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setColor(Color.parseColor("#0D1117"));
+        badgeBg.setCornerRadius(dp(8));
+        badgeBg.setStroke(dp(1), Color.parseColor("#30363D"));
+        tvBadge.setBackground(badgeBg);
+        topRow.addView(tvBadge);
+
+        if (!embedded && profile != null && !profile.isStreamProfile()) {
+            topRow.addView(makeEditItemButton(item));
+        }
+        card.addView(topRow);
+
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        arLp.topMargin = dp(12);
+        actionRow.setLayoutParams(arLp);
+
+        if (isOnce) {
+            String triggerLabel = switch (kindHint) {
+                case IMAGE, GIF -> "Capture & View";
+                case VIDEO, AUDIO -> "Capture & Play";
+                case TEXT -> "Trigger & View";
+                case PDF, BINARY -> "Trigger & Fetch";
+            };
+            String viewLabel = switch (kindHint) {
+                case IMAGE -> "View Image";
+                case GIF -> "View GIF";
+                case VIDEO -> "Play Video";
+                case AUDIO -> "Play Audio";
+                case TEXT -> "View Text";
+                case PDF -> "View PDF Info";
+                case BINARY -> "Fetch Latest";
+            };
+
+            if (canTrigger) {
+                Button btnTrigger = new Button(this);
+                btnTrigger.setText(triggerLabel);
+                btnTrigger.setAllCaps(false);
+                btnTrigger.setTextColor(Color.WHITE);
+                btnTrigger.setTypeface(Typeface.DEFAULT_BOLD);
+                btnTrigger.setTextSize(13.5f);
+                GradientDrawable trigBg = new GradientDrawable();
+                trigBg.setColor(Color.parseColor("#2F81F7"));
+                trigBg.setCornerRadius(dp(8));
+                btnTrigger.setBackground(trigBg);
+                LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+                tLp.rightMargin = dp(8);
+                btnTrigger.setLayoutParams(tLp);
+                btnTrigger.setOnClickListener(v -> ensureStreamerUrlAndRun(itemStreamerUrl, resolvedUrl ->
+                        triggerAndFetchOnceStream(resolvedUrl, ref, streamTopic, varName, label, ext, btnTrigger, tvBadge)));
+                actionRow.addView(btnTrigger);
+            }
+
+            Button btnViewLast = new Button(this);
+            btnViewLast.setText(viewLabel);
+            btnViewLast.setAllCaps(false);
+            btnViewLast.setTextColor(Color.parseColor("#F0F6FC"));
+            btnViewLast.setTypeface(Typeface.DEFAULT_BOLD);
+            btnViewLast.setTextSize(13.5f);
+            GradientDrawable lastBg = new GradientDrawable();
+            lastBg.setColor(Color.parseColor(canTrigger ? "#21262D" : "#2F81F7"));
+            lastBg.setCornerRadius(dp(8));
+            lastBg.setStroke(dp(1), Color.parseColor("#30363D"));
+            btnViewLast.setBackground(lastBg);
+            LinearLayout.LayoutParams vLp = canTrigger
+                    ? new LinearLayout.LayoutParams(dp(116), dp(42))
+                    : new LinearLayout.LayoutParams(0, dp(42), 1f);
+            btnViewLast.setLayoutParams(vLp);
+            btnViewLast.setOnClickListener(v -> ensureStreamerUrlAndRun(itemStreamerUrl, resolvedUrl ->
+                    fetchExistingOnceStream(resolvedUrl, ref, streamTopic, varName, label, ext, canTrigger, btnViewLast, tvBadge)));
+            actionRow.addView(btnViewLast);
+        } else {
+            final boolean[] isStreaming = {false};
+            Button btnToggle = new Button(this);
+            btnToggle.setText("Start Stream");
+            btnToggle.setAllCaps(false);
+            btnToggle.setTextColor(Color.WHITE);
+            btnToggle.setTypeface(Typeface.DEFAULT_BOLD);
+            btnToggle.setTextSize(13.5f);
+            GradientDrawable stBg = new GradientDrawable();
+            stBg.setColor(Color.parseColor("#238636"));
+            stBg.setCornerRadius(dp(8));
+            btnToggle.setBackground(stBg);
+            LinearLayout.LayoutParams togLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+            togLp.rightMargin = dp(8);
+            btnToggle.setLayoutParams(togLp);
+            btnToggle.setEnabled(canTrigger);
+
+            Button btnWatch = new Button(this);
+            btnWatch.setText("Watch Live");
+            btnWatch.setAllCaps(false);
+            btnWatch.setTextColor(Color.parseColor("#F0F6FC"));
+            btnWatch.setTypeface(Typeface.DEFAULT_BOLD);
+            btnWatch.setTextSize(13.5f);
+            GradientDrawable wBg = new GradientDrawable();
+            wBg.setColor(Color.parseColor(canTrigger ? "#21262D" : "#2F81F7"));
+            wBg.setCornerRadius(dp(8));
+            wBg.setStroke(dp(1), Color.parseColor("#30363D"));
+            btnWatch.setBackground(wBg);
+            LinearLayout.LayoutParams wLp = canTrigger
+                    ? new LinearLayout.LayoutParams(dp(112), dp(42))
+                    : new LinearLayout.LayoutParams(0, dp(42), 1f);
+            btnWatch.setLayoutParams(wLp);
+
+            ValueUpdater updater = val -> {
+                String clean = val == null ? "" : val.trim();
+                boolean on = "1".equals(clean) || "true".equalsIgnoreCase(clean) || "on".equalsIgnoreCase(clean);
+                isStreaming[0] = on;
+                btnToggle.setText(on ? "Stop Stream" : "Start Stream");
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor(on ? "#DA3633" : "#238636"));
+                bg.setCornerRadius(dp(8));
+                btnToggle.setBackground(bg);
+                tvBadge.setText(on ? "Active" : "Idle");
+                tvBadge.setTextColor(Color.parseColor(on ? "#3FB950" : "#8B949E"));
+            };
+            registerItemUpdaters(item, updater);
+            updater.onValue(lastTelemetryValues.getOrDefault(ref, "0"));
+
+            btnToggle.setOnClickListener(v -> {
+                if (isStreaming[0]) {
+                    stopActiveContinuousFeed();
+                    lastTelemetryValues.put(ref, "0");
+                    updater.onValue("0");
+                    sendWrite(ref, "0");
+                } else {
+                    ensureStreamerUrlAndRun(itemStreamerUrl, resolvedUrl -> {
+                        lastTelemetryValues.put(ref, "1");
+                        updater.onValue("1");
+                        sendWrite(ref, "1");
+                        openContinuousStreamDialog(resolvedUrl, ref, streamTopic, varName, label, ext, canTrigger, updater);
+                    });
+                }
+            });
+            btnWatch.setOnClickListener(v -> ensureStreamerUrlAndRun(itemStreamerUrl, resolvedUrl ->
+                    openContinuousStreamDialog(resolvedUrl, ref, streamTopic, varName, label, ext, canTrigger, updater)));
+
+            if (canTrigger) {
+                actionRow.addView(btnToggle);
+            }
+            actionRow.addView(btnWatch);
+        }
+
+        card.addView(actionRow);
+        return card;
+    }
+
+    private interface StreamerUrlCallback {
+        void onUrl(String streamerUrl);
+    }
+
+    private void ensureStreamerUrlAndRun(String itemStreamerUrl, StreamerUrlCallback cb) {
+        String existing = (profile != null && profile.streamerUrl != null) ? profile.streamerUrl.trim() : "";
+        if (!existing.isEmpty()) {
+            cb.onUrl(DelegateApiClient.normalizeStreamerUrl(existing));
+            return;
+        }
+        if (itemStreamerUrl != null && !itemStreamerUrl.trim().isEmpty()) {
+            String normalized = DelegateApiClient.resolveReachableStreamerUrl(
+                    itemStreamerUrl, profile != null ? profile.serverUrl : "");
+            if (profile != null) {
+                profile.streamerUrl = normalized;
+                session.updateProfile(profile);
+            }
+            cb.onUrl(normalized);
+            return;
+        }
+        String suggested = suggestDefaultStreamerUrl();
+        promptStreamerUrlDialog(suggested, chosen -> {
+            if (profile != null) {
+                profile.streamerUrl = chosen;
+                session.updateProfile(profile);
+            }
+            cb.onUrl(chosen);
+        });
+    }
+
+    private String suggestDefaultStreamerUrl() {
+        if (profile != null && profile.serverUrl != null && !profile.serverUrl.trim().isEmpty()) {
+            try {
+                URI uri = new URI(DelegateApiClient.normalizeBaseUrl(profile.serverUrl));
+                if (uri.getHost() != null && !uri.getHost().isEmpty()) {
+                    return "https://" + uri.getHost() + ":10443";
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return "https://192.168.0.201:10443";
+    }
+
+    private void promptStreamerUrlDialog(String initialValue, StreamerUrlCallback onSaved) {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(20), dp(12), dp(20), dp(8));
+
+        TextView hint = new TextView(this);
+        hint.setText("Enter the fn-streamer URL (e.g. https://192.168.0.24:10443) so this app can fetch images and streams:");
+        hint.setTextColor(Color.parseColor("#8B949E"));
+        hint.setTextSize(12.5f);
+        layout.addView(hint);
+
+        EditText inp = makeDialogInput("https://192.168.0.24:10443", InputType.TYPE_TEXT_VARIATION_URI);
+        if (initialValue != null) {
+            inp.setText(initialValue);
+        }
+        LinearLayout.LayoutParams inpLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        inpLp.topMargin = dp(10);
+        inp.setLayoutParams(inpLp);
+        layout.addView(inp);
+
+        new AlertDialog.Builder(this)
+                .setTitle("fn-streamer Address")
+                .setView(layout)
+                .setPositiveButton("Save", (dlg, which) -> {
+                    String raw = inp.getText().toString().trim();
+                    if (raw.isEmpty()) {
+                        Toast.makeText(this, "Streamer URL is required", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    String normalized = DelegateApiClient.normalizeStreamerUrl(raw);
+                    if (onSaved != null) {
+                        onSaved.onUrl(normalized);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void triggerAndFetchOnceStream(
+            String streamerUrl,
+            String ref,
+            String streamTopic,
+            String varName,
+            String label,
+            String ext,
+            Button btnTrigger,
+            TextView tvBadge
+    ) {
+        final String origBtnText = btnTrigger.getText().toString();
+        btnTrigger.setEnabled(false);
+        btnTrigger.setText("Capturing...");
+        tvBadge.setText("Triggering...");
+        tvBadge.setTextColor(Color.parseColor("#D29922"));
+
+        new Thread(() -> {
+            try {
+                long prevUpdatedAt = 0L;
+                try {
+                    JSONObject info = apiClient.getStreamChannelInfo(
+                            streamerUrl, streamTopic, varName, profile.username, profile.password);
+                    prevUpdatedAt = info.optLong("updatedAt", 0L);
+                } catch (DelegateApiClient.ApiHttpException httpEx) {
+                    if (httpEx.statusCode == 401) {
+                        throw new Exception("Streamer rejected delegate credentials (401). Attach nodes in Forge Node UI first.");
+                    }
+                }
+
+                apiClient.writeValue(profile.serverUrl, profile.token, ref, "1");
+
+                runOnUiThread(() -> {
+                    if (!activityDestroyed) {
+                        tvBadge.setText("Waiting...");
+                        tvBadge.setTextColor(Color.parseColor("#39C5CF"));
+                    }
+                });
+
+                DelegateApiClient.StreamFetchResult fetched = null;
+                for (int attempt = 0; attempt < 30 && !activityDestroyed; attempt++) {
+                    DelegateApiClient.StreamFetchResult res = apiClient.fetchStreamOnce(
+                            streamerUrl, streamTopic, varName, profile.username, profile.password, prevUpdatedAt);
+                    if (!res.pending && res.bytes != null && res.bytes.length > 0) {
+                        fetched = res;
+                        break;
+                    }
+                    Thread.sleep(400);
+                }
+
+                if (fetched == null || fetched.bytes == null || fetched.bytes.length == 0) {
+                    throw new Exception("Timed out waiting for stream node '" + streamTopic + "' to upload " + ext);
+                }
+
+                final DelegateApiClient.StreamFetchResult finalRes = fetched;
+                runOnUiThread(() -> {
+                    btnTrigger.setEnabled(true);
+                    btnTrigger.setText(origBtnText);
+                    tvBadge.setText("Ready");
+                    tvBadge.setTextColor(Color.parseColor("#3FB950"));
+                    openOncePayloadWindow(streamerUrl, ref, streamTopic, varName, label, ext, true, finalRes, btnTrigger, tvBadge);
+                });
+            } catch (Exception e) {
+                if (isUnauthorizedError(e)) {
+                    handleSessionExpired(ref, "1");
+                }
+                runOnUiThread(() -> {
+                    btnTrigger.setEnabled(true);
+                    btnTrigger.setText(origBtnText);
+                    tvBadge.setText("Error");
+                    tvBadge.setTextColor(Color.parseColor("#F85149"));
+                    Toast.makeText(this, e.getMessage() != null ? e.getMessage() : "Stream capture failed", Toast.LENGTH_LONG).show();
+                });
+            }
+        }).start();
+    }
+
+    private void fetchExistingOnceStream(
+            String streamerUrl,
+            String ref,
+            String streamTopic,
+            String varName,
+            String label,
+            String ext,
+            boolean canTrigger,
+            Button btnView,
+            TextView tvBadge
+    ) {
+        final String origBtnText = btnView.getText().toString();
+        btnView.setEnabled(false);
+        btnView.setText("Loading...");
+        tvBadge.setText("Fetching...");
+        tvBadge.setTextColor(Color.parseColor("#39C5CF"));
+
+        new Thread(() -> {
+            try {
+                DelegateApiClient.StreamFetchResult res = apiClient.fetchStreamOnce(
+                        streamerUrl, streamTopic, varName, profile.username, profile.password, null);
+                runOnUiThread(() -> {
+                    btnView.setEnabled(true);
+                    btnView.setText(origBtnText);
+                    tvBadge.setText("Ready");
+                    tvBadge.setTextColor(Color.parseColor("#3FB950"));
+                    openOncePayloadWindow(streamerUrl, ref, streamTopic, varName, label, ext, canTrigger, res, btnView, tvBadge);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    btnView.setEnabled(true);
+                    btnView.setText(origBtnText);
+                    tvBadge.setText("Ready");
+                    tvBadge.setTextColor(Color.parseColor("#8B949E"));
+                    Toast.makeText(this, e.getMessage() != null ? e.getMessage() : "No data available", Toast.LENGTH_LONG).show();
+                });
+            }
+        }).start();
+    }
+
+    private static byte[] sha256Digest(byte[] data) {
+        if (data == null) return new byte[0];
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(data);
+        } catch (Exception e) {
+            return new byte[0];
+        }
+    }
+
+    private void openContinuousStreamDialog(
+            String streamerUrl,
+            String ref,
+            String streamTopic,
+            String varName,
+            String label,
+            String ext,
+            boolean canTrigger,
+            ValueUpdater cardUpdater
+    ) {
+        if (activityDestroyed || profile == null) return;
+        stopActiveContinuousFeed();
+
+        String effectiveExt = normalizeExtension(ext);
+        if (effectiveExt.isEmpty()) effectiveExt = ".bin";
+        final String finalExt = effectiveExt;
+        final String mimeType = resolveMimeType(finalExt, "");
+        final StreamPayloadKind kind = classifyPayload(finalExt, mimeType);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#0D1117"));
+        root.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        TextView statusTv = new TextView(this);
+        statusTv.setText(streamTopic + " / $" + varName + "  ·  " + finalExt.toUpperCase(Locale.ROOT) + "  ·  Connecting...");
+        statusTv.setTextColor(Color.parseColor("#39C5CF"));
+        statusTv.setTextSize(12f);
+        statusTv.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        stLp.bottomMargin = dp(10);
+        statusTv.setLayoutParams(stLp);
+        root.addView(statusTv);
+
+        final List<Runnable> cleanupCallbacks = new ArrayList<>();
+        final AtomicBoolean dialogClosed = new AtomicBoolean(false);
+        final AtomicInteger frameCount = new AtomicInteger(0);
+        final byte[][] latestBytesHolder = new byte[1][];
+        final long[] latestUpdatedAt = new long[]{0L};
+
+        final ImageView liveImageView;
+        final TextView liveTextView;
+        final VideoView liveVideoView;
+        final TextView liveFallbackTv;
+
+        if (kind == StreamPayloadKind.IMAGE || kind == StreamPayloadKind.GIF) {
+            liveImageView = new ImageView(this);
+            liveImageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            liveImageView.setAdjustViewBounds(true);
+            liveImageView.setBackgroundColor(Color.parseColor("#161B22"));
+            liveImageView.setMaxHeight(Math.round(getResources().getDisplayMetrics().heightPixels * 0.56f));
+            liveImageView.setMinimumHeight(dp(180));
+            liveImageView.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            root.addView(liveImageView);
+            liveTextView = null;
+            liveVideoView = null;
+            liveFallbackTv = null;
+        } else if (kind == StreamPayloadKind.TEXT) {
+            ScrollView scroll = new ScrollView(this);
+            scroll.setBackgroundColor(Color.parseColor("#161B22"));
+            scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    Math.round(getResources().getDisplayMetrics().heightPixels * 0.45f)));
+            liveTextView = new TextView(this);
+            liveTextView.setText("Waiting for live stream data...");
+            liveTextView.setTextColor(Color.parseColor("#E6EDF3"));
+            liveTextView.setTextSize(12f);
+            liveTextView.setTypeface(Typeface.MONOSPACE);
+            liveTextView.setPadding(dp(10), dp(10), dp(10), dp(10));
+            liveTextView.setTextIsSelectable(true);
+            scroll.addView(liveTextView);
+            root.addView(scroll);
+            liveImageView = null;
+            liveVideoView = null;
+            liveFallbackTv = null;
+        } else if (kind == StreamPayloadKind.VIDEO) {
+            FrameLayout frame = new FrameLayout(this);
+            frame.setBackgroundColor(Color.BLACK);
+            int videoH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.45f);
+            frame.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, videoH));
+
+            liveVideoView = new VideoView(this);
+            FrameLayout.LayoutParams vvLp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+            vvLp.gravity = Gravity.CENTER;
+            liveVideoView.setLayoutParams(vvLp);
+            MediaController mc = new MediaController(this);
+            mc.setAnchorView(liveVideoView);
+            liveVideoView.setMediaController(mc);
+
+            liveFallbackTv = new TextView(this);
+            liveFallbackTv.setText("Waiting for video stream...");
+            liveFallbackTv.setTextColor(Color.parseColor("#8B949E"));
+            liveFallbackTv.setTextSize(12.5f);
+            liveFallbackTv.setGravity(Gravity.CENTER);
+            liveFallbackTv.setPadding(dp(12), dp(12), dp(12), dp(12));
+
+            frame.addView(liveVideoView);
+            frame.addView(liveFallbackTv);
+            root.addView(frame);
+            liveImageView = null;
+            liveTextView = null;
+        } else {
+            liveFallbackTv = new TextView(this);
+            liveFallbackTv.setText("Waiting for live stream packets...");
+            liveFallbackTv.setTextColor(Color.parseColor("#E6EDF3"));
+            liveFallbackTv.setTextSize(13f);
+            liveFallbackTv.setBackgroundColor(Color.parseColor("#161B22"));
+            liveFallbackTv.setPadding(dp(12), dp(16), dp(12), dp(16));
+            root.addView(liveFallbackTv);
+            liveImageView = null;
+            liveTextView = null;
+            liveVideoView = null;
+        }
+
+        // State for continuous media playback & image coalescing
+        final Object mediaStateLock = new Object();
+        final byte[][] currentMediaHash = new byte[1][];
+        final byte[][] pendingMediaBytes = new byte[1][];
+        final byte[][] pendingMediaHash = new byte[1][];
+        final File[] activeMediaFile = new File[1];
+        final boolean[] mediaPlaying = new boolean[]{false};
+        final boolean[] mediaPreparing = new boolean[]{false};
+        final MediaPlayer[] liveAudioPlayer = new MediaPlayer[1];
+
+        final Runnable[] playMediaRunnableHolder = new Runnable[1];
+        playMediaRunnableHolder[0] = () -> {
+            if (dialogClosed.get() || activityDestroyed) return;
+            byte[] nextBytes;
+            byte[] nextHash;
+            synchronized (mediaStateLock) {
+                nextBytes = pendingMediaBytes[0];
+                nextHash = pendingMediaHash[0];
+                pendingMediaBytes[0] = null;
+                pendingMediaHash[0] = null;
+                if (nextBytes == null || nextBytes.length == 0) {
+                    return;
+                }
+                currentMediaHash[0] = nextHash;
+                mediaPreparing[0] = true;
+                mediaPlaying[0] = false;
+            }
+            new Thread(() -> {
+                File tmp = null;
+                try {
+                    tmp = writeTempPreviewFile(kind == StreamPayloadKind.VIDEO ? "live_vid" : "live_aud", finalExt, nextBytes);
+                    final File createdFile = tmp;
+                    runOnUiThread(() -> {
+                        if (dialogClosed.get() || activityDestroyed) {
+                            try { createdFile.delete(); } catch (Exception ignored) {}
+                            return;
+                        }
+                        File prevFile = activeMediaFile[0];
+                        activeMediaFile[0] = createdFile;
+                        if (kind == StreamPayloadKind.VIDEO && liveVideoView != null) {
+                            if (liveFallbackTv != null) liveFallbackTv.setVisibility(View.GONE);
+                            liveVideoView.setOnPreparedListener(mp -> {
+                                synchronized (mediaStateLock) {
+                                    mediaPreparing[0] = false;
+                                    mediaPlaying[0] = true;
+                                }
+                                if (prevFile != null && !prevFile.equals(createdFile)) {
+                                    try { prevFile.delete(); } catch (Exception ignored) {}
+                                }
+                                liveVideoView.start();
+                            });
+                            liveVideoView.setOnCompletionListener(mp -> {
+                                synchronized (mediaStateLock) {
+                                    mediaPlaying[0] = false;
+                                    mediaPreparing[0] = false;
+                                    if (pendingMediaBytes[0] != null) {
+                                        runOnUiThread(playMediaRunnableHolder[0]);
+                                        return;
+                                    }
+                                    if (!dialogClosed.get() && latestBytesHolder[0] != null) {
+                                        mediaPlaying[0] = true;
+                                        try {
+                                            liveVideoView.seekTo(0);
+                                            liveVideoView.start();
+                                        } catch (Exception ignored) {
+                                            mediaPlaying[0] = false;
+                                        }
+                                    }
+                                }
+                            });
+                            liveVideoView.setOnErrorListener((mp, what, extra) -> {
+                                synchronized (mediaStateLock) {
+                                    mediaPlaying[0] = false;
+                                    mediaPreparing[0] = false;
+                                }
+                                if (liveFallbackTv != null) {
+                                    liveFallbackTv.setText("Video playback failed (" + what + "/" + extra + ") — use Save to open externally.");
+                                    liveFallbackTv.setTextColor(Color.parseColor("#D29922"));
+                                    liveFallbackTv.setVisibility(View.VISIBLE);
+                                }
+                                return true;
+                            });
+                            liveVideoView.setVideoPath(createdFile.getAbsolutePath());
+                        } else if (kind == StreamPayloadKind.AUDIO) {
+                            try {
+                                if (liveAudioPlayer[0] != null) {
+                                    try { if (liveAudioPlayer[0].isPlaying()) liveAudioPlayer[0].stop(); } catch (Exception ignored) {}
+                                    try { liveAudioPlayer[0].release(); } catch (Exception ignored) {}
+                                }
+                                MediaPlayer mp = new MediaPlayer();
+                                liveAudioPlayer[0] = mp;
+                                mp.setDataSource(createdFile.getAbsolutePath());
+                                mp.setOnPreparedListener(player -> {
+                                    synchronized (mediaStateLock) {
+                                        mediaPreparing[0] = false;
+                                        mediaPlaying[0] = true;
+                                    }
+                                    if (prevFile != null && !prevFile.equals(createdFile)) {
+                                        try { prevFile.delete(); } catch (Exception ignored) {}
+                                    }
+                                    player.start();
+                                    if (liveFallbackTv != null) {
+                                        liveFallbackTv.setText("Playing live audio (" + formatByteSize(nextBytes.length) + ")");
+                                    }
+                                });
+                                mp.setOnCompletionListener(player -> {
+                                    synchronized (mediaStateLock) {
+                                        mediaPlaying[0] = false;
+                                        mediaPreparing[0] = false;
+                                        if (pendingMediaBytes[0] != null) {
+                                            runOnUiThread(playMediaRunnableHolder[0]);
+                                            return;
+                                        }
+                                        if (!dialogClosed.get() && latestBytesHolder[0] != null) {
+                                            mediaPlaying[0] = true;
+                                            try {
+                                                player.seekTo(0);
+                                                player.start();
+                                            } catch (Exception ignored) {
+                                                mediaPlaying[0] = false;
+                                            }
+                                        }
+                                    }
+                                });
+                                mp.setOnErrorListener((player, what, extra) -> {
+                                    synchronized (mediaStateLock) {
+                                        mediaPlaying[0] = false;
+                                        mediaPreparing[0] = false;
+                                    }
+                                    if (liveFallbackTv != null) {
+                                        liveFallbackTv.setText("Audio playback unsupported (" + what + ") — use Save to open externally.");
+                                        liveFallbackTv.setTextColor(Color.parseColor("#D29922"));
+                                    }
+                                    return true;
+                                });
+                                mp.prepareAsync();
+                            } catch (Exception e) {
+                                synchronized (mediaStateLock) {
+                                    mediaPlaying[0] = false;
+                                    mediaPreparing[0] = false;
+                                }
+                            }
+                        }
+                    });
+                } catch (Exception e) {
+                    if (tmp != null) {
+                        try { tmp.delete(); } catch (Exception ignored) {}
+                    }
+                    synchronized (mediaStateLock) {
+                        mediaPreparing[0] = false;
+                        mediaPlaying[0] = false;
+                    }
+                }
+            }).start();
+        };
+
+        final AtomicBoolean decodingImage = new AtomicBoolean(false);
+        final byte[][] pendingImageFrame = new byte[1][];
+
+        final Handler mainHandler = new Handler(Looper.getMainLooper());
+        final AtomicInteger retryCount = new AtomicInteger(0);
+
+        cleanupCallbacks.add(() -> {
+            dialogClosed.set(true);
+            mainHandler.removeCallbacksAndMessages(null);
+            DelegateApiClient.StreamFeedHandle handle = activeFeedHandle;
+            activeFeedHandle = null;
+            if (handle != null) {
+                try { handle.close(); } catch (Exception ignored) {}
+            }
+            if (liveVideoView != null) {
+                try { liveVideoView.stopPlayback(); } catch (Exception ignored) {}
+            }
+            if (liveAudioPlayer[0] != null) {
+                try { if (liveAudioPlayer[0].isPlaying()) liveAudioPlayer[0].stop(); } catch (Exception ignored) {}
+                try { liveAudioPlayer[0].release(); } catch (Exception ignored) {}
+                liveAudioPlayer[0] = null;
+            }
+            File f = activeMediaFile[0];
+            activeMediaFile[0] = null;
+            if (f != null) {
+                try { f.delete(); } catch (Exception ignored) {}
+            }
+        });
+
+        android.widget.HorizontalScrollView actionsScroll = new android.widget.HorizontalScrollView(this);
+        actionsScroll.setHorizontalScrollBarEnabled(false);
+        actionsScroll.setFillViewport(true);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        actLp.topMargin = dp(14);
+        actionsScroll.setLayoutParams(actLp);
+
+        LinearLayout actionsRow = new LinearLayout(this);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionsRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        actionsScroll.addView(actionsRow);
+
+        Button btnSave = makeDialogActionButton("Save", "#238636", "#FFFFFF");
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
+        sLp.rightMargin = dp(8);
+        btnSave.setLayoutParams(sLp);
+        btnSave.setOnClickListener(v -> {
+            byte[] snap = latestBytesHolder[0];
+            if (snap == null || snap.length == 0) {
+                Toast.makeText(this, "No stream data received yet", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            launchSavePayload(buildSuggestedFileName(streamTopic, varName, finalExt, latestUpdatedAt[0]), mimeType, snap);
+        });
+        actionsRow.addView(btnSave);
+
+        if (kind == StreamPayloadKind.IMAGE || kind == StreamPayloadKind.GIF
+                || kind == StreamPayloadKind.TEXT || kind == StreamPayloadKind.VIDEO || kind == StreamPayloadKind.AUDIO) {
+            Button btnShare = makeDialogActionButton("Share", "#21262D", "#F0F6FC");
+            LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
+            shLp.rightMargin = dp(8);
+            btnShare.setLayoutParams(shLp);
+            btnShare.setOnClickListener(v -> {
+                byte[] snap = latestBytesHolder[0];
+                if (snap == null || snap.length == 0) {
+                    Toast.makeText(this, "No stream data received yet", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                launchSharePayload(label, buildSuggestedFileName(streamTopic, varName, finalExt, latestUpdatedAt[0]), mimeType, kind, snap);
+            });
+            actionsRow.addView(btnShare);
+        }
+
+        final AlertDialog[] dlgHolder = new AlertDialog[1];
+        if (canTrigger) {
+            Button btnStop = makeDialogActionButton("Stop Stream", "#DA3633", "#FFFFFF");
+            LinearLayout.LayoutParams stpLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
+            stpLp.rightMargin = dp(8);
+            btnStop.setLayoutParams(stpLp);
+            btnStop.setOnClickListener(v -> {
+                if (dlgHolder[0] != null) dlgHolder[0].dismiss();
+                lastTelemetryValues.put(ref, "0");
+                if (cardUpdater != null) cardUpdater.onValue("0");
+                sendWrite(ref, "0");
+            });
+            actionsRow.addView(btnStop);
+        }
+
+        Button btnClose = makeDialogActionButton("Close", "#21262D", "#8B949E");
+        btnClose.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(38)));
+        btnClose.setOnClickListener(v -> {
+            if (dlgHolder[0] != null) dlgHolder[0].dismiss();
+        });
+        actionsRow.addView(btnClose);
+        root.addView(actionsScroll);
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle(label + " (Live)")
+                .setView(root)
+                .create();
+        dlgHolder[0] = dlg;
+        activeFeedDialog = dlg;
+        dlg.setOnDismissListener(d -> {
+            if (activeFeedDialog == dlg) {
+                activeFeedDialog = null;
+            }
+            for (Runnable r : cleanupCallbacks) {
+                try { r.run(); } catch (Exception ignored) {}
+            }
+        });
+        dlg.show();
+
+        final Runnable[] connectFeedRunnable = new Runnable[1];
+        connectFeedRunnable[0] = () -> {
+            if (dialogClosed.get() || activityDestroyed) return;
+            activeFeedHandle = apiClient.connectStreamFeed(
+                    streamerUrl,
+                    streamTopic,
+                    varName,
+                    profile.username,
+                    profile.password,
+                    new DelegateApiClient.StreamFeedListener() {
+                        @Override
+                        public void onConnected() {
+                            runOnUiThread(() -> {
+                                if (!dialogClosed.get() && !activityDestroyed) {
+                                    statusTv.setText(streamTopic + " / $" + varName + "  ·  Connected · Waiting for frames...");
+                                    statusTv.setTextColor(Color.parseColor("#3FB950"));
+                                }
+                            });
+                        }
+
+                        @Override
+                        public void onBinaryMessage(byte[] data) {
+                            if (dialogClosed.get() || activityDestroyed || data == null || data.length == 0) return;
+                            retryCount.set(0);
+                            int n = frameCount.incrementAndGet();
+                            latestBytesHolder[0] = data;
+                            latestUpdatedAt[0] = System.currentTimeMillis();
+
+                            runOnUiThread(() -> {
+                                if (!dialogClosed.get() && !activityDestroyed) {
+                                    statusTv.setText(streamTopic + " / $" + varName + "  ·  Live  ·  Frame #" + n + "  ·  " + formatByteSize(data.length));
+                                    statusTv.setTextColor(Color.parseColor("#3FB950"));
+                                }
+                            });
+
+                            if (kind == StreamPayloadKind.IMAGE || kind == StreamPayloadKind.GIF) {
+                                synchronized (mediaStateLock) {
+                                    pendingImageFrame[0] = data;
+                                }
+                                if (decodingImage.compareAndSet(false, true)) {
+                                    new Thread(() -> {
+                                        try {
+                                            while (!dialogClosed.get() && !activityDestroyed) {
+                                                byte[] frameData;
+                                                synchronized (mediaStateLock) {
+                                                    frameData = pendingImageFrame[0];
+                                                    pendingImageFrame[0] = null;
+                                                }
+                                                if (frameData == null) break;
+                                                Drawable decodedDr = null;
+                                                Bitmap decodedBmp = null;
+                                                if (kind == StreamPayloadKind.GIF && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                                    try {
+                                                        decodedDr = ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(frameData)));
+                                                    } catch (Exception ignored) {}
+                                                }
+                                                if (decodedDr == null) {
+                                                    decodedBmp = BitmapFactory.decodeByteArray(frameData, 0, frameData.length);
+                                                }
+                                                final Drawable fDr = decodedDr;
+                                                final Bitmap fBmp = decodedBmp;
+                                                runOnUiThread(() -> {
+                                                    if (dialogClosed.get() || activityDestroyed || liveImageView == null) return;
+                                                    if (fDr != null) {
+                                                        liveImageView.setImageDrawable(fDr);
+                                                        if (fDr instanceof AnimatedImageDrawable anim) anim.start();
+                                                    } else if (fBmp != null) {
+                                                        liveImageView.setImageBitmap(fBmp);
+                                                    }
+                                                });
+                                            }
+                                        } finally {
+                                            decodingImage.set(false);
+                                        }
+                                    }).start();
+                                }
+                            } else if (kind == StreamPayloadKind.VIDEO || kind == StreamPayloadKind.AUDIO) {
+                                byte[] hash = sha256Digest(data);
+                                boolean triggerPlay = false;
+                                synchronized (mediaStateLock) {
+                                    boolean sameAsCurrent = currentMediaHash[0] != null && Arrays.equals(currentMediaHash[0], hash);
+                                    if (currentMediaHash[0] == null) {
+                                        pendingMediaBytes[0] = data;
+                                        pendingMediaHash[0] = hash;
+                                        triggerPlay = true;
+                                    } else if (!sameAsCurrent) {
+                                        pendingMediaBytes[0] = data;
+                                        pendingMediaHash[0] = hash;
+                                        if (!mediaPlaying[0] && !mediaPreparing[0]) {
+                                            triggerPlay = true;
+                                        }
+                                    }
+                                }
+                                if (triggerPlay) {
+                                    runOnUiThread(playMediaRunnableHolder[0]);
+                                }
+                            } else if (kind == StreamPayloadKind.TEXT) {
+                                String preview = new String(data, 0, Math.min(data.length, 65536), StandardCharsets.UTF_8);
+                                runOnUiThread(() -> {
+                                    if (!dialogClosed.get() && !activityDestroyed && liveTextView != null) {
+                                        liveTextView.setText(preview);
+                                    }
+                                });
+                            } else if (liveFallbackTv != null) {
+                                runOnUiThread(() -> {
+                                    if (!dialogClosed.get() && !activityDestroyed) {
+                                        liveFallbackTv.setText("Received live packet #" + n + " (" + formatByteSize(data.length) + ")");
+                                    }
+                                });
+                            }
+                        }
+
+                        @Override
+                        public void onTextMessage(String text) {
+                            if (dialogClosed.get() || activityDestroyed || text == null) return;
+                            int n = frameCount.incrementAndGet();
+                            byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+                            latestBytesHolder[0] = utf8;
+                            latestUpdatedAt[0] = System.currentTimeMillis();
+                            runOnUiThread(() -> {
+                                if (!dialogClosed.get() && !activityDestroyed) {
+                                    statusTv.setText(streamTopic + " / $" + varName + "  ·  Live  ·  Frame #" + n + "  ·  " + formatByteSize(utf8.length));
+                                    statusTv.setTextColor(Color.parseColor("#3FB950"));
+                                    if (liveTextView != null) {
+                                        liveTextView.setText(text);
+                                    } else if (liveFallbackTv != null) {
+                                        liveFallbackTv.setText(text);
+                                    }
+                                }
+                            });
+                        }
+
+                        @Override
+                        public void onClosed(int code, String reason) {
+                            if (dialogClosed.get() || activityDestroyed) return;
+                            if (code == 1013 && retryCount.getAndIncrement() < 20) {
+                                runOnUiThread(() -> {
+                                    if (!dialogClosed.get() && !activityDestroyed) {
+                                        statusTv.setText(streamTopic + " / $" + varName + "  ·  Opening stream channel...");
+                                        statusTv.setTextColor(Color.parseColor("#D29922"));
+                                    }
+                                });
+                                mainHandler.postDelayed(connectFeedRunnable[0], 350);
+                                return;
+                            }
+                            runOnUiThread(() -> {
+                                if (!dialogClosed.get() && !activityDestroyed) {
+                                    String msg = (reason != null && !reason.isEmpty()) ? reason : ("Closed (" + code + ")");
+                                    statusTv.setText(streamTopic + " / $" + varName + "  ·  " + msg);
+                                    statusTv.setTextColor(Color.parseColor("#D29922"));
+                                }
+                            });
+                        }
+
+                        @Override
+                        public void onError(String message) {
+                            if (dialogClosed.get() || activityDestroyed) return;
+                            if (retryCount.getAndIncrement() < 10 && message != null && message.contains("1013")) {
+                                mainHandler.postDelayed(connectFeedRunnable[0], 350);
+                                return;
+                            }
+                            runOnUiThread(() -> {
+                                if (!dialogClosed.get() && !activityDestroyed) {
+                                    statusTv.setText(streamTopic + " / $" + varName + "  ·  " + (message != null ? message : "Stream error"));
+                                    statusTv.setTextColor(Color.parseColor("#F85149"));
+                                }
+                            });
+                        }
+                    }
+            );
+        };
+        mainHandler.postDelayed(connectFeedRunnable[0], 250);
+    }
+
+    private void openOncePayloadWindow(
+            String streamerUrl,
+            String ref,
+            String streamTopic,
+            String varName,
+            String label,
+            String ext,
+            boolean canTrigger,
+            DelegateApiClient.StreamFetchResult res,
+            Button actionBtn,
+            TextView tvBadge
+    ) {
+        if (activityDestroyed || res == null || res.bytes == null) return;
+        String effectiveExt = normalizeExtension((res.extension != null && !res.extension.isEmpty()) ? res.extension : ext);
+        if (effectiveExt.isEmpty()) effectiveExt = ".bin";
+        String mimeType = resolveMimeType(effectiveExt, res.contentType);
+        StreamPayloadKind kind = classifyPayload(effectiveExt, mimeType);
+        Runnable recapture = canTrigger
+                ? () -> triggerAndFetchOnceStream(streamerUrl, ref, streamTopic, varName, label, ext, actionBtn, tvBadge)
+                : null;
+        showOncePayloadDialog(label, streamTopic, varName, effectiveExt, mimeType, kind, res.bytes, res.updatedAt, recapture);
+    }
+
+    private String buildSuggestedFileName(String streamTopic, String varName, String ext, long updatedAt) {
+        String base = (varName != null && !varName.trim().isEmpty())
+                ? varName.trim()
+                : ((streamTopic != null && !streamTopic.trim().isEmpty()) ? streamTopic.trim() : "stream");
+        base = base.replaceAll("[^A-Za-z0-9._-]", "_");
+        String tsPart = updatedAt > 0
+                ? new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date(updatedAt))
+                : new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        return base + "_" + tsPart + ext;
+    }
+
+    private static String formatByteSize(int bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return String.format(Locale.US, "%.1f KB (%d B)", bytes / 1024.0, bytes);
+        return String.format(Locale.US, "%.2f MB (%d B)", bytes / (1024.0 * 1024.0), bytes);
+    }
+
+    private static String formatMillis(int ms) {
+        int totalSec = Math.max(0, ms / 1000);
+        int min = totalSec / 60;
+        int sec = totalSec % 60;
+        return String.format(Locale.US, "%02d:%02d", min, sec);
+    }
+
+    private Button makeDialogActionButton(String text, String bgHex, String textHex) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextColor(Color.parseColor(textHex));
+        b.setTextSize(12.5f);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setPadding(dp(12), dp(6), dp(12), dp(6));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(bgHex));
+        bg.setCornerRadius(dp(8));
+        bg.setStroke(dp(1), Color.parseColor("#30363D"));
+        b.setBackground(bg);
+        return b;
+    }
+
+    private void launchSavePayload(String fileName, String mimeType, byte[] data) {
+        if (data == null) return;
+        pendingSaveBytes = data;
+        pendingSaveFileName = fileName;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(mimeType != null && !mimeType.isEmpty() ? mimeType : "application/octet-stream");
+        intent.putExtra(Intent.EXTRA_TITLE, fileName);
+        try {
+            createDocumentLauncher.launch(intent);
+        } catch (Exception e) {
+            pendingSaveBytes = null;
+            pendingSaveFileName = null;
+            Toast.makeText(this, "No file picker available on this device", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void launchSharePayload(String title, String fileName, String mimeType, StreamPayloadKind kind, byte[] data) {
+        if (data == null) return;
+        try {
+            if (kind == StreamPayloadKind.TEXT && data.length <= 65536) {
+                Intent txtIntent = new Intent(Intent.ACTION_SEND);
+                txtIntent.setType("text/plain");
+                txtIntent.putExtra(Intent.EXTRA_SUBJECT, title);
+                txtIntent.putExtra(Intent.EXTRA_TEXT, new String(data, StandardCharsets.UTF_8));
+                startActivity(Intent.createChooser(txtIntent, "Share " + title));
+                return;
+            }
+            File shareDir = new File(getCacheDir(), "stream_shared");
+            if (!shareDir.exists() && !shareDir.mkdirs()) {
+                throw new Exception("Unable to create cache share directory");
+            }
+            File outFile = new File(shareDir, fileName);
+            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                fos.write(data);
+                fos.flush();
+            }
+            Uri contentUri = FileProvider.getUriForFile(
+                    this,
+                    getPackageName() + ".fileprovider",
+                    outFile
+            );
+            Intent shareIntent = new Intent(Intent.ACTION_SEND);
+            shareIntent.setType(mimeType != null && !mimeType.isEmpty() ? mimeType : "*/*");
+            shareIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+            shareIntent.putExtra(Intent.EXTRA_SUBJECT, title);
+            shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(shareIntent, "Share " + title));
+        } catch (Exception e) {
+            Toast.makeText(this, "Share failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void addMetaRow(LinearLayout parent, String key, String value) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rLp.bottomMargin = dp(6);
+        row.setLayoutParams(rLp);
+
+        TextView tvK = new TextView(this);
+        tvK.setText(key);
+        tvK.setTextColor(Color.parseColor("#8B949E"));
+        tvK.setTextSize(12.5f);
+        tvK.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams kLp = new LinearLayout.LayoutParams(dp(96), LinearLayout.LayoutParams.WRAP_CONTENT);
+        tvK.setLayoutParams(kLp);
+        row.addView(tvK);
+
+        TextView tvV = new TextView(this);
+        tvV.setText(value);
+        tvV.setTextColor(Color.parseColor("#F0F6FC"));
+        tvV.setTextSize(12.5f);
+        tvV.setTypeface(Typeface.MONOSPACE);
+        tvV.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(tvV);
+
+        parent.addView(row);
+    }
+
+    private File writeTempPreviewFile(String prefix, String ext, byte[] data) throws Exception {
+        File dir = new File(getCacheDir(), "stream_preview");
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new Exception("Unable to create preview cache");
+        }
+        File f = new File(dir, prefix + "_" + System.currentTimeMillis() + ext);
+        try (FileOutputStream fos = new FileOutputStream(f)) {
+            fos.write(data);
+            fos.flush();
+        }
+        return f;
+    }
+
+    private void showOncePayloadDialog(
+            String title,
+            String streamTopic,
+            String varName,
+            String ext,
+            String mimeType,
+            StreamPayloadKind kind,
+            byte[] data,
+            long updatedAt,
+            Runnable onRecapture
+    ) {
+        String ts = updatedAt > 0
+                ? new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date(updatedAt))
+                : "just now";
+        String suggestedName = buildSuggestedFileName(streamTopic, varName, ext, updatedAt);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#0D1117"));
+        root.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        TextView metaTv = new TextView(this);
+        String metaSummary = streamTopic + " / $" + varName
+                + "  ·  " + ext.toUpperCase(Locale.ROOT)
+                + "  ·  " + formatByteSize(data.length)
+                + "  ·  " + ts;
+        metaTv.setText(metaSummary);
+        metaTv.setTextColor(Color.parseColor("#8B949E"));
+        metaTv.setTextSize(11.5f);
+        LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        metaLp.bottomMargin = dp(10);
+        metaTv.setLayoutParams(metaLp);
+        root.addView(metaTv);
+
+        final List<Runnable> cleanupCallbacks = new ArrayList<>();
+        boolean allowShare = (kind == StreamPayloadKind.IMAGE
+                || kind == StreamPayloadKind.GIF
+                || kind == StreamPayloadKind.TEXT
+                || kind == StreamPayloadKind.VIDEO
+                || kind == StreamPayloadKind.AUDIO);
+
+        if (kind == StreamPayloadKind.GIF) {
+            ImageView imageView = new ImageView(this);
+            imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            imageView.setAdjustViewBounds(true);
+            imageView.setBackgroundColor(Color.parseColor("#161B22"));
+            imageView.setMaxHeight(Math.round(getResources().getDisplayMetrics().heightPixels * 0.56f));
+            boolean rendered = false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    ImageDecoder.Source src = ImageDecoder.createSource(ByteBuffer.wrap(data));
+                    Drawable dr = ImageDecoder.decodeDrawable(src);
+                    imageView.setImageDrawable(dr);
+                    if (dr instanceof AnimatedImageDrawable anim) {
+                        anim.start();
+                        cleanupCallbacks.add(anim::stop);
+                    }
+                    rendered = true;
+                } catch (Exception ignored) {
+                }
+            }
+            if (!rendered) {
+                Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length);
+                if (bmp != null) {
+                    imageView.setImageBitmap(bmp);
+                    metaTv.setText(metaSummary + "  ·  " + bmp.getWidth() + "×" + bmp.getHeight());
+                    rendered = true;
+                }
+            }
+            if (rendered) {
+                root.addView(imageView);
+            } else {
+                TextView errTv = new TextView(this);
+                errTv.setText("Could not render GIF in-app. Save the file to open it with another viewer.");
+                errTv.setTextColor(Color.parseColor("#D29922"));
+                errTv.setTextSize(12.5f);
+                root.addView(errTv);
+            }
+        } else if (kind == StreamPayloadKind.IMAGE) {
+            Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length);
+            if (bmp != null) {
+                metaTv.setText(streamTopic + " / $" + varName
+                        + "  ·  " + ext.toUpperCase(Locale.ROOT)
+                        + "  ·  " + bmp.getWidth() + "×" + bmp.getHeight()
+                        + "  ·  " + formatByteSize(data.length)
+                        + "  ·  " + ts);
+                ImageView imageView = new ImageView(this);
+                imageView.setImageBitmap(bmp);
+                imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                imageView.setAdjustViewBounds(true);
+                imageView.setBackgroundColor(Color.parseColor("#161B22"));
+                imageView.setMaxHeight(Math.round(getResources().getDisplayMetrics().heightPixels * 0.56f));
+                imageView.setLayoutParams(new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                root.addView(imageView);
+            } else {
+                TextView errTv = new TextView(this);
+                errTv.setText("Failed to decode image bytes in-app (" + data.length + " B). You can still save the file.");
+                errTv.setTextColor(Color.parseColor("#D29922"));
+                errTv.setTextSize(12.5f);
+                root.addView(errTv);
+            }
+        } else if (kind == StreamPayloadKind.TEXT) {
+            int maxPreviewBytes = 65536;
+            boolean truncated = data.length > maxPreviewBytes;
+            String textContent = new String(data, 0, truncated ? maxPreviewBytes : data.length, StandardCharsets.UTF_8);
+            if (truncated) {
+                textContent += "\n\n... [Preview truncated at 64 KB — use Save to export the full file]";
+            }
+            ScrollView textScroll = new ScrollView(this);
+            textScroll.setBackgroundColor(Color.parseColor("#161B22"));
+            int maxH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.48f);
+            textScroll.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, maxH));
+            TextView tvText = new TextView(this);
+            tvText.setText(textContent);
+            tvText.setTextColor(Color.parseColor("#E6EDF3"));
+            tvText.setTextSize(12f);
+            tvText.setTypeface(Typeface.MONOSPACE);
+            tvText.setPadding(dp(10), dp(10), dp(10), dp(10));
+            tvText.setTextIsSelectable(true);
+            textScroll.addView(tvText);
+            root.addView(textScroll);
+        } else if (kind == StreamPayloadKind.VIDEO) {
+            File tempVideo = null;
+            try {
+                tempVideo = writeTempPreviewFile("vid", ext, data);
+                final File videoFileToDelete = tempVideo;
+                FrameLayout frame = new FrameLayout(this);
+                frame.setBackgroundColor(Color.BLACK);
+                int videoH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.45f);
+                frame.setLayoutParams(new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, videoH));
+
+                VideoView videoView = new VideoView(this);
+                FrameLayout.LayoutParams vvLp = new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+                vvLp.gravity = Gravity.CENTER;
+                videoView.setLayoutParams(vvLp);
+                MediaController mc = new MediaController(this);
+                mc.setAnchorView(videoView);
+                videoView.setMediaController(mc);
+
+                TextView fallbackTv = new TextView(this);
+                fallbackTv.setText("Video codec unsupported for in-app playback. Use Save to open externally.");
+                fallbackTv.setTextColor(Color.parseColor("#D29922"));
+                fallbackTv.setTextSize(12.5f);
+                fallbackTv.setGravity(Gravity.CENTER);
+                fallbackTv.setPadding(dp(12), dp(12), dp(12), dp(12));
+                fallbackTv.setVisibility(View.GONE);
+
+                videoView.setVideoPath(tempVideo.getAbsolutePath());
+                videoView.setOnPreparedListener(mp -> videoView.start());
+                videoView.setOnErrorListener((mp, what, extra) -> {
+                    videoView.setVisibility(View.GONE);
+                    fallbackTv.setVisibility(View.VISIBLE);
+                    return true;
+                });
+
+                frame.addView(videoView);
+                frame.addView(fallbackTv);
+                root.addView(frame);
+
+                cleanupCallbacks.add(() -> {
+                    try { videoView.stopPlayback(); } catch (Exception ignored) {}
+                    try { videoFileToDelete.delete(); } catch (Exception ignored) {}
+                });
+            } catch (Exception e) {
+                if (tempVideo != null) {
+                    try { tempVideo.delete(); } catch (Exception ignored) {}
+                }
+                TextView errTv = new TextView(this);
+                errTv.setText("Unable to preview video in-app. Use Save to store the file on your device.");
+                errTv.setTextColor(Color.parseColor("#D29922"));
+                errTv.setTextSize(12.5f);
+                root.addView(errTv);
+            }
+        } else if (kind == StreamPayloadKind.AUDIO) {
+            File tempAudio = null;
+            try {
+                tempAudio = writeTempPreviewFile("aud", ext, data);
+                final File audioFileToDelete = tempAudio;
+
+                LinearLayout playerBox = new LinearLayout(this);
+                playerBox.setOrientation(LinearLayout.VERTICAL);
+                playerBox.setPadding(dp(12), dp(12), dp(12), dp(12));
+                GradientDrawable pBg = new GradientDrawable();
+                pBg.setColor(Color.parseColor("#161B22"));
+                pBg.setCornerRadius(dp(10));
+                pBg.setStroke(dp(1), Color.parseColor("#30363D"));
+                playerBox.setBackground(pBg);
+
+                LinearLayout ctrlRow = new LinearLayout(this);
+                ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
+                ctrlRow.setGravity(Gravity.CENTER_VERTICAL);
+
+                Button btnPlayPause = makeDialogActionButton("Loading...", "#238636", "#FFFFFF");
+                btnPlayPause.setEnabled(false);
+                LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
+                ppLp.rightMargin = dp(10);
+                btnPlayPause.setLayoutParams(ppLp);
+                ctrlRow.addView(btnPlayPause);
+
+                SeekBar seekBar = new SeekBar(this);
+                seekBar.setEnabled(false);
+                seekBar.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                ctrlRow.addView(seekBar);
+
+                TextView tvTime = new TextView(this);
+                tvTime.setText("00:00 / 00:00");
+                tvTime.setTextColor(Color.parseColor("#8B949E"));
+                tvTime.setTextSize(11.5f);
+                tvTime.setTypeface(Typeface.MONOSPACE);
+                LinearLayout.LayoutParams tmLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                tmLp.leftMargin = dp(8);
+                tvTime.setLayoutParams(tmLp);
+                ctrlRow.addView(tvTime);
+
+                playerBox.addView(ctrlRow);
+
+                TextView audioStatusTv = new TextView(this);
+                audioStatusTv.setText("Audio file: " + suggestedName);
+                audioStatusTv.setTextColor(Color.parseColor("#8B949E"));
+                audioStatusTv.setTextSize(11.5f);
+                LinearLayout.LayoutParams asLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                asLp.topMargin = dp(8);
+                audioStatusTv.setLayoutParams(asLp);
+                playerBox.addView(audioStatusTv);
+
+                root.addView(playerBox);
+
+                MediaPlayer mp = new MediaPlayer();
+                Handler handler = new Handler(Looper.getMainLooper());
+                final boolean[] prepared = {false};
+                final boolean[] released = {false};
+
+                Runnable tick = new Runnable() {
+                    @Override
+                    public void run() {
+                        if (released[0] || !prepared[0]) return;
+                        try {
+                            int pos = mp.getCurrentPosition();
+                            int dur = Math.max(1, mp.getDuration());
+                            seekBar.setProgress(pos);
+                            tvTime.setText(formatMillis(pos) + " / " + formatMillis(dur));
+                            if (mp.isPlaying()) {
+                                handler.postDelayed(this, 250);
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                };
+
+                mp.setDataSource(tempAudio.getAbsolutePath());
+                mp.setOnPreparedListener(player -> {
+                    if (released[0]) return;
+                    prepared[0] = true;
+                    int dur = Math.max(0, player.getDuration());
+                    seekBar.setMax(Math.max(1, dur));
+                    seekBar.setEnabled(true);
+                    btnPlayPause.setEnabled(true);
+                    btnPlayPause.setText("▶ Play");
+                    tvTime.setText("00:00 / " + formatMillis(dur));
+                });
+                mp.setOnCompletionListener(player -> {
+                    if (released[0]) return;
+                    btnPlayPause.setText("▶ Play");
+                    seekBar.setProgress(0);
+                    tvTime.setText("00:00 / " + formatMillis(Math.max(0, player.getDuration())));
+                });
+                mp.setOnErrorListener((player, what, extra) -> {
+                    btnPlayPause.setEnabled(false);
+                    btnPlayPause.setText("Unsupported");
+                    audioStatusTv.setText("In-app audio playback failed for this format — use Save to open with another app.");
+                    audioStatusTv.setTextColor(Color.parseColor("#D29922"));
+                    return true;
+                });
+                mp.prepareAsync();
+
+                btnPlayPause.setOnClickListener(v -> {
+                    if (!prepared[0] || released[0]) return;
+                    if (mp.isPlaying()) {
+                        mp.pause();
+                        btnPlayPause.setText("▶ Play");
+                        handler.removeCallbacks(tick);
+                    } else {
+                        mp.start();
+                        btnPlayPause.setText("⏸ Pause");
+                        handler.post(tick);
+                    }
+                });
+
+                seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                        if (fromUser && prepared[0] && !released[0]) {
+                            mp.seekTo(progress);
+                            tvTime.setText(formatMillis(progress) + " / " + formatMillis(Math.max(0, mp.getDuration())));
+                        }
+                    }
+                    @Override public void onStartTrackingTouch(SeekBar sb) {}
+                    @Override public void onStopTrackingTouch(SeekBar sb) {}
+                });
+
+                cleanupCallbacks.add(() -> {
+                    released[0] = true;
+                    handler.removeCallbacksAndMessages(null);
+                    try {
+                        if (mp.isPlaying()) mp.stop();
+                    } catch (Exception ignored) {}
+                    try { mp.release(); } catch (Exception ignored) {}
+                    try { audioFileToDelete.delete(); } catch (Exception ignored) {}
+                });
+            } catch (Exception e) {
+                if (tempAudio != null) {
+                    try { tempAudio.delete(); } catch (Exception ignored) {}
+                }
+                TextView errTv = new TextView(this);
+                errTv.setText("Unable to load audio in-app. Use Save to store the file on your phone.");
+                errTv.setTextColor(Color.parseColor("#D29922"));
+                errTv.setTextSize(12.5f);
+                root.addView(errTv);
+            }
+        } else {
+            LinearLayout metaBox = new LinearLayout(this);
+            metaBox.setOrientation(LinearLayout.VERTICAL);
+            metaBox.setPadding(dp(12), dp(12), dp(12), dp(12));
+            GradientDrawable mBg = new GradientDrawable();
+            mBg.setColor(Color.parseColor("#161B22"));
+            mBg.setCornerRadius(dp(10));
+            mBg.setStroke(dp(1), Color.parseColor("#30363D"));
+            metaBox.setBackground(mBg);
+
+            addMetaRow(metaBox, "File", suggestedName);
+            addMetaRow(metaBox, "Type", (kind == StreamPayloadKind.PDF ? "PDF Document" : "File") + " (" + ext + ")");
+            addMetaRow(metaBox, "MIME", mimeType);
+            addMetaRow(metaBox, "Size", formatByteSize(data.length));
+            addMetaRow(metaBox, "Updated", ts);
+
+            TextView noteTv = new TextView(this);
+            noteTv.setText("Save this file to your phone storage to open it with any compatible application on your device.");
+            noteTv.setTextColor(Color.parseColor("#8B949E"));
+            noteTv.setTextSize(12f);
+            LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            nLp.topMargin = dp(6);
+            noteTv.setLayoutParams(nLp);
+            metaBox.addView(noteTv);
+
+            root.addView(metaBox);
+        }
+
+        android.widget.HorizontalScrollView actionsScroll = new android.widget.HorizontalScrollView(this);
+        actionsScroll.setHorizontalScrollBarEnabled(false);
+        actionsScroll.setFillViewport(true);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        actLp.topMargin = dp(14);
+        actionsScroll.setLayoutParams(actLp);
+
+        LinearLayout actionsRow = new LinearLayout(this);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionsRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        actionsScroll.addView(actionsRow);
+
+        Button btnSave = makeDialogActionButton("Save", "#238636", "#FFFFFF");
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
+        sLp.rightMargin = dp(8);
+        btnSave.setLayoutParams(sLp);
+        btnSave.setOnClickListener(v -> launchSavePayload(suggestedName, mimeType, data));
+        actionsRow.addView(btnSave);
+
+        if (allowShare) {
+            Button btnShare = makeDialogActionButton("Share", "#21262D", "#F0F6FC");
+            LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
+            shLp.rightMargin = dp(8);
+            btnShare.setLayoutParams(shLp);
+            btnShare.setOnClickListener(v -> launchSharePayload(title, suggestedName, mimeType, kind, data));
+            actionsRow.addView(btnShare);
+        }
+
+        AlertDialog[] holder = new AlertDialog[1];
+        if (onRecapture != null) {
+            Button btnAgain = makeDialogActionButton("Capture Again", "#2F81F7", "#FFFFFF");
+            LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
+            aLp.rightMargin = dp(8);
+            btnAgain.setLayoutParams(aLp);
+            btnAgain.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                onRecapture.run();
+            });
+            actionsRow.addView(btnAgain);
+        }
+
+        Button btnClose = makeDialogActionButton("Close", "#21262D", "#8B949E");
+        btnClose.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(38)));
+        btnClose.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        actionsRow.addView(btnClose);
+
+        root.addView(actionsScroll);
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(root)
+                .create();
+        holder[0] = dlg;
+        dlg.setOnDismissListener(d -> {
+            for (Runnable r : cleanupCallbacks) {
+                try { r.run(); } catch (Exception ignored) {}
+            }
+        });
+        dlg.show();
     }
 
     private Button makeEditItemButton(JSONObject item) {
@@ -1559,8 +3556,9 @@ public class DelegateDashboardActivity extends AppCompatActivity {
 
     private void openPreferencesDialog() {
         String[] options = new String[]{
-                "Change delegate icon",
-                "Change delegate credentials",
+                "Change icon",
+                "Set Streamer Address (fn-streamer)",
+                "Change credentials",
                 "Reset all custom labels & units to script defaults",
                 "Clean up customizations for removed script items"
         };
@@ -1574,17 +3572,31 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                             if (headerIcon != null) {
                                 DelegateIcons.applyIcon(headerIcon, chosenKey, 38);
                             }
-                            Toast.makeText(this, "Delegate icon updated", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "Icon updated", Toast.LENGTH_SHORT).show();
                         });
                     } else if (which == 1) {
-                        promptCredentialsDialog(false, "Update server, delegate name, or credentials:");
+                        String current = (profile.streamerUrl != null && !profile.streamerUrl.trim().isEmpty())
+                                ? profile.streamerUrl
+                                : suggestDefaultStreamerUrl();
+                        promptStreamerUrlDialog(current, chosen -> {
+                            profile.streamerUrl = chosen;
+                            session.updateProfile(profile);
+                            if (profile.isStreamProfile()) {
+                                renderStandaloneStreamProfile();
+                            } else if (currentDelegateObj != null) {
+                                renderDelegate(currentDelegateObj);
+                            }
+                            Toast.makeText(this, "Streamer URL updated", Toast.LENGTH_SHORT).show();
+                        });
                     } else if (which == 2) {
+                        promptCredentialsDialog(false, "Update server, delegate name, or credentials:");
+                    } else if (which == 3) {
                         session.clearAllOverrides(profile.serverUrl, currentDelegateIndex);
                         if (currentDelegateObj != null) {
                             renderDelegate(currentDelegateObj);
                         }
                         Toast.makeText(this, "Reset to script defaults", Toast.LENGTH_SHORT).show();
-                    } else if (which == 3) {
+                    } else if (which == 4) {
                         Set<String> activeRefs = new HashSet<>();
                         if (currentDelegateObj != null) {
                             JSONArray items = currentDelegateObj.optJSONArray("items");
@@ -1632,6 +3644,13 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             if (compList != null) {
                 for (ValueUpdater cu : compList) {
                     cu.onValue(val);
+                }
+            }
+
+            List<ValueUpdater> syncList = syncMemberUpdaters.get(ref);
+            if (syncList != null) {
+                for (ValueUpdater su : syncList) {
+                    su.onValue(val);
                 }
             }
 
@@ -1784,6 +3803,13 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         inpUrl.setText(profile.serverUrl);
         layout.addView(inpUrl);
 
+        layout.addView(makeDialogLabel("Streamer Address (Optional, for STREAM nodes)"));
+        EditText inpStreamerUrl = makeDialogInput("https://192.168.0.201:10443", InputType.TYPE_TEXT_VARIATION_URI);
+        if (profile.streamerUrl != null) {
+            inpStreamerUrl.setText(profile.streamerUrl);
+        }
+        layout.addView(inpStreamerUrl);
+
         layout.addView(makeDialogLabel("Delegate Name / MQTT Topic"));
         EditText inpDel = makeDialogInput("Full delegate name or topic", InputType.TYPE_CLASS_TEXT);
         String displayOrFilter = (profile.delegateName != null && !profile.delegateName.trim().isEmpty())
@@ -1855,6 +3881,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             Button btnNeg = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
             btnPos.setOnClickListener(v -> {
                 String rawUrl = inpUrl.getText().toString().trim();
+                String rawStreamerUrl = inpStreamerUrl.getText().toString().trim();
                 String delFilter = inpDel.getText().toString().trim();
                 String user = inpUser.getText().toString().trim();
                 String pass = inpPass.getText().toString();
@@ -1866,6 +3893,10 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                 }
 
                 String normalizedUrl = DelegateApiClient.normalizeBaseUrl(rawUrl);
+                String normalizedStreamerUrl = rawStreamerUrl.isEmpty()
+                        ? ""
+                        : DelegateApiClient.normalizeStreamerUrl(rawStreamerUrl);
+                final String finalStreamerUrl = normalizedStreamerUrl;
                 DelegateSession.DelegateProfile preDup = session.findDuplicate(normalizedUrl, 0, delFilter, profile.id);
                 if (preDup != null) {
                     txtErr.setText("This delegate is already saved under another card.");
@@ -1903,6 +3934,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                         String oldUrl = profile.serverUrl;
                         String oldToken = profile.token;
                         profile.serverUrl = normalizedUrl;
+                        profile.streamerUrl = finalStreamerUrl;
                         profile.delegateTopicOrName = delFilter;
                         profile.username = user;
                         profile.password = pass;
@@ -1918,7 +3950,11 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                             reauthInProgress.set(false);
                             dlg.dismiss();
                             if (!activityDestroyed) {
-                                renderDelegate(delegateObj);
+                                if (profile.isStreamProfile()) {
+                                    renderStandaloneStreamProfile();
+                                } else {
+                                    renderDelegate(delegateObj);
+                                }
                                 startSseStream();
                             }
                         });

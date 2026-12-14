@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Forge Node — .fn Script Studio</title>
   <link rel="icon" type="image/png" href="Forge Node Studio Icon.png" />
-  <link rel="stylesheet" href="styles.css?v=5" />
+  <link rel="stylesheet" href="styles.css?v=7" />
   <script src="/theme.js"></script>
 </head>
 <body>
@@ -24,6 +24,11 @@
       <span id="currentFileName">script.fn</span>
       <span class="validation-pill valid" id="validationBadge" title="Click to inspect validation details">✓ Valid .fn</span>
     </div>
+
+    <a href="/index.html#streamerSegment" class="streamer-pill disconnected" id="studioStreamerPill" title="Live fn-streamer status (click to connect/disconnect on Main Hub)">
+      <span class="streamer-pill-dot"></span>
+      <span id="studioStreamerLabel">🎥 Streamer: Disconnected</span>
+    </a>
 
     <div class="topbar-actions">
       <a href="/index.html" class="btn btn-secondary" style="text-decoration:none;" title="Return to Main Hub">
@@ -281,7 +286,7 @@
   <!-- Toast Notification -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="parser.js?v=10"></script>
-  <script src="app.js?v=17"></script>
+  <script src="parser.js?v=11"></script>
+  <script src="app.js?v=20"></script>
 </body>
 </html>

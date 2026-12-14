@@ -624,23 +624,49 @@ drawable ic_call_answer_video_low
 drawable ic_call_decline
 drawable ic_call_decline_low
 drawable ic_control_node
+drawable ic_del_antenna
+drawable ic_del_battery
+drawable ic_del_bed
+drawable ic_del_bell
 drawable ic_del_bolt
+drawable ic_del_camera
+drawable ic_del_car
+drawable ic_del_clock
+drawable ic_del_cloud
+drawable ic_del_cpu
 drawable ic_del_factory
 drawable ic_del_fan
+drawable ic_del_fire
 drawable ic_del_garage
 drawable ic_del_garden
+drawable ic_del_gauge
 drawable ic_del_home
+drawable ic_del_key
 drawable ic_del_kitchen
 drawable ic_del_light
 drawable ic_del_lock
+drawable ic_del_moon
+drawable ic_del_office
+drawable ic_del_palette
+drawable ic_del_plug
+drawable ic_del_pump
+drawable ic_del_robot
 drawable ic_del_room
 drawable ic_del_security
 drawable ic_del_server
+drawable ic_del_snow
 drawable ic_del_solar
+drawable ic_del_speaker
 drawable ic_del_thermostat
 drawable ic_del_tune
+drawable ic_del_tv
+drawable ic_del_warehouse
 drawable ic_del_water
+drawable ic_del_wifi
+drawable ic_del_window
 drawable ic_delegate
+drawable ic_link_off
+drawable ic_link_off_all
 drawable ic_sensor_node
 drawable ic_switch_node
 drawable notification_action_background
@@ -1327,3 +1353,4 @@ styleable Toolbar android_gravity android_minHeight buttonGravity collapseConten
 styleable View android_theme android_focusable paddingEnd paddingStart theme
 styleable ViewBackgroundHelper android_background backgroundTint backgroundTintMode
 styleable ViewStubCompat android_id android_layout android_inflatedId
+xml file_paths

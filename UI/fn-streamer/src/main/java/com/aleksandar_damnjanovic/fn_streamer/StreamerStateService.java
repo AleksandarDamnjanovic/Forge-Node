@@ -2,6 +2,7 @@ package com.aleksandar_damnjanovic.fn_streamer;
 
 import org.springframework.stereotype.Service;
 import org.springframework.web.socket.BinaryMessage;
+import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 
@@ -89,18 +90,32 @@ public class StreamerStateService {
 	}
 
 	public void attach(List<StreamNodeConfig> nodes, List<DelegateAuthConfig> delegates) {
+		Set<String> nextTopics = new LinkedHashSet<>();
 		streamNodesByTopic.clear();
 		if (nodes != null) {
 			for (StreamNodeConfig n : nodes) {
 				if (n != null && n.topic != null && !n.topic.isBlank()) {
-					streamNodesByTopic.put(n.topic.trim(), n);
+					String topic = n.topic.trim();
+					nextTopics.add(topic);
+					streamNodesByTopic.put(topic, n);
 					for (ControlSpec c : n.controls) {
-						String key = channelKey(n.topic.trim(), c.varName);
+						String key = channelKey(topic, c.varName);
 						ChannelState cs = channels.computeIfAbsent(key, ChannelState::new);
 						cs.mode = normalizeMode(c.mode);
 						cs.extension = c.extension == null ? ".bin" : c.extension;
 					}
 				}
+			}
+		}
+		for (Map.Entry<String, ChannelState> entry : channels.entrySet()) {
+			String key = entry.getKey();
+			int slash = key.indexOf('/');
+			String topic = slash >= 0 ? key.substring(0, slash) : key;
+			if (!nextTopics.contains(topic)) {
+				ChannelState cs = entry.getValue();
+				cs.open = false;
+				closeAllSessions(cs.ingestSessions);
+				closeAllSessions(cs.feedSessions);
 			}
 		}
 		delegatesByUsername.clear();
@@ -171,6 +186,77 @@ public class StreamerStateService {
 	public boolean isChannelOpen(String topic, String varName) {
 		ChannelState cs = getChannel(topic, varName);
 		return cs != null && cs.open;
+	}
+
+	public List<Map<String, Object>> getChannelsForTopic(String topic) {
+		String cleanTopic = topic == null ? "" : topic.trim();
+		Map<String, Map<String, Object>> byVar = new LinkedHashMap<>();
+
+		StreamNodeConfig cfg = getStreamNode(cleanTopic);
+		if (cfg != null && cfg.controls != null) {
+			for (ControlSpec spec : cfg.controls) {
+				String cleanVar = cleanVarName(spec.varName);
+				if (cleanVar.isEmpty()) continue;
+				ChannelState cs = getChannel(cleanTopic, cleanVar);
+				if (cs != null) {
+					byVar.put(cleanVar, toChannelSnapshot(cleanVar, cs));
+				} else {
+					Map<String, Object> m = new LinkedHashMap<>();
+					m.put("varName", cleanVar);
+					m.put("open", false);
+					m.put("mode", normalizeMode(spec.mode));
+					m.put("extension", spec.extension == null || spec.extension.isBlank() ? ".bin" : spec.extension.trim());
+					m.put("hasPayload", false);
+					m.put("updatedAt", 0L);
+					byVar.put(cleanVar, m);
+				}
+			}
+		}
+
+		String prefix = cleanTopic + "/";
+		for (Map.Entry<String, ChannelState> entry : channels.entrySet()) {
+			if (entry.getKey().startsWith(prefix)) {
+				String varName = entry.getKey().substring(prefix.length());
+				byVar.putIfAbsent(varName, toChannelSnapshot(varName, entry.getValue()));
+			}
+		}
+		return new ArrayList<>(byVar.values());
+	}
+
+	public Map<String, Object> getChannelSnapshot(String topic, String varName) {
+		String cleanTopic = topic == null ? "" : topic.trim();
+		String cleanVar = cleanVarName(varName);
+		ChannelState cs = getChannel(cleanTopic, cleanVar);
+		if (cs != null) {
+			return toChannelSnapshot(cleanVar, cs);
+		}
+		StreamNodeConfig cfg = getStreamNode(cleanTopic);
+		if (cfg != null && cfg.controls != null) {
+			for (ControlSpec spec : cfg.controls) {
+				if (cleanVar.equals(cleanVarName(spec.varName))) {
+					Map<String, Object> m = new LinkedHashMap<>();
+					m.put("varName", cleanVar);
+					m.put("open", false);
+					m.put("mode", normalizeMode(spec.mode));
+					m.put("extension", spec.extension == null || spec.extension.isBlank() ? ".bin" : spec.extension.trim());
+					m.put("hasPayload", false);
+					m.put("updatedAt", 0L);
+					return m;
+				}
+			}
+		}
+		return null;
+	}
+
+	private Map<String, Object> toChannelSnapshot(String varName, ChannelState cs) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("varName", varName);
+		m.put("open", cs.open);
+		m.put("mode", cs.mode);
+		m.put("extension", cs.extension);
+		m.put("hasPayload", cs.lastPayload.length > 0);
+		m.put("updatedAt", cs.updatedAt);
+		return m;
 	}
 
 	public void broadcastBinary(String topic, String varName, byte[] payload) {
@@ -249,8 +335,10 @@ public class StreamerStateService {
 	private void closeAllSessions(CopyOnWriteArrayList<WebSocketSession> list) {
 		for (WebSocketSession s : list) {
 			try {
-				if (s.isOpen()) {
-					s.close();
+				synchronized (s) {
+					if (s.isOpen()) {
+						s.close(new CloseStatus(1000, "Stream channel closed"));
+					}
 				}
 			} catch (Exception ignored) {
 			}

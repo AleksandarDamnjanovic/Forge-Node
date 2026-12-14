@@ -2,14 +2,32 @@ package com.aleksandar_damnjanovic.forge_node_delegate;
 
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URI;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
+import java.util.Base64;
+import java.util.Locale;
+
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 
 public class DelegateApiClient {
 
@@ -26,6 +44,109 @@ public class DelegateApiClient {
         }
     }
 
+    public static final class StreamFetchResult {
+        public final int statusCode;
+        public final boolean pending;
+        public final byte[] bytes;
+        public final String contentType;
+        public final long updatedAt;
+        public final String mode;
+        public final String extension;
+
+        public StreamFetchResult(int statusCode, boolean pending, byte[] bytes, String contentType, long updatedAt, String mode, String extension) {
+            this.statusCode = statusCode;
+            this.pending = pending;
+            this.bytes = bytes;
+            this.contentType = contentType;
+            this.updatedAt = updatedAt;
+            this.mode = mode;
+            this.extension = extension;
+        }
+    }
+
+    public interface StreamFeedListener {
+        void onConnected();
+        void onBinaryMessage(byte[] data);
+        void onTextMessage(String text);
+        void onClosed(int code, String reason);
+        void onError(String message);
+    }
+
+    public static final class StreamFeedHandle {
+        private volatile boolean stopped = false;
+        private volatile Socket socket;
+        private final Object writeLock = new Object();
+        private volatile OutputStream out;
+
+        public boolean isStopped() {
+            return stopped;
+        }
+
+        void attach(Socket s, OutputStream os) {
+            this.socket = s;
+            this.out = os;
+            if (stopped && s != null) {
+                try { s.close(); } catch (Exception ignored) {}
+            }
+        }
+
+        void sendControlFrame(int opcode, byte[] payload) {
+            synchronized (writeLock) {
+                OutputStream os = out;
+                if (os == null || stopped) return;
+                try {
+                    byte[] body = payload == null ? new byte[0] : payload;
+                    if (body.length > 125) return;
+                    byte[] mask = new byte[4];
+                    WS_RANDOM.nextBytes(mask);
+                    byte[] frame = new byte[6 + body.length];
+                    frame[0] = (byte) (0x80 | (opcode & 0x0F));
+                    frame[1] = (byte) (0x80 | body.length);
+                    System.arraycopy(mask, 0, frame, 2, 4);
+                    for (int i = 0; i < body.length; i++) {
+                        frame[6 + i] = (byte) (body[i] ^ mask[i & 3]);
+                    }
+                    os.write(frame);
+                    os.flush();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        public void close() {
+            stopped = true;
+            sendControlFrame(0x8, new byte[]{0x03, (byte) 0xE8});
+            Socket s = socket;
+            socket = null;
+            out = null;
+            if (s != null) {
+                try { s.close(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private static final SecureRandom WS_RANDOM = new SecureRandom();
+    private static final int MAX_WS_MESSAGE_BYTES = 32 * 1024 * 1024;
+
+    private static final SSLSocketFactory TRUST_ALL_SOCKET_FACTORY = createTrustAllSocketFactory();
+
+    private static SSLSocketFactory createTrustAllSocketFactory() {
+        try {
+            TrustManager[] trustAll = new TrustManager[]{
+                    new X509TrustManager() {
+                        public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+                        public void checkClientTrusted(X509Certificate[] certs, String authType) {}
+                        public void checkServerTrusted(X509Certificate[] certs, String authType) {}
+                    }
+            };
+            SSLContext sc = SSLContext.getInstance("TLS");
+            sc.init(null, trustAll, new SecureRandom());
+            return sc.getSocketFactory();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public interface StreamListener {
         void onConnected();
         void onTelemetry(JSONObject values);
@@ -38,6 +159,9 @@ public class DelegateApiClient {
 
     public static String normalizeBaseUrl(String raw) {
         String s = raw == null ? "" : raw.trim();
+        if (s.isEmpty()) {
+            return "";
+        }
         if (!s.startsWith("http://") && !s.startsWith("https://")) {
             s = "http://" + s;
         }
@@ -45,6 +169,105 @@ public class DelegateApiClient {
             s = s.substring(0, s.length() - 1);
         }
         return s;
+    }
+
+    public static String normalizeStreamerUrl(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        if (s.isEmpty()) {
+            return "";
+        }
+        if (!s.startsWith("http://") && !s.startsWith("https://")) {
+            s = "https://" + s;
+        }
+        while (s.endsWith("/")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        return s;
+    }
+
+    public static String extractHost(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            return "";
+        }
+        try {
+            String s = rawUrl.trim();
+            if (!s.startsWith("http://") && !s.startsWith("https://")) {
+                s = "http://" + s;
+            }
+            String host = new URI(s).getHost();
+            return host == null ? "" : host.trim();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    public static boolean isInternalOrLoopbackHost(String host) {
+        if (host == null) return false;
+        String h = host.trim().toLowerCase(java.util.Locale.ROOT);
+        return h.equals("localhost")
+                || h.equals("127.0.0.1")
+                || h.equals("::1")
+                || h.equals("fn-streamer")
+                || h.equals("forge-node");
+    }
+
+    public static String replaceHostInUrl(String rawUrl, String newHost) {
+        if (rawUrl == null || rawUrl.trim().isEmpty() || newHost == null || newHost.trim().isEmpty()) {
+            return rawUrl == null ? "" : rawUrl.trim();
+        }
+        try {
+            String s = rawUrl.trim();
+            URI u = new URI(s);
+            if (u.getScheme() == null) {
+                return s;
+            }
+            URI rebuilt = new URI(u.getScheme(), u.getUserInfo(), newHost.trim(), u.getPort(), u.getPath(), u.getQuery(), u.getFragment());
+            String out = rebuilt.toString();
+            while (out.endsWith("/")) {
+                out = out.substring(0, out.length() - 1);
+            }
+            return out;
+        } catch (Exception ignored) {
+            return rawUrl.trim();
+        }
+    }
+
+    public static String replaceHostIfMatching(String targetUrl, String oldHost, String newHost) {
+        if (targetUrl == null || targetUrl.trim().isEmpty()
+                || oldHost == null || oldHost.trim().isEmpty()
+                || newHost == null || newHost.trim().isEmpty()
+                || oldHost.equalsIgnoreCase(newHost)) {
+            return targetUrl == null ? "" : targetUrl.trim();
+        }
+        String currentHost = extractHost(targetUrl);
+        if (oldHost.equalsIgnoreCase(currentHost)) {
+            return replaceHostInUrl(targetUrl, newHost);
+        }
+        return targetUrl.trim();
+    }
+
+    public static String resolveReachableStreamerUrl(String candidateStreamerUrl, String serverUrl) {
+        String cleanCandidate = normalizeStreamerUrl(candidateStreamerUrl);
+        if (cleanCandidate.isEmpty()) {
+            return "";
+        }
+        String candHost = extractHost(cleanCandidate);
+        String srvHost = extractHost(normalizeBaseUrl(serverUrl));
+        if (isInternalOrLoopbackHost(candHost) && !srvHost.isEmpty() && !isInternalOrLoopbackHost(srvHost)) {
+            return replaceHostInUrl(cleanCandidate, srvHost);
+        }
+        return cleanCandidate;
+    }
+
+    private HttpURLConnection openConnection(String urlStr) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        if (conn instanceof HttpsURLConnection https) {
+            if (TRUST_ALL_SOCKET_FACTORY != null) {
+                https.setSSLSocketFactory(TRUST_ALL_SOCKET_FACTORY);
+            }
+            https.setHostnameVerifier((hostname, session) -> true);
+        }
+        return conn;
     }
 
     public JSONObject login(String baseUrl, String username, String password) throws Exception {
@@ -95,8 +318,7 @@ public class DelegateApiClient {
                 HttpURLConnection conn = null;
                 try {
                     String encodedToken = URLEncoder.encode(token, "UTF-8");
-                    URL url = new URL(cleanBase + "/api/delegate/stream?token=" + encodedToken);
-                    conn = (HttpURLConnection) url.openConnection();
+                    conn = openConnection(cleanBase + "/api/delegate/stream?token=" + encodedToken);
                     conn.setRequestMethod("GET");
                     conn.setConnectTimeout(8000);
                     conn.setReadTimeout(0);
@@ -181,8 +403,347 @@ public class DelegateApiClient {
         }
     }
 
+    public JSONObject getStreamChannelInfo(String streamerUrl, String topic, String varName, String delegateUser, String delegatePass) throws Exception {
+        String base = normalizeStreamerUrl(streamerUrl);
+        String cleanTopic = URLEncoder.encode(topic == null ? "" : topic.trim(), "UTF-8").replace("+", "%20");
+        String cleanVar = URLEncoder.encode(varName == null ? "" : varName.trim().replaceFirst("^\\$", ""), "UTF-8").replace("+", "%20");
+        HttpURLConnection conn = openConnection(base + "/stream/info/" + cleanTopic + "/" + cleanVar);
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(6000);
+        conn.setReadTimeout(8000);
+        conn.setRequestProperty("X-Delegate-User", delegateUser == null ? "" : delegateUser);
+        conn.setRequestProperty("X-Delegate-Pass", delegatePass == null ? "" : delegatePass);
+        return readResponse(conn);
+    }
+
+    public StreamFetchResult fetchStreamOnce(
+            String streamerUrl,
+            String topic,
+            String varName,
+            String delegateUser,
+            String delegatePass,
+            Long sinceUpdatedAt
+    ) throws Exception {
+        String base = normalizeStreamerUrl(streamerUrl);
+        String cleanTopic = URLEncoder.encode(topic == null ? "" : topic.trim(), "UTF-8").replace("+", "%20");
+        String cleanVar = URLEncoder.encode(varName == null ? "" : varName.trim().replaceFirst("^\\$", ""), "UTF-8").replace("+", "%20");
+        String url = base + "/stream/" + cleanTopic + "/" + cleanVar;
+        if (sinceUpdatedAt != null) {
+            url += "?since=" + sinceUpdatedAt;
+        }
+        HttpURLConnection conn = openConnection(url);
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(6000);
+        conn.setReadTimeout(15000);
+        conn.setRequestProperty("X-Delegate-User", delegateUser == null ? "" : delegateUser);
+        conn.setRequestProperty("X-Delegate-Pass", delegatePass == null ? "" : delegatePass);
+        try {
+            int code = conn.getResponseCode();
+            if (code == 202) {
+                return new StreamFetchResult(code, true, null, "application/json", sinceUpdatedAt != null ? sinceUpdatedAt : 0L, "", "");
+            }
+            if (code >= 200 && code < 300) {
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                try (InputStream is = conn.getInputStream()) {
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        baos.write(buf, 0, n);
+                    }
+                }
+                long updatedAt = 0L;
+                String rawUpdated = conn.getHeaderField("X-Stream-Updated-At");
+                if (rawUpdated != null && !rawUpdated.trim().isEmpty()) {
+                    try { updatedAt = Long.parseLong(rawUpdated.trim()); } catch (NumberFormatException ignored) {}
+                }
+                String mode = conn.getHeaderField("X-Stream-Mode");
+                String ext = conn.getHeaderField("X-Stream-Extension");
+                return new StreamFetchResult(
+                        code,
+                        false,
+                        baos.toByteArray(),
+                        conn.getContentType(),
+                        updatedAt,
+                        mode == null ? "" : mode,
+                        ext == null ? "" : ext
+                );
+            }
+            InputStream errStream = conn.getErrorStream();
+            StringBuilder sb = new StringBuilder();
+            if (errStream != null) {
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(errStream, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) sb.append(line);
+                }
+            }
+            String err = "Stream request failed (HTTP " + code + ")";
+            if (sb.length() > 0) {
+                try {
+                    err = new JSONObject(sb.toString()).optString("error", err);
+                } catch (Exception ignored) {
+                }
+            }
+            throw new ApiHttpException(code, err);
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    public StreamFeedHandle connectStreamFeed(
+            String streamerUrl,
+            String topic,
+            String varName,
+            String delegateUser,
+            String delegatePass,
+            StreamFeedListener listener
+    ) {
+        final StreamFeedHandle handle = new StreamFeedHandle();
+        Thread t = new Thread(() -> runStreamFeedLoop(
+                handle, streamerUrl, topic, varName, delegateUser, delegatePass, listener
+        ), "fn-stream-feed");
+        t.setDaemon(true);
+        t.start();
+        return handle;
+    }
+
+    private void runStreamFeedLoop(
+            StreamFeedHandle handle,
+            String streamerUrl,
+            String topic,
+            String varName,
+            String delegateUser,
+            String delegatePass,
+            StreamFeedListener listener
+    ) {
+        Socket socket = null;
+        try {
+            String base = normalizeStreamerUrl(streamerUrl);
+            URI uri = new URI(base);
+            boolean useTls = "https".equalsIgnoreCase(uri.getScheme()) || "wss".equalsIgnoreCase(uri.getScheme());
+            String host = uri.getHost();
+            if (host == null || host.trim().isEmpty()) {
+                throw new Exception("Invalid streamer URL: " + streamerUrl);
+            }
+            int port = uri.getPort();
+            if (port <= 0) {
+                port = useTls ? 443 : 80;
+            }
+            String basePath = uri.getRawPath();
+            if (basePath == null || "/".equals(basePath)) {
+                basePath = "";
+            } else if (basePath.endsWith("/")) {
+                basePath = basePath.substring(0, basePath.length() - 1);
+            }
+
+            String cleanTopic = URLEncoder.encode(topic == null ? "" : topic.trim(), "UTF-8").replace("+", "%20");
+            String cleanVar = URLEncoder.encode(varName == null ? "" : varName.trim().replaceFirst("^\\$", ""), "UTF-8").replace("+", "%20");
+            String qUser = URLEncoder.encode(delegateUser == null ? "" : delegateUser, "UTF-8");
+            String qPass = URLEncoder.encode(delegatePass == null ? "" : delegatePass, "UTF-8");
+            String fullPath = basePath + "/ws/feed/" + cleanTopic + "/" + cleanVar + "?user=" + qUser + "&pass=" + qPass;
+
+            Socket rawSocket = new Socket();
+            rawSocket.connect(new InetSocketAddress(host, port), 8000);
+            rawSocket.setSoTimeout(10000);
+            if (useTls && TRUST_ALL_SOCKET_FACTORY != null) {
+                SSLSocket sslSocket = (SSLSocket) TRUST_ALL_SOCKET_FACTORY.createSocket(rawSocket, host, port, true);
+                sslSocket.startHandshake();
+                socket = sslSocket;
+            } else {
+                socket = rawSocket;
+            }
+
+            BufferedInputStream in = new BufferedInputStream(socket.getInputStream(), 65536);
+            OutputStream out = socket.getOutputStream();
+            handle.attach(socket, out);
+            if (handle.isStopped()) {
+                return;
+            }
+
+            byte[] keyBytes = new byte[16];
+            WS_RANDOM.nextBytes(keyBytes);
+            String wsKey = Base64.getEncoder().encodeToString(keyBytes);
+            String hostHeader = ((useTls && port == 443) || (!useTls && port == 80)) ? host : (host + ":" + port);
+
+            StringBuilder req = new StringBuilder();
+            req.append("GET ").append(fullPath).append(" HTTP/1.1\r\n");
+            req.append("Host: ").append(hostHeader).append("\r\n");
+            req.append("Upgrade: websocket\r\n");
+            req.append("Connection: Upgrade\r\n");
+            req.append("Sec-WebSocket-Key: ").append(wsKey).append("\r\n");
+            req.append("Sec-WebSocket-Version: 13\r\n\r\n");
+            out.write(req.toString().getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+
+            String httpHeader = readHttpHeaderBlock(in);
+            String[] headerLines = httpHeader.split("\r\n");
+            String statusLine = headerLines.length > 0 ? headerLines[0] : "";
+            if (!statusLine.contains(" 101 ")) {
+                throw new Exception("WebSocket upgrade failed: " + statusLine);
+            }
+
+            String expectedAccept = computeWsAccept(wsKey);
+            String actualAccept = "";
+            for (int i = 1; i < headerLines.length; i++) {
+                int colon = headerLines[i].indexOf(':');
+                if (colon > 0 && "sec-websocket-accept".equalsIgnoreCase(headerLines[i].substring(0, colon).trim())) {
+                    actualAccept = headerLines[i].substring(colon + 1).trim();
+                    break;
+                }
+            }
+            if (!expectedAccept.equals(actualAccept)) {
+                throw new Exception("Invalid Sec-WebSocket-Accept from streamer");
+            }
+
+            socket.setSoTimeout(0);
+            listener.onConnected();
+
+            ByteArrayOutputStream fragBuf = new ByteArrayOutputStream();
+            int fragOpcode = -1;
+
+            while (!handle.isStopped()) {
+                int b0 = in.read();
+                if (b0 < 0) {
+                    if (!handle.isStopped()) {
+                        listener.onClosed(1006, "Connection ended");
+                    }
+                    return;
+                }
+                int b1 = in.read();
+                if (b1 < 0) {
+                    if (!handle.isStopped()) {
+                        listener.onClosed(1006, "Connection ended");
+                    }
+                    return;
+                }
+
+                boolean fin = (b0 & 0x80) != 0;
+                int opcode = b0 & 0x0F;
+                boolean masked = (b1 & 0x80) != 0;
+                long len = b1 & 0x7F;
+                if (len == 126) {
+                    byte[] ext = readExact(in, 2);
+                    len = ((ext[0] & 0xFF) << 8) | (ext[1] & 0xFF);
+                } else if (len == 127) {
+                    byte[] ext = readExact(in, 8);
+                    len = 0;
+                    for (int i = 0; i < 8; i++) {
+                        len = (len << 8) | (ext[i] & 0xFFL);
+                    }
+                }
+                if (len < 0 || len > MAX_WS_MESSAGE_BYTES) {
+                    throw new Exception("WebSocket frame too large: " + len + " bytes");
+                }
+                byte[] maskKey = masked ? readExact(in, 4) : null;
+                byte[] payload = readExact(in, (int) len);
+                if (masked && maskKey != null) {
+                    for (int i = 0; i < payload.length; i++) {
+                        payload[i] = (byte) (payload[i] ^ maskKey[i & 3]);
+                    }
+                }
+
+                if (opcode == 0x8) { // CLOSE
+                    int closeCode = 1000;
+                    String reason = "";
+                    if (payload.length >= 2) {
+                        closeCode = ((payload[0] & 0xFF) << 8) | (payload[1] & 0xFF);
+                        if (payload.length > 2) {
+                            reason = new String(payload, 2, payload.length - 2, StandardCharsets.UTF_8);
+                        }
+                    }
+                    if (!handle.isStopped()) {
+                        listener.onClosed(closeCode, reason);
+                    }
+                    return;
+                }
+                if (opcode == 0x9) { // PING
+                    handle.sendControlFrame(0xA, payload);
+                    continue;
+                }
+                if (opcode == 0xA) { // PONG
+                    continue;
+                }
+
+                if (opcode == 0x1 || opcode == 0x2) {
+                    fragBuf.reset();
+                    fragOpcode = opcode;
+                } else if (opcode != 0x0 || fragOpcode == -1) {
+                    continue;
+                }
+
+                if (fragBuf.size() + payload.length > MAX_WS_MESSAGE_BYTES) {
+                    throw new Exception("Fragmented WebSocket message exceeded 32 MB");
+                }
+                fragBuf.write(payload);
+
+                if (fin) {
+                    byte[] complete = fragBuf.toByteArray();
+                    int completedOpcode = fragOpcode;
+                    fragBuf.reset();
+                    fragOpcode = -1;
+                    if (completedOpcode == 0x2) {
+                        listener.onBinaryMessage(complete);
+                    } else if (completedOpcode == 0x1) {
+                        listener.onTextMessage(new String(complete, StandardCharsets.UTF_8));
+                    }
+                }
+            }
+        } catch (Exception e) {
+            if (!handle.isStopped()) {
+                listener.onError(e.getMessage() != null ? e.getMessage() : "WebSocket feed error");
+            }
+        } finally {
+            handle.close();
+            if (socket != null) {
+                try { socket.close(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private static String readHttpHeaderBlock(InputStream in) throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        int matched = 0;
+        while (baos.size() < 16384) {
+            int b = in.read();
+            if (b < 0) {
+                throw new EOFException("Unexpected EOF during WebSocket handshake");
+            }
+            baos.write(b);
+            if ((matched == 0 && b == '\r')
+                    || (matched == 1 && b == '\n')
+                    || (matched == 2 && b == '\r')
+                    || (matched == 3 && b == '\n')) {
+                matched++;
+                if (matched == 4) {
+                    return new String(baos.toByteArray(), StandardCharsets.ISO_8859_1);
+                }
+            } else {
+                matched = (b == '\r') ? 1 : 0;
+            }
+        }
+        throw new Exception("WebSocket HTTP handshake headers too large");
+    }
+
+    private static byte[] readExact(InputStream in, int length) throws Exception {
+        byte[] buf = new byte[length];
+        int offset = 0;
+        while (offset < length) {
+            int read = in.read(buf, offset, length - offset);
+            if (read < 0) {
+                throw new EOFException("Unexpected EOF reading WebSocket frame");
+            }
+            offset += read;
+        }
+        return buf;
+    }
+
+    private static String computeWsAccept(String wsKey) throws Exception {
+        MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
+        byte[] digest = sha1.digest((wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes(StandardCharsets.US_ASCII));
+        return Base64.getEncoder().encodeToString(digest);
+    }
+
     private JSONObject getJson(String urlStr, String token) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        HttpURLConnection conn = openConnection(urlStr);
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(10000);
@@ -193,7 +754,7 @@ public class DelegateApiClient {
     }
 
     private JSONObject postJson(String urlStr, String token, JSONObject body) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        HttpURLConnection conn = openConnection(urlStr);
         conn.setRequestMethod("POST");
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(10000);

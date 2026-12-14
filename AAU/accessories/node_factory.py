@@ -576,7 +576,17 @@ class nodeFactory:
 
         allowedReading = None
         if delegateNode is not None:
-            allowedReading = {str(item).strip() for item in delegateNode.getDelegateReading()}
+            allowedReading = set()
+            for rItem in delegateNode.getDelegateReading():
+                rText = str(rItem).strip()
+                arrMatch = re.match(r"^array\s*\[([^\]]*)\]\s*$", rText)
+                if arrMatch:
+                    for member in arrMatch.group(1).split(","):
+                        mClean = member.strip()
+                        if mClean:
+                            allowedReading.add(mClean)
+                elif rText:
+                    allowedReading.add(rText)
             for wItem in delegateNode.getDelegateWriting():
                 for wRef in self._iterWritingRefs(wItem):
                     if wRef.startswith("$"):

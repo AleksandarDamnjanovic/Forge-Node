@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Left chain link half -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M10,7 H7 C4.24,7 2,9.24 2,12 C2,14.76 4.24,17 7,17 H10 V15 H7 C5.34,15 4,13.66 4,12 C4,10.34 5.34,9 7,9 H10 V7 Z" />
+    <!-- Right chain link half -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14,7 H17 C19.76,7 22,9.24 22,12 C22,14.76 19.76,17 17,17 H14 V15 H17 C18.66,15 20,13.66 20,12 C20,10.34 18.66,9 17,9 H14 V7 Z" />
+    <!-- Diagonal break slash across the disconnected center -->
+    <path
+        android:pathData="M15,4 L9,20"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.1"
+        android:strokeLineCap="round" />
+</vector>

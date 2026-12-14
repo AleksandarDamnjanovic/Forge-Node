@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Forge Node — Spark Node Map</title>
   <link rel="icon" type="image/png" href="Forge Node Studio Icon.png" />
-  <link rel="stylesheet" href="styles.css?v=4" />
+  <link rel="stylesheet" href="styles.css?v=6" />
   <script src="/theme.js"></script>
   <style>
     body {
@@ -153,17 +153,29 @@
       position: absolute;
       bottom: 14px;
       left: 14px;
-      background: rgba(13, 17, 23, 0.88);
+      background: rgba(13, 17, 23, 0.9);
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 10px 14px;
       display: flex;
-      gap: 14px;
+      align-items: center;
+      gap: 12px;
       flex-wrap: wrap;
       font-size: 11px;
       color: var(--text-muted);
       backdrop-filter: blur(6px);
       z-index: 10;
+    }
+    .legend-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .legend-sep {
+      width: 1px;
+      height: 16px;
+      background: rgba(255, 255, 255, 0.14);
     }
     .legend-item {
       display: inline-flex;
@@ -174,6 +186,21 @@
       width: 9px;
       height: 9px;
       border-radius: 50%;
+    }
+    .legend-module-swatch {
+      width: 14px;
+      height: 11px;
+      clip-path: polygon(3px 0, calc(100% - 3px) 0, 100% 3px, 100% calc(100% - 3px), calc(100% - 3px) 100%, 3px 100%, 0 calc(100% - 3px), 0 3px);
+      border: 1.5px solid currentColor;
+      box-sizing: border-box;
+    }
+    .legend-module-swatch.spark {
+      color: #f0883e;
+      background: rgba(240, 136, 62, 0.22);
+    }
+    .legend-module-swatch.external {
+      color: #58a6ff;
+      background: repeating-linear-gradient(-45deg, rgba(88, 166, 255, 0.22), rgba(88, 166, 255, 0.22) 2px, rgba(13, 17, 23, 0.85) 2px, rgba(13, 17, 23, 0.85) 4px);
     }
   </style>
 </head>
@@ -188,6 +215,10 @@
     </div>
 
     <div class="topbar-actions">
+      <a href="/index.html#streamerSegment" class="streamer-pill disconnected" id="mapStreamerPill" title="Live fn-streamer status">
+        <span class="streamer-pill-dot"></span>
+        <span id="mapStreamerLabel">🎥 Streamer: Disconnected</span>
+      </a>
       <a href="/script-editor/index.html" class="btn btn-secondary" style="text-decoration:none;">
         <span>📝</span> Back to Studio
       </a>
@@ -206,14 +237,23 @@
     <svg id="mapSvg" viewBox="0 0 1400 920" preserveAspectRatio="xMidYMid meet"></svg>
 
     <div class="map-legend">
-      <span class="legend-item"><span class="legend-dot" style="background:#f0883e;"></span>Spark Boundary</span>
-      <span class="legend-item"><span class="legend-dot" style="background:#3fb950;"></span>MASTER</span>
-      <span class="legend-item"><span class="legend-dot" style="background:#8b949e;"></span>SLAVE</span>
-      <span class="legend-item"><span class="legend-dot" style="background:#d29922;"></span>SHUNT</span>
-      <span class="legend-item"><span class="legend-dot" style="background:#58a6ff;"></span>BRIDGE</span>
-      <span class="legend-item"><span class="legend-dot" style="background:#a371f7;"></span>DELEGATE</span>
-      <span class="legend-item"><span class="legend-dot" style="background:#39c5cf;"></span>STREAM</span>
-      <span class="legend-item"><span class="legend-dot" style="background:#f85149;"></span>Remote Link</span>
+      <span class="legend-group">
+        <strong style="color:#e6edf3;font-size:10.5px;letter-spacing:0.5px;">MODULES:</strong>
+        <span class="legend-item"><span class="legend-module-swatch spark"></span>Spark Module</span>
+        <span class="legend-item"><span class="legend-module-swatch external"></span>External Module</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#f0883e;border-radius:2px;"></span>Spark Boundary</span>
+      </span>
+      <span class="legend-sep"></span>
+      <span class="legend-group">
+        <strong style="color:#e6edf3;font-size:10.5px;letter-spacing:0.5px;">NODES:</strong>
+        <span class="legend-item"><span class="legend-dot" style="background:#3fb950;"></span>MASTER</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#8b949e;"></span>SLAVE</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#d29922;"></span>SHUNT</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#58a6ff;"></span>BRIDGE</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#a371f7;"></span>DELEGATE</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#39c5cf;"></span>STREAM</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#f85149;"></span>Remote / Offline Link</span>
+      </span>
     </div>
   </main>
 
@@ -374,10 +414,10 @@
       for (const id of sparkFrame.localIds) {
         const ent = graphEntities.get(id);
         if (!ent) continue;
-        minX = Math.min(minX, ent.x - 82);
-        maxX = Math.max(maxX, ent.x + 82);
-        minY = Math.min(minY, ent.y - 38);
-        maxY = Math.max(maxY, ent.y + 38);
+        minX = Math.min(minX, ent.x - 112);
+        maxX = Math.max(maxX, ent.x + 112);
+        minY = Math.min(minY, ent.y - 46);
+        maxY = Math.max(maxY, ent.y + 46);
       }
       if (!isFinite(minX)) return;
       const padX = 28;
@@ -448,14 +488,12 @@
           const a = graphEntities.get(edge.fromId);
           const b = graphEntities.get(edge.toId);
           if (!a || !b) continue;
-          const mx = (a.x + b.x) / 2;
-          const my = (a.y + b.y) / 2 - (edge.curveOffset ?? 20);
-          const d = `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} Q ${mx.toFixed(2)} ${my.toFixed(2)} ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
-          edge.pathEl.setAttribute("d", d);
-          if (edge.glowPathEl) edge.glowPathEl.setAttribute("d", d);
+          const geom = computeEdgeGeometry(a, b, edge);
+          edge.pathEl.setAttribute("d", geom.d);
+          if (edge.glowPathEl) edge.glowPathEl.setAttribute("d", geom.d);
           if (edge.labelEl) {
-            edge.labelEl.setAttribute("x", mx.toFixed(2));
-            edge.labelEl.setAttribute("y", (my - 6).toFixed(2));
+            edge.labelEl.setAttribute("x", geom.lx.toFixed(2));
+            edge.labelEl.setAttribute("y", geom.ly.toFixed(2));
           }
         }
 
@@ -494,7 +532,20 @@
         auPort: auRes?.auPort || 10010,
         streamerConnected: streamerRes ? Boolean(streamerRes.connected) : false,
         streamerUrl: streamerRes?.streamerUrl || "",
+        attachedStreamIndices: Array.isArray(streamerRes?.attachedIndices) ? streamerRes.attachedIndices.map((x) => Number(x)) : [],
       };
+
+      const mapPill = document.getElementById("mapStreamerPill");
+      const mapLbl = document.getElementById("mapStreamerLabel");
+      if (mapPill && mapLbl) {
+        const streamNodesCount = nodes.filter((n) => n.type === "STREAM").length;
+        const attachedCount = sys.streamerConnected ? nodes.filter((n) => n.type === "STREAM" && sys.attachedStreamIndices.includes(Number(n.index))).length : 0;
+        mapPill.classList.toggle("connected", sys.streamerConnected);
+        mapPill.classList.toggle("disconnected", !sys.streamerConnected);
+        mapLbl.textContent = sys.streamerConnected
+          ? `🎥 Streamer: Connected (${attachedCount}/${streamNodesCount} live)`
+          : `🎥 Streamer: Disconnected (${streamNodesCount} offline)`;
+      }
 
       const inSpark = ["UI"];
       if (sys.aauLocal) inSpark.push("AAU");
@@ -531,6 +582,19 @@
       merge.appendChild(svgEl("feMergeNode", { in: "SourceGraphic" }));
       glow.appendChild(merge);
       defs.appendChild(glow);
+
+      // Architectural grid texture for Spark modules
+      const sparkModPat = svgEl("pattern", { id: "sparkModuleGrid", width: "12", height: "12", patternUnits: "userSpaceOnUse" });
+      sparkModPat.appendChild(svgEl("rect", { width: "12", height: "12", fill: "#0a1320" }));
+      sparkModPat.appendChild(svgEl("path", { d: "M 12 0 L 0 0 0 12", fill: "none", stroke: "rgba(240, 136, 62, 0.08)", "stroke-width": "0.8" }));
+      defs.appendChild(sparkModPat);
+
+      // Diagonal stripe texture for External / Remote modules
+      const extModPat = svgEl("pattern", { id: "extModuleHatch", width: "10", height: "10", patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
+      extModPat.appendChild(svgEl("rect", { width: "10", height: "10", fill: "#101620" }));
+      extModPat.appendChild(svgEl("line", { x1: "0", y1: "0", x2: "0", y2: "10", stroke: "rgba(139, 148, 158, 0.10)", "stroke-width": "3" }));
+      defs.appendChild(extModPat);
+
       svg.appendChild(defs);
 
       const frameLayer = svgEl("g", { id: "frameLayer" });
@@ -581,60 +645,72 @@
       frameLayer.appendChild(frameTitle);
       sparkFrame = { rectEl: frameRect, titleEl: frameTitle, localIds };
 
-      // Positions for UI, AAU, AU, MQTT
+      // Positions for UI, AAU, AU, MQTT (System Modules)
       const unitDefs = [
         {
           id: "unit-ui",
-          x: 700, y: 185,
+          x: 700, y: 172,
+          icon: "🖥",
           title: "UI",
           sub: "Dashboard & Studio",
-          tag: "IN SPARK",
+          tag: "SPARK MODULE",
+          statusText: "ACTIVE",
+          statusColor: "#3fb950",
           color: "#f0883e",
           ok: true,
           remote: false,
-          info: "Forge Node Web UI, Script Studio, and Delegate Gateway running inside Spark.",
+          info: "Core Forge Node Web UI, Script Studio, and Delegate Gateway module running inside Spark.",
         },
         {
           id: "unit-aau",
-          x: sys.aauLocal ? 540 : 270,
-          y: sys.aauLocal ? 305 : 220,
+          x: sys.aauLocal ? 540 : 265,
+          y: sys.aauLocal ? 306 : 215,
+          icon: "⚙",
           title: "AAU",
-          sub: sys.aauLocal ? (sys.aauRunning ? "Local · Running" : "Local · Stopped") : "Remote Host",
-          tag: sys.aauLocal ? "IN SPARK" : "REMOTE UNIT",
+          sub: sys.aauLocal ? "Automation Engine" : "Remote AAU Host",
+          tag: sys.aauLocal ? "SPARK MODULE" : "REMOTE MODULE",
+          statusText: sys.aauLocal ? (sys.aauRunning ? "RUNNING" : "STOPPED") : "REMOTE",
+          statusColor: sys.aauLocal ? (sys.aauRunning ? "#3fb950" : "#d29922") : ROLE_COLORS.REMOTE,
           color: sys.aauLocal ? (sys.aauRunning ? "#3fb950" : "#d29922") : ROLE_COLORS.REMOTE,
           ok: sys.aauRunning,
           remote: !sys.aauLocal,
           info: sys.aauLocal
-            ? `Auxiliary Automation Unit inside Spark (${sys.aauRunning ? "Running" : "Stopped"}).`
-            : "Auxiliary Automation Unit running as a Remote Unit outside Spark.",
+            ? `Auxiliary Automation Unit module inside Spark (${sys.aauRunning ? "Running" : "Stopped"}).`
+            : "Auxiliary Automation Unit module running externally outside Spark.",
         },
         {
           id: "unit-au",
-          x: sys.auLocal ? 860 : 1130,
-          y: sys.auLocal ? 305 : 220,
+          x: sys.auLocal ? 860 : 1135,
+          y: sys.auLocal ? 306 : 215,
+          icon: "🛡",
           title: "AU",
-          sub: sys.auLocal ? (sys.auRunning ? `Local :${sys.auPort}` : "Local · Stopped") : "Remote / Disabled",
-          tag: sys.auLocal ? "IN SPARK" : "REMOTE UNIT",
+          sub: sys.auLocal ? `TCP Port :${sys.auPort}` : "External / Disabled",
+          tag: sys.auLocal ? "SPARK MODULE" : "REMOTE MODULE",
+          statusText: sys.auLocal ? (sys.auRunning ? "SERVING" : "STOPPED") : "OFFLINE",
+          statusColor: sys.auLocal ? (sys.auRunning ? "#3fb950" : "#d29922") : ROLE_COLORS.REMOTE,
           color: sys.auLocal ? (sys.auRunning ? "#3fb950" : "#d29922") : ROLE_COLORS.REMOTE,
           ok: sys.auRunning,
           remote: !sys.auLocal,
           info: sys.auLocal
-            ? `Administrative Unit inside Spark (port ${sys.auPort}, ${sys.auRunning ? "Serving" : "Stopped"}).`
-            : "Administrative Unit operating externally or disabled outside Spark.",
+            ? `Administrative Unit module inside Spark (port ${sys.auPort}, ${sys.auRunning ? "Serving" : "Stopped"}).`
+            : "Administrative Unit module operating externally or disabled outside Spark.",
         },
         {
           id: "unit-mqtt",
           x: 700,
-          y: sys.mqttLocal ? 430 : 510,
+          y: sys.mqttLocal ? 442 : 520,
+          icon: "📡",
           title: "MQTT Broker",
-          sub: sys.mqttLocal ? (sys.mqttRunning ? "Local · Running" : "Local · Stopped") : `${sys.mqttIp}:${sys.mqttPort}`,
-          tag: sys.mqttLocal ? "IN SPARK" : "REMOTE UNIT",
+          sub: sys.mqttLocal ? "Mosquitto TLS" : `${sys.mqttIp}:${sys.mqttPort}`,
+          tag: sys.mqttLocal ? "SPARK MODULE" : "REMOTE MODULE",
+          statusText: sys.mqttLocal ? (sys.mqttRunning ? "RUNNING" : "STOPPED") : "REMOTE",
+          statusColor: sys.mqttLocal ? (sys.mqttRunning ? "#3fb950" : "#d29922") : ROLE_COLORS.REMOTE,
           color: sys.mqttLocal ? (sys.mqttRunning ? "#3fb950" : "#d29922") : ROLE_COLORS.REMOTE,
           ok: sys.mqttRunning,
           remote: !sys.mqttLocal,
           info: sys.mqttLocal
-            ? `Local Mosquitto TLS broker inside Spark (${sys.mqttRunning ? "Running" : "Stopped"}).`
-            : `Remote MQTT broker at ${sys.mqttIp}:${sys.mqttPort}.`,
+            ? `Local Mosquitto TLS broker module inside Spark (${sys.mqttRunning ? "Running" : "Stopped"}).`
+            : `Remote MQTT broker module at ${sys.mqttIp}:${sys.mqttPort}.`,
         },
       ];
 
@@ -642,17 +718,20 @@
       if (hasStreamNodes) {
         unitDefs.push({
           id: "unit-streamer",
-          x: 1130,
-          y: 440,
+          x: 1145,
+          y: 442,
+          icon: "🎬",
           title: "fn-streamer",
-          sub: sys.streamerConnected ? "Connected (TLS)" : "Disconnected",
-          tag: sys.streamerConnected ? "STREAM SERVER" : "STANDBY",
-          color: sys.streamerConnected ? "#39c5cf" : "#6e7681",
+          sub: "Media Stream Service",
+          tag: "EXTERNAL MODULE",
+          statusText: sys.streamerConnected ? "ONLINE" : "OFFLINE",
+          statusColor: sys.streamerConnected ? "#3fb950" : "#f85149",
+          color: sys.streamerConnected ? "#38bdf8" : "#8b949e",
           ok: sys.streamerConnected,
           remote: true,
           info: sys.streamerConnected
-            ? `External fn-streamer connected at ${sys.streamerUrl} (CA & broker certs synced).`
-            : "External UI/fn-streamer container (not yet connected).",
+            ? `External fn-streamer service module connected at ${sys.streamerUrl} (CA & broker certs synced).`
+            : "External fn-streamer service module (disconnected — stream nodes offline).",
         });
       }
 
@@ -661,15 +740,27 @@
         registerEntity(u.id, u.x, u.y, el);
       });
 
-      // Internal Spark & Remote Unit connections:
+      // Internal Spark & Remote Unit connections (orthogonal 90-degree module routing):
       // UI <-> AAU, UI <-> AU, AAU <-> MQTT, AU <-> MQTT
-      drawAnimatedEdge(edgesLayer, "unit-ui", "unit-aau", !sys.aauLocal ? ROLE_COLORS.REMOTE : "#f0883e", "edge-ui-aau", false, !sys.aauLocal, !sys.aauLocal ? "REMOTE AAU" : "UI ↔ AAU", 2.2, 16);
-      drawAnimatedEdge(edgesLayer, "unit-ui", "unit-au", !sys.auLocal ? ROLE_COLORS.REMOTE : "#f0883e", "edge-ui-au", false, !sys.auLocal, !sys.auLocal ? "REMOTE AU" : "UI ↔ AU", 2.2, 16);
-      drawAnimatedEdge(edgesLayer, "unit-aau", "unit-mqtt", (!sys.aauLocal || !sys.mqttLocal) ? ROLE_COLORS.REMOTE : "#3fb950", "edge-aau-mqtt", false, (!sys.aauLocal || !sys.mqttLocal), (!sys.aauLocal || !sys.mqttLocal) ? "REMOTE MQTT" : "AAU ↔ MQTT", 2.0, 18);
-      drawAnimatedEdge(edgesLayer, "unit-au", "unit-mqtt", (!sys.auLocal || !sys.mqttLocal) ? ROLE_COLORS.REMOTE : "#3fb950", "edge-au-mqtt", false, (!sys.auLocal || !sys.mqttLocal), (!sys.auLocal || !sys.mqttLocal) ? "REMOTE MQTT" : "AU ↔ MQTT", 2.0, 18);
+      drawAnimatedEdge(edgesLayer, "unit-ui", "unit-aau", !sys.aauLocal ? ROLE_COLORS.REMOTE : "#f0883e", "edge-ui-aau", false, !sys.aauLocal, !sys.aauLocal ? "REMOTE AAU" : "UI ↔ AAU", 2.2, 16, "ortho-hv");
+      drawAnimatedEdge(edgesLayer, "unit-ui", "unit-au", !sys.auLocal ? ROLE_COLORS.REMOTE : "#f0883e", "edge-ui-au", false, !sys.auLocal, !sys.auLocal ? "REMOTE AU" : "UI ↔ AU", 2.2, 16, "ortho-hv");
+      drawAnimatedEdge(edgesLayer, "unit-aau", "unit-mqtt", (!sys.aauLocal || !sys.mqttLocal) ? ROLE_COLORS.REMOTE : "#3fb950", "edge-aau-mqtt", false, (!sys.aauLocal || !sys.mqttLocal), (!sys.aauLocal || !sys.mqttLocal) ? "REMOTE MQTT" : "AAU ↔ MQTT", 2.0, 18, "ortho-vh");
+      drawAnimatedEdge(edgesLayer, "unit-au", "unit-mqtt", (!sys.auLocal || !sys.mqttLocal) ? ROLE_COLORS.REMOTE : "#3fb950", "edge-au-mqtt", false, (!sys.auLocal || !sys.mqttLocal), (!sys.auLocal || !sys.mqttLocal) ? "REMOTE MQTT" : "AU ↔ MQTT", 2.0, 18, "ortho-vh");
 
       if (hasStreamNodes) {
-        drawAnimatedEdge(edgesLayer, "unit-ui", "unit-streamer", "#39c5cf", "edge-ui-streamer", false, true, "TLS STREAMER", 2.4, 24);
+        drawAnimatedEdge(
+          edgesLayer,
+          "unit-ui",
+          "unit-streamer",
+          sys.streamerConnected ? "#3fb950" : "#f85149",
+          "edge-ui-streamer",
+          !sys.streamerConnected,
+          sys.streamerConnected,
+          sys.streamerConnected ? "TLS STREAMER ACTIVE" : "STREAMER DISCONNECTED",
+          2.4,
+          24,
+          sys.auLocal ? "ortho-hv" : "ortho-outer-right"
+        );
       }
 
       // Script nodes layout below MQTT
@@ -729,7 +820,7 @@
       nodes.forEach((n) => {
         const p = nodePos[n.index];
         if (!p) return;
-        const el = drawScriptNodeCard(nodesLayer, n);
+        const el = drawScriptNodeCard(nodesLayer, n, sys);
         registerEntity(`node-${n.index}`, p.x, p.y, el);
       });
 
@@ -789,13 +880,32 @@
         } else if (n.type === "DELEGATE") {
           drawAnimatedEdge(edgesLayer, nid, "unit-mqtt", color, `edge-n-${n.index}`, false, false, "", 2.5, 20);
           const refs = new Set();
+          const sgMap = new Map((n.meta?.syncGroups || []).map((sg) => [sg.name, sg.refs || []]));
+          const addRefTarget = (tok) => {
+            const s = String(tok || "").trim();
+            const m = s.match(/^\$([0-9]+)\$/);
+            if (m) {
+              refs.add(parseInt(m[1], 10));
+            } else if (sgMap.has(s)) {
+              sgMap.get(s).forEach((mr) => {
+                const mm = String(mr).match(/^\$([0-9]+)\$/);
+                if (mm) refs.add(parseInt(mm[1], 10));
+              });
+            }
+          };
           (n.delegateReading || []).forEach((r) => {
-            const m = String(r).match(/^\$([0-9]+)\$/);
-            if (m) refs.add(parseInt(m[1], 10));
+            if (r && typeof r === "object" && Array.isArray(r.refs)) {
+              r.refs.forEach(addRefTarget);
+            } else {
+              addRefTarget(r);
+            }
           });
           (n.delegateWriting || []).forEach((w) => {
-            const m = String(w.ref || "").match(/^\$([0-9]+)\$/);
-            if (m) refs.add(parseInt(m[1], 10));
+            if (Array.isArray(w?.refs)) {
+              w.refs.forEach(addRefTarget);
+            } else {
+              addRefTarget(w?.ref);
+            }
           });
           refs.forEach((tid) => {
             if (tid !== n.index && graphEntities.has(`node-${tid}`)) {
@@ -804,7 +914,19 @@
           });
         } else if (n.type === "STREAM") {
           const stTarget = graphEntities.has("unit-streamer") ? "unit-streamer" : "unit-ui";
-          drawAnimatedEdge(edgesLayer, nid, stTarget, color, `edge-st-${n.index}`, false, false, "", 2.4, 20);
+          const streamLive = sys.streamerConnected && sys.attachedStreamIndices.includes(Number(n.index));
+          drawAnimatedEdge(
+            edgesLayer,
+            nid,
+            stTarget,
+            streamLive ? "#3fb950" : "#f85149",
+            `edge-st-${n.index}`,
+            !streamLive,
+            streamLive,
+            streamLive ? "STREAM LIVE" : "OFFLINE",
+            2.4,
+            20
+          );
         } else if ((n.type === "BRIDGE" || n.type === "SLAVE") && n.meta?.master != null) {
           const pid = `node-${n.meta.master}`;
           if (graphEntities.has(pid)) {
@@ -826,14 +948,44 @@
       startPhysicsLoop();
     }
 
-    function drawAnimatedEdge(layer, fromId, toId, color, id, dashed, isRemoteSpecial, labelText, durSec, curveOffset = 20) {
+    function computeEdgeGeometry(a, b, edge) {
+      const mode = edge.routeMode || "curve";
+      if (mode === "ortho-hv") {
+        // Horizontal from A to B.x, then 90-degree vertical turn to B
+        const d = `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} L ${b.x.toFixed(2)} ${a.y.toFixed(2)} L ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
+        const lx = Math.abs(b.x - a.x) > 280 ? (a.x + (b.x - a.x) * 0.65) : b.x;
+        const ly = a.y - 10;
+        return { d, lx, ly };
+      }
+      if (mode === "ortho-vh") {
+        // Vertical from A to B.y, then 90-degree horizontal turn to B
+        const d = `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} L ${a.x.toFixed(2)} ${b.y.toFixed(2)} L ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
+        const lx = a.x;
+        const ly = b.y + 16;
+        return { d, lx, ly };
+      }
+      if (mode === "ortho-outer-right") {
+        // Detour right of remote AU with crisp 90-degree turns
+        const outerX = Math.max(a.x, b.x) + 145;
+        const d = `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} L ${outerX.toFixed(2)} ${a.y.toFixed(2)} L ${outerX.toFixed(2)} ${b.y.toFixed(2)} L ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
+        const lx = outerX;
+        const ly = (a.y + b.y) / 2 - 8;
+        return { d, lx, ly };
+      }
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2 - (edge.curveOffset ?? 20);
+      const d = `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} Q ${mx.toFixed(2)} ${my.toFixed(2)} ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
+      return { d, lx: mx, ly: my - 6 };
+    }
+
+    function drawAnimatedEdge(layer, fromId, toId, color, id, dashed, isRemoteSpecial, labelText, durSec, curveOffset = 20, routeMode = "curve") {
       const a = graphEntities.get(fromId);
       const b = graphEntities.get(toId);
       if (!a || !b) return;
 
-      const mx = (a.x + b.x) / 2;
-      const my = (a.y + b.y) / 2 - curveOffset;
-      const d = `M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`;
+      const edgeSpec = { curveOffset, routeMode };
+      const geom = computeEdgeGeometry(a, b, edgeSpec);
+      const d = geom.d;
 
       let glowPathEl = null;
       if (isRemoteSpecial) {
@@ -861,8 +1013,8 @@
       let labelEl = null;
       if (labelText) {
         labelEl = svgEl("text", {
-          x: mx,
-          y: my - 6,
+          x: geom.lx,
+          y: geom.ly,
           "text-anchor": "middle",
           fill: color,
           "font-size": isRemoteSpecial ? "9.5" : "8.5",
@@ -886,46 +1038,143 @@
         layer.appendChild(dot);
       }
 
-      graphEdges.push({ id, fromId, toId, pathEl, glowPathEl, labelEl, dashed, isRemoteSpecial, curveOffset });
+      graphEdges.push({ id, fromId, toId, pathEl, glowPathEl, labelEl, dashed, isRemoteSpecial, curveOffset, routeMode });
+    }
+
+    function chamferPoints(halfW, halfH, cut) {
+      return [
+        `${-halfW + cut},${-halfH}`,
+        `${halfW - cut},${-halfH}`,
+        `${halfW},${-halfH + cut}`,
+        `${halfW},${halfH - cut}`,
+        `${halfW - cut},${halfH}`,
+        `${-halfW + cut},${halfH}`,
+        `${-halfW},${halfH - cut}`,
+        `${-halfW},${-halfH + cut}`,
+      ].join(" ");
     }
 
     function drawSystemUnitCard(layer, u) {
       const g = svgEl("g", { class: "node-card-svg" });
-      const w = 152;
-      const h = 64;
+      const w = 208;
+      const h = 84;
+      const hw = w / 2;
+      const hh = h / 2;
+      const cut = 11;
+      const statusCol = u.statusColor || u.color;
+
+      // External modules get an outer dashed perimeter halo to reinforce "outside Spark"
+      if (u.remote) {
+        g.appendChild(svgEl("polygon", {
+          points: chamferPoints(hw + 5, hh + 5, cut + 2),
+          fill: "none",
+          stroke: u.ok ? u.color : "#f85149",
+          "stroke-width": "1.2",
+          "stroke-opacity": "0.55",
+          "stroke-dasharray": "5 4",
+        }));
+      }
+
+      // Port connector lugs on left & right chassis sides
       g.appendChild(svgEl("rect", {
-        x: -w / 2, y: -h / 2, width: w, height: h, rx: "12",
-        fill: u.remote ? "#161b22" : "#0e1520",
-        stroke: u.color,
-        "stroke-width": u.remote ? "2" : "1.8",
-        "stroke-dasharray": u.remote ? "6 3" : "none",
+        x: -hw - 4, y: -11, width: 4, height: 22, rx: "1",
+        fill: u.color, "fill-opacity": "0.75",
+      }));
+      g.appendChild(svgEl("rect", {
+        x: hw, y: -11, width: 4, height: 22, rx: "1",
+        fill: u.color, "fill-opacity": "0.75",
       }));
 
+      // Main chamfered octagonal module chassis
+      g.appendChild(svgEl("polygon", {
+        points: chamferPoints(hw, hh, cut),
+        fill: u.remote ? "url(#extModuleHatch)" : "url(#sparkModuleGrid)",
+        stroke: u.color,
+        "stroke-width": "2.2",
+      }));
+
+      // Inner structural chassis rim
+      g.appendChild(svgEl("polygon", {
+        points: chamferPoints(hw - 4, hh - 4, cut - 2),
+        fill: "none",
+        stroke: u.color,
+        "stroke-width": "0.8",
+        "stroke-opacity": "0.35",
+      }));
+
+      // Top module header bar (chamfered top cap)
+      const headerPts = [
+        `${-hw + cut},${-hh}`,
+        `${hw - cut},${-hh}`,
+        `${hw},${-hh + cut}`,
+        `${hw},${-hh + 24}`,
+        `${-hw},${-hh + 24}`,
+        `${-hw},${-hh + cut}`,
+      ].join(" ");
+      g.appendChild(svgEl("polygon", {
+        points: headerPts,
+        fill: u.color,
+        "fill-opacity": u.remote ? "0.18" : "0.22",
+      }));
+      g.appendChild(svgEl("line", {
+        x1: -hw, y1: -hh + 24, x2: hw, y2: -hh + 24,
+        stroke: u.color, "stroke-width": "1", "stroke-opacity": "0.45",
+      }));
+
+      // Module classification label (SPARK MODULE / EXTERNAL MODULE / REMOTE MODULE)
       const tag = svgEl("text", {
-        x: 0, y: -13,
-        "text-anchor": "middle",
+        x: -hw + 14, y: -hh + 15.5,
+        "text-anchor": "start",
         fill: u.color,
         "font-size": "9",
         "font-weight": "800",
         "font-family": "monospace",
+        "letter-spacing": "0.6",
       });
       tag.textContent = u.tag;
       g.appendChild(tag);
 
+      // Right-aligned live status LED + text inside module header
+      const statusTxt = String(u.statusText || (u.ok ? "ONLINE" : "OFFLINE"));
+      const stBadgeW = Math.max(54, statusTxt.length * 6.5 + 18);
+      g.appendChild(svgEl("rect", {
+        x: hw - stBadgeW - 10, y: -hh + 5, width: stBadgeW, height: 14, rx: "3",
+        fill: "rgba(13, 17, 23, 0.78)",
+        stroke: statusCol,
+        "stroke-width": "0.9",
+        "stroke-opacity": "0.75",
+      }));
+      g.appendChild(svgEl("circle", {
+        cx: hw - stBadgeW - 2, cy: -hh + 12, r: "2.8",
+        fill: statusCol,
+      }));
+      const stLabel = svgEl("text", {
+        x: hw - 14, y: -hh + 15,
+        "text-anchor": "end",
+        fill: statusCol,
+        "font-size": "8.5",
+        "font-weight": "800",
+        "font-family": "monospace",
+      });
+      stLabel.textContent = statusTxt;
+      g.appendChild(stLabel);
+
+      // Module title with service icon
       const title = svgEl("text", {
-        x: 0, y: 4,
+        x: 0, y: 6,
         "text-anchor": "middle",
         fill: "#f0f6fc",
-        "font-size": "13",
-        "font-weight": "700",
+        "font-size": "14",
+        "font-weight": "800",
       });
-      title.textContent = u.title;
+      title.textContent = u.icon ? `${u.icon} ${u.title}` : u.title;
       g.appendChild(title);
 
+      // Module subtitle
       const sub = svgEl("text", {
-        x: 0, y: 20,
+        x: 0, y: 24,
         "text-anchor": "middle",
-        fill: "#8b949e",
+        fill: "#9da7b3",
         "font-size": "10",
         "font-family": "monospace",
       });
@@ -935,8 +1184,12 @@
       g.addEventListener("mouseenter", (e) => {
         showTooltip(`
           <div class="hud-title">
-            <span>${esc(u.title)}</span>
+            <span>${esc(u.icon ? u.icon + " " + u.title : u.title)}</span>
             <span class="hud-badge" style="color:${u.color};border-color:${u.color};">${esc(u.tag)}</span>
+          </div>
+          <div class="hud-kv" style="margin-bottom:6px;">
+            <span class="hud-k">Kind:</span><span class="hud-v">${u.remote ? "External Infrastructure Module" : "Spark Core Module"}</span>
+            <span class="hud-k">State:</span><span class="hud-v" style="color:${statusCol};font-weight:700;">${esc(statusTxt)}</span>
           </div>
           <div style="font-size:12px;color:#c9d1d9;">${esc(u.info)}</div>
         `, e);
@@ -946,17 +1199,20 @@
       return g;
     }
 
-    function drawScriptNodeCard(layer, n) {
+    function drawScriptNodeCard(layer, n, sys = {}) {
       const g = svgEl("g", { class: "node-card-svg" });
-      const color = ROLE_COLORS[n.type] || "#58a6ff";
-      const w = 164;
-      const h = 72;
+      const isStream = n.type === "STREAM";
+      const streamLive = isStream && Boolean(sys.streamerConnected) && Array.isArray(sys.attachedStreamIndices) && sys.attachedStreamIndices.includes(Number(n.index));
+      const color = isStream ? (streamLive ? "#3fb950" : "#f85149") : (ROLE_COLORS[n.type] || "#58a6ff");
+      const w = 172;
+      const h = isStream ? 82 : 72;
 
       g.appendChild(svgEl("rect", {
         x: -w / 2, y: -h / 2, width: w, height: h, rx: "12",
         fill: "#11161f",
         stroke: color,
-        "stroke-width": "1.8",
+        "stroke-width": isStream ? "2.2" : "1.8",
+        "stroke-dasharray": isStream && !streamLive ? "5 4" : "none",
       }));
 
       g.appendChild(svgEl("rect", {
@@ -971,7 +1227,7 @@
         "font-weight": "800",
         "font-family": "monospace",
       });
-      typeTxt.textContent = n.type;
+      typeTxt.textContent = isStream ? "🎥 STREAM" : n.type;
       g.appendChild(typeTxt);
 
       const idTxt = svgEl("text", {
@@ -985,7 +1241,7 @@
       g.appendChild(idTxt);
 
       const nameTxt = svgEl("text", {
-        x: 0, y: 6,
+        x: 0, y: isStream ? 0 : 6,
         "text-anchor": "middle",
         fill: "#f0f6fc",
         "font-size": "12.5",
@@ -995,7 +1251,7 @@
       g.appendChild(nameTxt);
 
       const topicTxt = svgEl("text", {
-        x: 0, y: 23,
+        x: 0, y: isStream ? 16 : 23,
         "text-anchor": "middle",
         fill: "#8b949e",
         "font-size": "10.5",
@@ -1004,20 +1260,35 @@
       topicTxt.textContent = `topic: ${n.topic}`;
       g.appendChild(topicTxt);
 
+      if (isStream) {
+        const stTxt = svgEl("text", {
+          x: 0, y: 31,
+          "text-anchor": "middle",
+          fill: streamLive ? "#3fb950" : "#ff7b72",
+          "font-size": "9.5",
+          "font-weight": "800",
+          "font-family": "monospace",
+        });
+        stTxt.textContent = streamLive ? "● CONNECTED" : "○ DISCONNECTED";
+        g.appendChild(stTxt);
+      }
+
       g.addEventListener("mouseenter", (e) => {
-        showTooltip(buildNodeTooltipHtml(n), e);
+        showTooltip(buildNodeTooltipHtml(n, sys), e);
       });
       g.addEventListener("mouseleave", hideTooltip);
       layer.appendChild(g);
       return g;
     }
 
-    function buildNodeTooltipHtml(n) {
+    function buildNodeTooltipHtml(n, sys = {}) {
       const color = ROLE_COLORS[n.type] || "#58a6ff";
       let extra = "";
 
       if (n.type === "DELEGATE") {
-        const reads = (n.delegateReading || []).join(", ") || "none";
+        const reads = (n.delegateReading || [])
+          .map((r) => (r && typeof r === "object" ? `array ${r.ref}` : r))
+          .join(", ") || "none";
         const writes = (n.delegateWriting || []).map((w) => `${w.type} ${w.ref}`).join(", ") || "none";
         extra = `
           <div class="hud-section">
@@ -1028,8 +1299,10 @@
         `;
       } else if (n.type === "STREAM") {
         const ctrls = (n.meta?.streamControls || []).map((c) => `${c.varName} (${c.mode} ${c.extension})`).join(", ") || "none";
+        const streamLive = Boolean(sys.streamerConnected) && Array.isArray(sys.attachedStreamIndices) && sys.attachedStreamIndices.includes(Number(n.index));
         extra = `
           <div class="hud-section">
+            <div><strong>status:</strong> <span style="color:${streamLive ? "#3fb950" : "#ff7b72"};font-weight:700;">${streamLive ? "CONNECTED to fn-streamer" : "DISCONNECTED"}</span></div>
             <div><strong>stream user:</strong> ${esc(n.meta?.streamUser || "(unset)")}</div>
             <div><strong>controls:</strong> <code>${esc(ctrls)}</code></div>
           </div>
@@ -1062,6 +1335,7 @@
 
     document.getElementById("btnRefreshMap").addEventListener("click", fetchStateAndRender);
     fetchStateAndRender();
+    window.addEventListener("pageshow", fetchStateAndRender);
     setInterval(fetchStateAndRender, 4000);
   </script>
 </body>

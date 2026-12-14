@@ -26,12 +26,21 @@ public class DelegateSession {
     private static final String OVERRIDE_PREFIX = "override|";
 
     public static final class DelegateProfile {
+        public static final String TYPE_DELEGATE = "delegate";
+        public static final String TYPE_STREAM = "stream";
+
         public String id;
+        public String profileType;
         public String serverUrl;
+        public String streamerUrl;
         public String delegateTopicOrName;
         public int delegateIndex;
         public String delegateName;
         public String delegateTopic;
+        public String streamTopic;
+        public String streamVarName;
+        public String streamMode;
+        public String streamExtension;
         public String username;
         public String password;
         public String token;
@@ -40,11 +49,17 @@ public class DelegateSession {
 
         public DelegateProfile() {
             this.id = UUID.randomUUID().toString();
+            this.profileType = TYPE_DELEGATE;
             this.serverUrl = "";
+            this.streamerUrl = "";
             this.delegateTopicOrName = "";
             this.delegateIndex = 0;
             this.delegateName = "";
             this.delegateTopic = "";
+            this.streamTopic = "";
+            this.streamVarName = "";
+            this.streamMode = "once";
+            this.streamExtension = ".jpg";
             this.username = "";
             this.password = "";
             this.token = "";
@@ -52,7 +67,21 @@ public class DelegateSession {
             this.iconKey = DelegateIcons.DEFAULT_KEY;
         }
 
+        public boolean isStreamProfile() {
+            return TYPE_STREAM.equalsIgnoreCase(profileType);
+        }
+
         public String getDisplayTitle() {
+            if (isStreamProfile()) {
+                if (delegateName != null && !delegateName.trim().isEmpty()) {
+                    return delegateName.trim();
+                }
+                if (streamTopic != null && !streamTopic.trim().isEmpty()) {
+                    String vn = streamVarName == null ? "" : streamVarName.trim();
+                    return vn.isEmpty() ? streamTopic.trim() : (streamTopic.trim() + " / " + vn);
+                }
+                return "Stream";
+            }
             if (delegateName != null && !delegateName.trim().isEmpty()) {
                 return delegateName.trim();
             }
@@ -101,11 +130,15 @@ public class DelegateSession {
                 this.delegateIndex = obj.optInt("index", this.delegateIndex);
                 String name = obj.optString("name", "").trim();
                 String topic = obj.optString("topic", "").trim();
+                String sUrl = obj.optString("streamerUrl", "").trim();
                 if (!name.isEmpty()) {
                     this.delegateName = name;
                 }
                 if (!topic.isEmpty()) {
                     this.delegateTopic = topic;
+                }
+                if ((this.streamerUrl == null || this.streamerUrl.trim().isEmpty()) && !sUrl.isEmpty()) {
+                    this.streamerUrl = DelegateApiClient.resolveReachableStreamerUrl(sUrl, this.serverUrl);
                 }
             } catch (Exception ignored) {
             }
@@ -115,11 +148,17 @@ public class DelegateSession {
             JSONObject obj = new JSONObject();
             try {
                 obj.put("id", id == null ? UUID.randomUUID().toString() : id);
+                obj.put("profileType", isStreamProfile() ? TYPE_STREAM : TYPE_DELEGATE);
                 obj.put("serverUrl", serverUrl == null ? "" : serverUrl);
+                obj.put("streamerUrl", streamerUrl == null ? "" : streamerUrl);
                 obj.put("delegateTopicOrName", delegateTopicOrName == null ? "" : delegateTopicOrName);
                 obj.put("delegateIndex", delegateIndex);
                 obj.put("delegateName", delegateName == null ? "" : delegateName);
                 obj.put("delegateTopic", delegateTopic == null ? "" : delegateTopic);
+                obj.put("streamTopic", streamTopic == null ? "" : streamTopic);
+                obj.put("streamVarName", streamVarName == null ? "" : streamVarName);
+                obj.put("streamMode", streamMode == null ? "once" : streamMode);
+                obj.put("streamExtension", streamExtension == null ? ".jpg" : streamExtension);
                 obj.put("username", username == null ? "" : username);
                 obj.put("password", password == null ? "" : password);
                 obj.put("token", token == null ? "" : token);
@@ -136,11 +175,20 @@ public class DelegateSession {
             if (p.id.isEmpty()) {
                 p.id = UUID.randomUUID().toString();
             }
+            p.profileType = obj.optString("profileType", TYPE_DELEGATE);
+            if (p.profileType.isEmpty()) {
+                p.profileType = TYPE_DELEGATE;
+            }
             p.serverUrl = obj.optString("serverUrl", "");
+            p.streamerUrl = obj.optString("streamerUrl", "");
             p.delegateTopicOrName = obj.optString("delegateTopicOrName", "");
             p.delegateIndex = obj.optInt("delegateIndex", 0);
             p.delegateName = obj.optString("delegateName", "");
             p.delegateTopic = obj.optString("delegateTopic", "");
+            p.streamTopic = obj.optString("streamTopic", "");
+            p.streamVarName = obj.optString("streamVarName", "");
+            p.streamMode = obj.optString("streamMode", "once");
+            p.streamExtension = obj.optString("streamExtension", ".jpg");
             p.username = obj.optString("username", "");
             p.password = obj.optString("password", "");
             p.token = obj.optString("token", "");
@@ -244,6 +292,9 @@ public class DelegateSession {
     public synchronized DelegateProfile findDuplicate(String rawServerUrl, int delegateIndex, String topicOrName, String excludeProfileId) {
         String normalizedUrl = DelegateApiClient.normalizeBaseUrl(rawServerUrl);
         for (DelegateProfile p : getProfiles()) {
+            if (p.isStreamProfile()) {
+                continue;
+            }
             if (excludeProfileId != null && excludeProfileId.equals(p.id)) {
                 continue;
             }
@@ -254,6 +305,29 @@ public class DelegateSession {
                 return p;
             }
             if (topicOrName != null && !topicOrName.trim().isEmpty() && p.matchesIdentifier(topicOrName)) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    public synchronized DelegateProfile findDuplicateStream(String rawStreamerUrl, String streamTopic, String streamVarName, String excludeProfileId) {
+        String normalizedUrl = DelegateApiClient.normalizeStreamerUrl(rawStreamerUrl);
+        String cleanTopic = streamTopic == null ? "" : streamTopic.trim();
+        String cleanVar = streamVarName == null ? "" : streamVarName.trim().replaceFirst("^\\$", "");
+        for (DelegateProfile p : getProfiles()) {
+            if (!p.isStreamProfile()) {
+                continue;
+            }
+            if (excludeProfileId != null && excludeProfileId.equals(p.id)) {
+                continue;
+            }
+            if (!normalizedUrl.equalsIgnoreCase(DelegateApiClient.normalizeStreamerUrl(p.streamerUrl))) {
+                continue;
+            }
+            String pVar = p.streamVarName == null ? "" : p.streamVarName.trim().replaceFirst("^\\$", "");
+            if (cleanTopic.equals(p.streamTopic == null ? "" : p.streamTopic.trim())
+                    && cleanVar.equals(pVar)) {
                 return p;
             }
         }
@@ -283,6 +357,46 @@ public class DelegateSession {
             list.add(updated);
         }
         saveProfiles(list);
+    }
+
+    private interface ReorderTargetResolver {
+        int resolveTarget(int currentIndex, int size);
+    }
+
+    public synchronized int moveProfileBy(String id, int delta) {
+        if (delta == 0) {
+            return -1;
+        }
+        return reorderProfile(id, (idx, size) -> idx + delta);
+    }
+
+    public synchronized int moveProfileToEdge(String id, boolean toTop) {
+        return reorderProfile(id, (idx, size) -> toTop ? 0 : (size - 1));
+    }
+
+    private int reorderProfile(String id, ReorderTargetResolver resolver) {
+        if (id == null || id.isEmpty()) {
+            return -1;
+        }
+        List<DelegateProfile> list = getProfiles();
+        int idx = -1;
+        for (int i = 0; i < list.size(); i++) {
+            if (id.equals(list.get(i).id)) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0) {
+            return -1;
+        }
+        int targetIdx = Math.max(0, Math.min(list.size() - 1, resolver.resolveTarget(idx, list.size())));
+        if (targetIdx == idx) {
+            return idx;
+        }
+        DelegateProfile moved = list.remove(idx);
+        list.add(targetIdx, moved);
+        saveProfiles(list);
+        return targetIdx;
     }
 
     public synchronized void removeProfile(String id) {

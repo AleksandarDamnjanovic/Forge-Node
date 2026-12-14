@@ -134,7 +134,12 @@ public class Main {
         String transmitters[] = {"", ""};
 
         NODE node = new NODE(1, 2, 2, 2, switches, sensors, transmitters);
-        Client client = new Client(node, "1f", "00004444", "192.168.0.24", 8883, "./store.jks", "password");
+        boolean useApiBridge = false; // switch to true to connect via FN-API-BRIDGE instead of direct MQTT
+        Transport transport = useApiBridge
+                ? new FnApiBridgeTransport(node, "https://192.168.0.24:10444", "1f", "00004444")
+                : new MqttTransport(node, "1f", "00004444", "192.168.0.24", 8883, "./store.jks", "password");
+
+        Client client = new Client(transport);
         client.setControl(true);
         client.startListening();
         client.startPublishing();
@@ -151,7 +156,7 @@ public class Main {
             } catch (InterruptedException e) {
                 e.printStackTrace();
             }
-        client.setControl(false);
+        client.stop();
         System.exit(0);
     }
 }

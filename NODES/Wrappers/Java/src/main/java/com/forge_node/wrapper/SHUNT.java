@@ -69,6 +69,20 @@ public class SHUNT {
         this.client = new Client(this.node, name, password, ip, port, keystorePath, keystorePassword);
     }
 
+    public void setupTransport(Transport transport){
+        this.client = new Client(transport);
+    }
+
+    public void setupApiBridgeClient(String bridgeUrl, String name, String password){
+        this.client = Client.apiBridge(this.node, bridgeUrl, name, password);
+    }
+
+    public void setupApiBridgeClient(String bridgeUrl, String name, String password,
+            String certOrKeystorePath, String keystorePassword, boolean verifyTls){
+        this.client = Client.apiBridge(this.node, bridgeUrl, name, password,
+                certOrKeystorePath, keystorePassword, verifyTls);
+    }
+
     public Client getClient(){
         return this.client;
     }

@@ -1,0 +1,19 @@
+services:
+  fn-api-bridge:
+    build:
+      context: ..
+      dockerfile: fn-api-bridge/Dockerfile
+    image: fn-api-bridge:latest
+    container_name: fn-api-bridge
+    restart: unless-stopped
+    environment:
+      - API_BRIDGE_ADMIN_USER=bridge_admin
+      - API_BRIDGE_ADMIN_PASSWORD=change_this_password
+      - API_BRIDGE_PORT=10021
+      - API_BRIDGE_CONF_DIR=/app/conf
+      - MQTT_BROKER_HOST=
+      - MQTT_BROKER_PORT=8883
+    ports:
+      - "10444:443"
+    volumes:
+      - ./conf:/app/conf

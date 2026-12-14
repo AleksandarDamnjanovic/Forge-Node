@@ -10,8 +10,10 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.ObjectMapper;
 
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
 import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
+import javax.net.ssl.X509ExtendedTrustManager;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -51,6 +53,7 @@ public class StreamerController {
 	private volatile String streamerPass = "";
 	private volatile boolean certsSent = false;
 	private volatile List<Integer> attachedIndices = new ArrayList<>();
+	private volatile String lastSyncError = "";
 
 	public StreamerController() {
 		this.httpClient = buildTrustAllHttpClient();
@@ -59,15 +62,20 @@ public class StreamerController {
 	private HttpClient buildTrustAllHttpClient() {
 		try {
 			TrustManager[] trustAll = new TrustManager[]{
-					new X509TrustManager() {
+					new X509ExtendedTrustManager() {
 						public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
 						public void checkClientTrusted(X509Certificate[] certs, String authType) {}
 						public void checkServerTrusted(X509Certificate[] certs, String authType) {}
+						public void checkClientTrusted(X509Certificate[] certs, String authType, Socket socket) {}
+						public void checkServerTrusted(X509Certificate[] certs, String authType, Socket socket) {}
+						public void checkClientTrusted(X509Certificate[] certs, String authType, SSLEngine engine) {}
+						public void checkServerTrusted(X509Certificate[] certs, String authType, SSLEngine engine) {}
 					}
 			};
 			SSLContext sc = SSLContext.getInstance("TLS");
 			sc.init(null, trustAll, new SecureRandom());
 			return HttpClient.newBuilder()
+					.version(HttpClient.Version.HTTP_1_1)
 					.sslContext(sc)
 					.connectTimeout(Duration.ofSeconds(6))
 					.build();
@@ -76,15 +84,33 @@ public class StreamerController {
 		}
 	}
 
+	public String getConnectedStreamerUrl() {
+		return connected ? streamerUrl : "";
+	}
+
 	@GetMapping(value = "/status", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<Map<String, Object>> getStatus() {
 		List<Map<String, Object>> streamNodes = parseStreamNodesFromWorkingFn();
+		Set<Integer> attachedSet = new LinkedHashSet<>(attachedIndices);
+		boolean allStreamsConnected = connected;
+		for (Map<String, Object> node : streamNodes) {
+			int idx = ((Number) node.get("index")).intValue();
+			boolean nodeConnected = connected && attachedSet.contains(idx);
+			node.put("connected", nodeConnected);
+			if (!nodeConnected) {
+				allStreamsConnected = false;
+			}
+		}
 		Map<String, Object> resp = new LinkedHashMap<>();
 		resp.put("ok", true);
 		resp.put("connected", connected);
 		resp.put("streamerUrl", streamerUrl);
 		resp.put("certsSent", certsSent);
 		resp.put("attachedIndices", attachedIndices);
+		resp.put("attachedCount", connected ? attachedIndices.size() : 0);
+		resp.put("totalStreamCount", streamNodes.size());
+		resp.put("allStreamsConnected", allStreamsConnected);
+		resp.put("lastSyncError", lastSyncError);
 		resp.put("streamNodes", streamNodes);
 		return ResponseEntity.ok(resp);
 	}
@@ -123,25 +149,115 @@ public class StreamerController {
 			this.streamerUser = user;
 			this.streamerPass = pass;
 			this.certsSent = pushedCerts;
+			this.lastSyncError = "";
 
-			return ResponseEntity.ok(Map.of(
-					"ok", true,
-					"connected", true,
-					"streamerUrl", url,
-					"certsSent", pushedCerts
-			));
+			SyncResult syncRes = syncAllStreamsInternal(true);
+			if (!syncRes.ok) {
+				this.connected = false;
+				this.certsSent = false;
+				this.attachedIndices = new ArrayList<>();
+				this.lastSyncError = syncRes.error;
+				return ResponseEntity.status(syncRes.statusCode).body(Map.of("ok", false, "error", syncRes.error));
+			}
+
+			Map<String, Object> resp = new LinkedHashMap<>();
+			resp.put("ok", true);
+			resp.put("connected", true);
+			resp.put("streamerUrl", url);
+			resp.put("certsSent", pushedCerts);
+			resp.put("attachedIndices", this.attachedIndices);
+			resp.put("streamCount", syncRes.streamCount);
+			resp.put("delegateCount", syncRes.delegateCount);
+			return ResponseEntity.ok(resp);
 		} catch (Exception e) {
 			this.connected = false;
-			return ResponseEntity.status(502).body(Map.of("ok", false, "error", "Failed to connect to fn-streamer: " + e.getMessage()));
+			this.attachedIndices = new ArrayList<>();
+			String detail = e.getMessage();
+			if ((detail == null || detail.isBlank()) && e.getCause() != null) {
+				detail = e.getCause().getMessage();
+			}
+			if (detail == null || detail.isBlank()) {
+				detail = e.getClass().getSimpleName();
+			}
+			return ResponseEntity.status(502).body(Map.of("ok", false, "error", "Failed to connect to fn-streamer: " + detail));
 		}
 	}
 
 	@PostMapping(value = "/disconnect", produces = MediaType.APPLICATION_JSON_VALUE)
 	public synchronized ResponseEntity<Map<String, Object>> disconnect() {
+		if (this.connected && !this.streamerUrl.isEmpty()) {
+			try {
+				String clearPayload = objectMapper.writeValueAsString(Map.of(
+						"streamNodes", List.of(),
+						"delegates", List.of()
+				));
+				postToStreamer(this.streamerUrl + "/api/admin/attach", this.streamerUser, this.streamerPass, clearPayload);
+			} catch (Exception ignored) {
+			}
+		}
 		this.connected = false;
 		this.certsSent = false;
 		this.attachedIndices = new ArrayList<>();
-		return ResponseEntity.ok(Map.of("ok", true, "connected", false));
+		this.lastSyncError = "";
+		return ResponseEntity.ok(Map.of(
+				"ok", true,
+				"connected", false,
+				"attachedIndices", List.of()
+		));
+	}
+
+	public synchronized void syncAllStreamsIfConnected() {
+		if (!this.connected || this.streamerUrl.isEmpty()) {
+			return;
+		}
+		SyncResult res = syncAllStreamsInternal(true);
+		this.lastSyncError = res.ok ? "" : res.error;
+	}
+
+	private static final class SyncResult {
+		final boolean ok;
+		final int statusCode;
+		final int streamCount;
+		final int delegateCount;
+		final String error;
+
+		SyncResult(boolean ok, int statusCode, int streamCount, int delegateCount, String error) {
+			this.ok = ok;
+			this.statusCode = statusCode;
+			this.streamCount = streamCount;
+			this.delegateCount = delegateCount;
+			this.error = error;
+		}
+	}
+
+	private SyncResult syncAllStreamsInternal(boolean allowEmptyAttach404) {
+		List<Map<String, Object>> allStreams = parseStreamNodesFromWorkingFn();
+		Set<Integer> selectedIds = new LinkedHashSet<>();
+		for (Map<String, Object> s : allStreams) {
+			selectedIds.add(((Number) s.get("index")).intValue());
+		}
+		List<Map<String, Object>> authorizedDelegates = selectedIds.isEmpty()
+				? List.of()
+				: findAuthorizedDelegatesForStreams(selectedIds);
+		try {
+			String payload = objectMapper.writeValueAsString(Map.of(
+					"streamNodes", allStreams,
+					"delegates", authorizedDelegates
+			));
+			HttpResponse<String> resp = postToStreamer(streamerUrl + "/api/admin/attach", streamerUser, streamerPass, payload);
+			if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+				if (allowEmptyAttach404 && allStreams.isEmpty() && resp.statusCode() == 404) {
+					this.attachedIndices = new ArrayList<>();
+					return new SyncResult(true, 200, 0, 0, "");
+				}
+				String err = extractError(resp.body(), "Failed to attach stream nodes to fn-streamer (HTTP " + resp.statusCode() + ")");
+				return new SyncResult(false, resp.statusCode(), 0, 0, err);
+			}
+			this.attachedIndices = new ArrayList<>(selectedIds);
+			return new SyncResult(true, 200, allStreams.size(), authorizedDelegates.size(), "");
+		} catch (Exception e) {
+			return new SyncResult(false, 502, 0, 0, "Failed to attach stream nodes: " + e.getMessage());
+		}
 	}
 
 	@PostMapping(value = "/attach", produces = MediaType.APPLICATION_JSON_VALUE)

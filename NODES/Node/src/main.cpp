@@ -8,37 +8,32 @@
 */
 
 #include <Arduino.h>
-#include <Adafruit_MQTT.h>
-#include <Adafruit_MQTT_Client.h>
+#if defined(ESP32)
+#include <WiFi.h>
+#else
 #include <ESP8266WiFi.h>
-#include <WiFiClientSecure.h>
+#endif
 #include "node.hpp"
-
-WiFiClientSecure cl;
-Adafruit_MQTT_Client *mqtt;
-Adafruit_MQTT_Publish *publishing;
-Adafruit_MQTT_Subscribe *subscribing;
+#include "transport.hpp"
+#include "mqtt_transport.hpp"
+#include "api_bridge_transport.hpp"
 
 NODE *node;
-int switches[1]={D8};
-boolean states[1]= {false};
+NODE_TRANSPORT *transport;
+
+int switches[1] = {D8};
+boolean states[1] = {false};
+float sensors[1] = {0.0f};
 String transmitters[0] = {};
 String signals[0] = {};
 
-void MQTT_CONNECT();
-
 void setup() {
-    cl.setFingerprint(NODE_FINGERPRINT);
-    mqtt = new Adafruit_MQTT_Client(&cl, NODE_SERVER_ADDRESS, NODE_SERVER_PORT, NODE_MQTT_USERNAME, NODE_MQTT_PASSWORD);
-    publishing = new Adafruit_MQTT_Publish(mqtt, NODE_MQTT_USERNAME, 1);
-    subscribing = new Adafruit_MQTT_Subscribe(mqtt, NODE_MQTT_USERNAME, 1);
-
     Serial.begin(9600);
     Serial.println();
     Serial.println("Connecting...");
 
     WiFi.begin(NODE_WLAN_SSID, NODE_WLAN_PASSWORD);
-    while(WiFi.status() != WL_CONNECTED){
+    while (WiFi.status() != WL_CONNECTED) {
         delay(500);
         Serial.print("*");
     }
@@ -46,14 +41,12 @@ void setup() {
     Serial.print("Connected to wifi with address of ");
     Serial.println(WiFi.localIP());
 
-    mqtt->subscribe(subscribing);
-
-    for(int n:switches){
+    for (int n : switches) {
         pinMode(n, OUTPUT);
         digitalWrite(n, LOW);
     }
 
-    node = new NODE(NODE_MASTER, 
+    node = new NODE(NODE_MASTER,
                     NODE_NO_SLAVE,
                     switches,
                     1,
@@ -65,66 +58,36 @@ void setup() {
                     0,
                     signals,
                     0);
+
+#if NODE_TRANSPORT_MODE == NODE_TRANSPORT_MODE_API_BRIDGE
+    transport = new FN_API_BRIDGE_TRANSPORT(
+        node,
+        NODE_API_BRIDGE_HOST,
+        NODE_API_BRIDGE_PORT,
+        NODE_MQTT_USERNAME,
+        NODE_MQTT_PASSWORD,
+        NODE_MQTT_USERNAME,
+        NODE_API_BRIDGE_USE_HTTPS,
+        NODE_API_BRIDGE_FINGERPRINT,
+        NODE_API_BRIDGE_INSECURE_TLS,
+        NODE_API_BRIDGE_SSE_MODE
+    );
+#else
+    transport = new MQTT_TRANSPORT(
+        node,
+        NODE_SERVER_ADDRESS,
+        NODE_SERVER_PORT,
+        NODE_MQTT_USERNAME,
+        NODE_MQTT_PASSWORD,
+        NODE_MQTT_USERNAME,
+        NODE_FINGERPRINT,
+        String(NODE_FINGERPRINT).length() == 0
+    );
+#endif
+
+    transport->begin();
 }
 
-unsigned long t = 0;
 void loop() {
-    
-    if(t==0)
-        t= millis();
-
-    MQTT_CONNECT();
-    if(!mqtt->connected())
-        return;
-
-    Adafruit_MQTT_Subscribe *sub;
-    while((sub= mqtt->readSubscription(1000)))
-        if(sub==subscribing){
-            String message = String((char*)subscribing->lastread);
-            if(message.startsWith("Cr") || message.startsWith("Ci"))
-                break;
-            node->processMessage(message);
-            String response = node->getResponse();
-            const char* mess = response.c_str();
-                if(!publishing->publish(mess)){
-                    Serial.println("error posting to mqtt");
-                }else{
-                    Serial.println("Message sent");
-                }
-            t= millis();
-        }
-
-    if(millis() - t > 10000){
-        String response = node->getResponse();
-        const char* mess = response.c_str();
-        if(!publishing->publish(mess)){
-            Serial.println("error posting to mqtt");
-        }else{
-            Serial.println("Message sent");
-        }
-        t= millis();
-    }
-
-}
-
-void MQTT_CONNECT(){
-    int ret;
-
-    if(mqtt->connected())
-        return;
-
-    int counter =5;
-    while((ret= mqtt->connect())!=0){
-        Serial.println(mqtt->connectErrorString(ret));
-        Serial.print("Return code: ");
-        Serial.println(ret);
-        Serial.println(cl.getLastSSLError());
-        mqtt->disconnect();
-        delay(3000);
-        counter--;
-        if(counter==0)
-            return;
-    }
-
-    Serial.println("MQTT connection is established...");
+    transport->loop();
 }

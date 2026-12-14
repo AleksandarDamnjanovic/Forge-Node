@@ -1,5 +1,7 @@
 package com.aleksandar_damnjanovic.fn_streamer;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
@@ -16,6 +18,7 @@ import java.util.Map;
 @Component
 public class StreamWebSocketHandler extends AbstractWebSocketHandler {
 
+	private static final Logger log = LoggerFactory.getLogger(StreamWebSocketHandler.class);
 	private final StreamerStateService state;
 
 	public StreamWebSocketHandler(StreamerStateService state) {
@@ -24,6 +27,8 @@ public class StreamWebSocketHandler extends AbstractWebSocketHandler {
 
 	@Override
 	public void afterConnectionEstablished(WebSocketSession session) throws Exception {
+		session.setBinaryMessageSizeLimit(StreamWebSocketConfig.MAX_BINARY_MESSAGE_BYTES);
+		session.setTextMessageSizeLimit(StreamWebSocketConfig.MAX_TEXT_MESSAGE_BYTES);
 		URI uri = session.getUri();
 		if (uri == null) {
 			session.close(CloseStatus.BAD_DATA);
@@ -37,10 +42,12 @@ public class StreamWebSocketHandler extends AbstractWebSocketHandler {
 		if (path.startsWith("/ws/ingest/")) {
 			String[] tv = splitTopicVar(path.substring("/ws/ingest/".length()));
 			if (tv == null || !state.authenticateStreamNode(tv[0], user, pass)) {
+				log.warn("Rejecting WS ingest {}: invalid stream node credentials (user={})", path, user);
 				session.close(CloseStatus.POLICY_VIOLATION.withReason("Invalid stream node credentials"));
 				return;
 			}
 			if (!state.isChannelOpen(tv[0], tv[1])) {
+				log.warn("Rejecting WS ingest {}/{}: stream channel is closed", tv[0], tv[1]);
 				session.close(new CloseStatus(1013, "Stream channel is closed"));
 				return;
 			}
@@ -49,14 +56,17 @@ public class StreamWebSocketHandler extends AbstractWebSocketHandler {
 			session.getAttributes().put("role", "ingest");
 			session.getAttributes().put("topic", tv[0]);
 			session.getAttributes().put("varName", tv[1]);
+			log.info("WS ingest connected: {}/{} (session={})", tv[0], tv[1], session.getId());
 		} else if (path.startsWith("/ws/feed/")) {
 			String[] tv = splitTopicVar(path.substring("/ws/feed/".length()));
 			if (tv == null || !state.authenticateDelegate(tv[0], tv[1], user, pass)) {
+				log.warn("Rejecting WS feed {}: unauthorized delegate (user={})", path, user);
 				session.close(CloseStatus.POLICY_VIOLATION.withReason("Unauthorized delegate"));
 				return;
 			}
 			StreamerStateService.ChannelState cs = state.getChannel(tv[0], tv[1]);
 			if (cs == null || !cs.open) {
+				log.warn("Rejecting WS feed {}/{}: stream channel is closed", tv[0], tv[1]);
 				session.close(new CloseStatus(1013, "Stream channel is closed"));
 				return;
 			}
@@ -64,7 +74,9 @@ public class StreamWebSocketHandler extends AbstractWebSocketHandler {
 			session.getAttributes().put("role", "feed");
 			session.getAttributes().put("topic", tv[0]);
 			session.getAttributes().put("varName", tv[1]);
+			log.info("WS feed connected: {}/{} (session={})", tv[0], tv[1], session.getId());
 		} else {
+			log.warn("Rejecting WS unknown path {}", path);
 			session.close(CloseStatus.BAD_DATA);
 		}
 	}
@@ -92,10 +104,21 @@ public class StreamWebSocketHandler extends AbstractWebSocketHandler {
 	}
 
 	@Override
+	public void handleTransportError(WebSocketSession session, Throwable exception) {
+		Object role = session.getAttributes().get("role");
+		Object topic = session.getAttributes().get("topic");
+		Object varName = session.getAttributes().get("varName");
+		log.warn("WS transport error ({} {}/{} session={}): {}", role, topic, varName, session.getId(), exception.toString());
+	}
+
+	@Override
 	public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
+		String role = (String) session.getAttributes().get("role");
 		String topic = (String) session.getAttributes().get("topic");
 		String varName = (String) session.getAttributes().get("varName");
 		if (topic != null && varName != null) {
+			log.info("WS {} closed ({}/{} session={}): code={} reason={}",
+					role, topic, varName, session.getId(), status.getCode(), status.getReason());
 			StreamerStateService.ChannelState cs = state.getChannel(topic, varName);
 			if (cs != null) {
 				cs.ingestSessions.remove(session);

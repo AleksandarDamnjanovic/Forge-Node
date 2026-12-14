@@ -40,6 +40,10 @@ import java.util.zip.ZipOutputStream;
 @RequestMapping("/api/files")
 public class FileTransferController {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private StreamerController streamerController;
+
     private static final Set<String> ALLOWED_CERT_EXTENSIONS = Set.of(
             ".crt", ".key", ".pem", ".cer", ".ca", ".csr"
     );
@@ -248,7 +252,13 @@ public class FileTransferController {
 
     private record FnVarDef(boolean isGlobal, String type, String value) {}
 
+    private record FnElemDef(String elType, String valueVar, String forceVar, String listValuesVar) {}
+
     private record FnNodePrograms(int nodeId, String progBlock) {}
+
+    private record FnDelegateBlock(int nodeId, String metaBlock, String readingBlock, String writingBlock) {}
+
+    private static final Pattern FN_SYNC_GROUP_PATTERN = Pattern.compile("^array\\s+(\\$[a-zA-Z0-9_]+)\\s*=\\s*\\[([^\\]]*)\\](?:\\s+\"([^\"]*)\")?\\s*$");
 
     private static Map<String, FnVarDef> parseFnVariablesBlock(String varsBlock) {
         Map<String, FnVarDef> vars = new LinkedHashMap<>();
@@ -374,7 +384,11 @@ public class FileTransferController {
         String[] units = content.split("\\}", -1);
         int nodeCount = 0;
         Set<Integer> seenIds = new HashSet<>();
+        Set<Integer> delegateIds = new HashSet<>();
         Map<Integer, Map<String, FnVarDef>> varsByNode = new LinkedHashMap<>();
+        Map<Integer, List<FnElemDef>> elementsByNode = new LinkedHashMap<>();
+        Set<Integer> streamIds = new HashSet<>();
+        List<FnDelegateBlock> delegateBlocks = new ArrayList<>();
         List<FnNodePrograms> nodePrograms = new ArrayList<>();
         for (String unit : units) {
             if (unit.isBlank()) {
@@ -407,6 +421,7 @@ public class FileTransferController {
                 if (!hasTagPair(unit, "meta")) {
                     return "Invalid .fn script: STREAM node #" + nodeId + " is missing <meta>...</meta>";
                 }
+                streamIds.add(nodeId);
                 nodeCount++;
                 continue;
             }
@@ -420,6 +435,14 @@ public class FileTransferController {
                 if (!hasTagPair(unit, "writing")) {
                     return "Invalid .fn script: DELEGATE node #" + nodeId + " is missing <writing>...</writing>";
                 }
+                delegateIds.add(nodeId);
+                int mS = unit.indexOf("<meta>") + "<meta>".length();
+                int mE = unit.indexOf("</meta>");
+                int rS = unit.indexOf("<reading>") + "<reading>".length();
+                int rE = unit.indexOf("</reading>");
+                int wS = unit.indexOf("<writing>") + "<writing>".length();
+                int wE = unit.indexOf("</writing>");
+                delegateBlocks.add(new FnDelegateBlock(nodeId, unit.substring(mS, mE), unit.substring(rS, rE), unit.substring(wS, wE)));
                 nodeCount++;
                 continue;
             }
@@ -460,6 +483,9 @@ public class FileTransferController {
             int varsStart = unit.indexOf("<variables>") + "<variables>".length();
             int varsEnd = unit.indexOf("</variables>");
             varsByNode.put(nodeId, parseFnVariablesBlock(unit.substring(varsStart, varsEnd)));
+            int elemStart = unit.indexOf("<elements>") + "<elements>".length();
+            int elemEnd = unit.indexOf("</elements>");
+            elementsByNode.put(nodeId, parseFnElementsBlock(unit.substring(elemStart, elemEnd)));
             int progStart = unit.indexOf("<programs>") + "<programs>".length();
             int progEnd = unit.indexOf("</programs>");
             nodePrograms.add(new FnNodePrograms(nodeId, unit.substring(progStart, progEnd)));
@@ -467,6 +493,10 @@ public class FileTransferController {
         }
         if (nodeCount == 0) {
             return "Invalid .fn script: at least one node block is required";
+        }
+        String delSyncErr = validateDelegateSyncGroups(delegateBlocks, seenIds, delegateIds, streamIds, varsByNode, elementsByNode);
+        if (delSyncErr != null) {
+            return delSyncErr;
         }
         for (FnNodePrograms np : nodePrograms) {
             for (String rawStmt : np.progBlock().split(";")) {
@@ -498,6 +528,211 @@ public class FileTransferController {
         return null;
     }
 
+    private static List<FnElemDef> parseFnElementsBlock(String elemBlock) {
+        List<FnElemDef> elems = new ArrayList<>();
+        if (elemBlock == null || elemBlock.isBlank()) return elems;
+        for (String rawLine : elemBlock.split("\\R")) {
+            String line = rawLine.trim().replaceAll(";+$", "").trim();
+            if (line.isEmpty()) continue;
+            if (line.startsWith("switch") || line.startsWith("trigger")) {
+                Matcher m = Pattern.compile("^(switch|trigger)\\s*\\(\\s*\"[^\"]*\"\\s*,\\s*[^,]+\\s*,\\s*([^,]+)\\s*,\\s*([^)]+)\\s*\\)").matcher(line);
+                if (m.find()) {
+                    elems.add(new FnElemDef(m.group(1), m.group(2).trim(), m.group(3).trim(), ""));
+                }
+            } else if (line.startsWith("list")) {
+                Matcher m = Pattern.compile("^list\\s*\\(\\s*\"[^\"]*\"\\s*,\\s*[^,]+\\s*,\\s*([^,]+)\\s*,\\s*[^,]+\\s*,\\s*([^,]+)\\s*,\\s*([^)]+)\\s*\\)").matcher(line);
+                if (m.find()) {
+                    elems.add(new FnElemDef("list", m.group(2).trim(), m.group(3).trim(), m.group(1).trim()));
+                }
+            }
+        }
+        return elems;
+    }
+
+    private static String normalizeSpanFromArrayValue(String rawVal) {
+        if (rawVal == null) return "";
+        String s = rawVal.trim();
+        if (!s.startsWith("[") || !s.endsWith("]")) return s;
+        String inner = s.substring(1, s.length() - 1).trim();
+        if (inner.isEmpty()) return "";
+        Matcher rangeM = Pattern.compile("^(-?[0-9]+)\\s*-\\s*(-?[0-9]+)$").matcher(inner);
+        if (rangeM.matches()) {
+            int start = Integer.parseInt(rangeM.group(1));
+            int end = Integer.parseInt(rangeM.group(2));
+            if (Math.abs(end - start) <= 4096) {
+                int step = start <= end ? 1 : -1;
+                StringBuilder sb = new StringBuilder();
+                for (int v = start; step > 0 ? v <= end : v >= end; v += step) {
+                    if (sb.length() > 0) sb.append(',');
+                    sb.append(v);
+                }
+                return sb.toString();
+            }
+            return "range:" + start + ".." + end;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String part : inner.split(",")) {
+            String p = part.trim().replaceAll("^\"|\"$", "");
+            if (!p.isEmpty()) {
+                if (sb.length() > 0) sb.append(',');
+                sb.append(p);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String validateDelegateSyncGroups(
+            List<FnDelegateBlock> delegateBlocks,
+            Set<Integer> seenIds,
+            Set<Integer> delegateIds,
+            Set<Integer> streamIds,
+            Map<Integer, Map<String, FnVarDef>> varsByNode,
+            Map<Integer, List<FnElemDef>> elementsByNode
+    ) {
+        for (FnDelegateBlock db : delegateBlocks) {
+            Map<String, List<String>> syncGroups = new LinkedHashMap<>();
+            for (String rawLine : db.metaBlock().split("\\R")) {
+                String line = rawLine.trim();
+                if (!line.startsWith("array")) continue;
+                Matcher sgM = FN_SYNC_GROUP_PATTERN.matcher(line);
+                if (!sgM.matches()) continue;
+                String sgName = sgM.group(1).trim();
+                if (syncGroups.containsKey(sgName)) {
+                    return "Invalid .fn script: duplicate sync group \"" + sgName + "\" in DELEGATE node #" + db.nodeId();
+                }
+                List<String> members = new ArrayList<>();
+                for (String rawRef : sgM.group(2).split(",")) {
+                    String trimmed = rawRef.trim();
+                    if (!trimmed.isEmpty()) members.add(trimmed);
+                }
+                if (members.isEmpty()) {
+                    return "Invalid .fn script: sync group \"" + sgName + "\" in DELEGATE node #" + db.nodeId() + " cannot be empty";
+                }
+
+                String baseSpanKey = null;
+                String baseRef = null;
+                for (String memberRef : members) {
+                    Matcher cm = FN_CROSS_VAR_PATTERN.matcher(memberRef);
+                    if (!cm.matches()) {
+                        return "Invalid .fn script: sync group \"" + sgName + "\" in DELEGATE node #" + db.nodeId()
+                                + " has invalid member \"" + memberRef + "\" (expected $<nodeId>$<varName>)";
+                    }
+                    int tId = Integer.parseInt(cm.group(1));
+                    String tVar = cm.group(2);
+                    if (!seenIds.contains(tId) || delegateIds.contains(tId)) {
+                        return "Invalid .fn script: sync group \"" + sgName + "\" references unknown or DELEGATE node #" + tId;
+                    }
+                    if (streamIds.contains(tId)) {
+                        String spanKey = "stream";
+                        if (baseSpanKey == null) {
+                            baseSpanKey = spanKey;
+                            baseRef = memberRef;
+                        } else if (!baseSpanKey.equals(spanKey)) {
+                            return "Invalid .fn script: sync group \"" + sgName + "\" mixes incompatible member types (" + baseRef + " vs " + memberRef + ")";
+                        }
+                        continue;
+                    }
+                    Map<String, FnVarDef> nodeVars = varsByNode.get(tId);
+                    FnVarDef vDef = nodeVars != null ? nodeVars.get(tVar) : null;
+                    if (vDef == null) {
+                        return "Invalid .fn script: sync group \"" + sgName + "\" references missing variable \"" + memberRef + "\"";
+                    }
+                    if (!vDef.isGlobal()) {
+                        return "Invalid .fn script: sync group \"" + sgName + "\" member \"" + memberRef + "\" must be declared global";
+                    }
+
+                    String spanKey = null;
+                    for (FnElemDef el : elementsByNode.getOrDefault(tId, List.of())) {
+                        if (tVar.equals(el.valueVar()) && !tVar.equals(el.forceVar())) {
+                            return "Invalid .fn script: sync group \"" + sgName + "\" must use force variable \""
+                                    + el.forceVar() + "\" instead of programmable variable \"" + memberRef + "\"";
+                        }
+                        if (tVar.equals(el.forceVar())) {
+                            if ("list".equals(el.elType())) {
+                                FnVarDef listValDef = nodeVars.get(el.listValuesVar());
+                                spanKey = "list_force:" + normalizeSpanFromArrayValue(listValDef != null ? listValDef.value() : "");
+                            } else {
+                                spanKey = el.elType() + "_force";
+                            }
+                            break;
+                        }
+                    }
+                    if (spanKey == null) {
+                        spanKey = "var:" + vDef.type();
+                    }
+                    if (baseSpanKey == null) {
+                        baseSpanKey = spanKey;
+                        baseRef = memberRef;
+                    } else if (!baseSpanKey.equals(spanKey)) {
+                        return "Invalid .fn script: sync group \"" + sgName + "\" mixes incompatible types or list spans (" + baseRef + " vs " + memberRef + ")";
+                    }
+                }
+                syncGroups.put(sgName, members);
+            }
+
+            for (String rawLine : db.readingBlock().split("\\R")) {
+                String line = rawLine.trim();
+                if (line.isEmpty()) continue;
+                String stripped = line.replaceAll("\"[^\"]*\"", "").trim().replaceAll("\\s+", " ");
+                Matcher arrM = Pattern.compile("^array\\s*\\[([^\\]]*)\\]\\s*$").matcher(stripped);
+                if (arrM.matches()) {
+                    List<String> members = new ArrayList<>();
+                    for (String rawItem : arrM.group(1).split(",")) {
+                        String tok = rawItem.trim();
+                        if (!tok.isEmpty()) members.add(tok);
+                    }
+                    if (members.isEmpty()) {
+                        return "Invalid .fn script: DELEGATE node #" + db.nodeId() + " <reading> group cannot be empty";
+                    }
+                    for (String memberRef : members) {
+                        Matcher cm = FN_CROSS_VAR_PATTERN.matcher(memberRef);
+                        if (!cm.matches()) {
+                            return "Invalid .fn script: DELEGATE node #" + db.nodeId()
+                                    + " <reading> group has invalid member \"" + memberRef + "\" (expected $<nodeId>$<varName>)";
+                        }
+                        int tId = Integer.parseInt(cm.group(1));
+                        String tVar = cm.group(2);
+                        if (!seenIds.contains(tId) || delegateIds.contains(tId)) {
+                            return "Invalid .fn script: DELEGATE node #" + db.nodeId()
+                                    + " <reading> group references unknown or DELEGATE node #" + tId;
+                        }
+                        if (!streamIds.contains(tId)) {
+                            Map<String, FnVarDef> nodeVars = varsByNode.get(tId);
+                            if (nodeVars == null || !nodeVars.containsKey(tVar)) {
+                                return "Invalid .fn script: DELEGATE node #" + db.nodeId()
+                                        + " <reading> group references missing variable \"" + memberRef + "\"";
+                            }
+                        }
+                    }
+                }
+            }
+
+            for (String rawLine : db.writingBlock().split("\\R")) {
+                String line = rawLine.trim();
+                if (line.isEmpty()) continue;
+                String stripped = line.replaceAll("\"[^\"]*\"", "").trim().replaceAll("\\s+", " ");
+                Matcher arrM = Pattern.compile("^array\\s*\\[([^\\]]*)\\]\\s*$").matcher(stripped);
+                if (arrM.matches()) {
+                    for (String rawItem : arrM.group(1).split(",")) {
+                        String tok = rawItem.trim();
+                        if (tok.matches("^\\$[a-zA-Z0-9_]+$") && !syncGroups.containsKey(tok)) {
+                            return "Invalid .fn script: DELEGATE node #" + db.nodeId()
+                                    + " <writing> references undefined sync group \"" + tok + "\"";
+                        }
+                    }
+                    continue;
+                }
+                String[] parts = stripped.split(" ");
+                String singleRef = parts.length >= 2 ? parts[1].trim() : (parts.length == 1 ? parts[0].trim() : "");
+                if (singleRef.matches("^\\$[a-zA-Z0-9_]+$") && !syncGroups.containsKey(singleRef)) {
+                    return "Invalid .fn script: DELEGATE node #" + db.nodeId()
+                            + " <writing> references undefined sync group \"" + singleRef + "\"";
+                }
+            }
+        }
+        return null;
+    }
+
     @PostMapping("/scripts/save")
     public ResponseEntity<Map<String, Object>> saveScript(@RequestBody Map<String, Object> body) {
         if (body == null) {
@@ -523,6 +758,9 @@ public class FileTransferController {
                 return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Invalid file path"));
             }
             Files.writeString(target, content, StandardCharsets.UTF_8);
+            if ("working.fn".equalsIgnoreCase(fileName) && streamerController != null) {
+                streamerController.syncAllStreamsIfConnected();
+            }
             return ResponseEntity.ok(Map.of("ok", true, "fileName", fileName, "path", "AAU/script/" + fileName));
         } catch (IOException e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)

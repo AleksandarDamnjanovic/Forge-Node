@@ -24,5 +24,7 @@ Forge-Node is a complete, self-contained system. It includes the following main 
 - **AI Skill**  
   A ready-to-use skill (tested with Hermes and OpenCode) that enables AI agents to understand and operate the system through the AU’s TCP interface. Works well even with smaller models such as Gemma 4B.
 
-- **Docker Setup**  
-  A complete Docker + Docker Compose configuration is included. You can build and run the entire backend (AAU, MQTT broker, UI, and supporting services) with just a few commands. The compose file lets you easily adjust credentials, exposed ports, and SSL settings. Entire system is designed with docker in mind, and using it through docker is advisable and recommended.
+- **Docker Setup & Optional Companion Services**  
+  A complete Docker + Docker Compose configuration is included for the core system (`forge-node`, port `10011`), plus optional companion containers:
+  - **`fn-streamer`** (`fn-streamer/` & `UI/fn-streamer`, port `10443:443`) for encrypted `[STREAM]` media delivery (images, video, audio, files) to `DelegateAndroid`.
+  - **`fn-api-bridge`** (`fn-api-bridge/` & `UI/fn-api-bridge`, port `10444:443`) for bridging node HTTPS (`SSE + POST /publish` and `POST /sync`) communication directly to MQTTS using each node's broker credentials.

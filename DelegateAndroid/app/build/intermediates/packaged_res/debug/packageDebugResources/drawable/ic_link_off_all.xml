@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Top broken chain pair -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M10,4 H5 C3.34,4 2,5.34 2,7 C2,8.66 3.34,10 5,10 H10 V8.2 H5 C4.34,8.2 3.8,7.66 3.8,7 C3.8,6.34 4.34,5.8 5,5.8 H10 V4 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14,4 H19 C20.66,4 22,5.34 22,7 C22,8.66 20.66,10 19,10 H14 V8.2 H19 C19.66,8.2 20.2,7.66 20.2,7 C20.2,6.34 19.66,5.8 19,5.8 H14 V4 Z" />
+    <!-- Bottom broken chain pair -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M10,14 H5 C3.34,14 2,15.34 2,17 C2,18.66 3.34,20 5,20 H10 V18.2 H5 C4.34,18.2 3.8,17.66 3.8,17 C3.8,16.34 4.34,15.8 5,15.8 H10 V14 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14,14 H19 C20.66,14 22,15.34 22,17 C22,18.66 20.66,20 19,20 H14 V18.2 H19 C19.66,18.2 20.2,17.66 20.2,17 C20.2,16.34 19.66,15.8 19,15.8 H14 V14 Z" />
+    <!-- Diagonal break slash cutting both links -->
+    <path
+        android:pathData="M15,2 L9,22"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round" />
+</vector>

@@ -26,6 +26,12 @@
       <span class="validation-pill warn" id="connStateBadge">Not Connected</span>
     </div>
 
+    <a href="/index.html#streamerSegment" class="file-status" id="monitorStreamerPill" style="text-decoration:none;border-color:rgba(248,81,73,0.45);background:rgba(248,81,73,0.08);" title="Live fn-streamer status (click to configure on Main Hub)">
+      <span class="status-dot disconnected" id="monitorStreamerDot"></span>
+      <span id="monitorStreamerLabel" style="color:#ff7b72;">🎥 Streamer: Disconnected</span>
+      <span class="validation-pill error" id="monitorStreamerBadge">OFFLINE</span>
+    </a>
+
     <div class="topbar-actions">
       <label class="stream-toggle-pill" title="Toggle Live MQTT Stream panel (25% width)">
         <input type="checkbox" id="chkToggleStream" />
@@ -429,6 +435,6 @@
   <!-- Toast Notification -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="app.js?v=12"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>

@@ -12,10 +12,10 @@ openssl genrsa -out ../SHARED/broker.key 4096
 
 echo "---> Generating certificate authority certificate"
 if [ "${FN_NON_INTERACTIVE:-0}" = "1" ]; then
-    openssl req -new -x509 -days 1000 -key ../SHARED/ca.key -out ../SHARED/ca.crt \
+    openssl req -new -x509 -days 1825 -key ../SHARED/ca.key -out ../SHARED/ca.crt \
         -batch -subj "/O=ForgeNode/OU=CA/CN=ForgeNodeCA"
 else
-    openssl req -new -x509 -days 1000 -key ../SHARED/ca.key -out ../SHARED/ca.crt
+    openssl req -new -x509 -days 1825 -key ../SHARED/ca.key -out ../SHARED/ca.crt
 fi
 
 echo "---> Generating broker's certificate request"
@@ -29,7 +29,7 @@ else
 fi
 
 echo "---> Signing certificate"
-openssl x509 -req -in ../SHARED/broker.csr -CA ../SHARED/ca.crt -CAkey ../SHARED/ca.key -CAcreateserial -out ../SHARED/broker.crt -days 1000
+openssl x509 -req -in ../SHARED/broker.csr -CA ../SHARED/ca.crt -CAkey ../SHARED/ca.key -CAcreateserial -out ../SHARED/broker.crt -days 1825
 
 echo "---> Cleaning"
 rm -rf ../SHARED/broker.csr ../SHARED/ca.srl

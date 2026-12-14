@@ -598,6 +598,7 @@ function parseFnScript(text) {
     let password = "";
     let streamUser = "";
     let streamControls = [];
+    let syncGroups = [];
     const hasMetaBlock = metaRaw !== null;
 
     if (metaRaw !== null) {
@@ -645,6 +646,16 @@ function parseFnScript(text) {
             val = val.slice(1, -1);
           }
           streamUser = val;
+        } else if (unitType === "DELEGATE" && /^array\s+\$[a-zA-Z0-9_]+\s*=/.test(mLine)) {
+          const sgMatch = mLine.match(/^array\s+(\$[a-zA-Z0-9_]+)\s*=\s*\[([^\]]*)\](?:\s+"([^"]*)")?\s*$/);
+          if (sgMatch) {
+            const refs = sgMatch[2]
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
+            const label = sgMatch[3] ? sgMatch[3].trim() : "";
+            syncGroups.push({ name: sgMatch[1].trim(), refs, label });
+          }
         } else if (unitType === "STREAM" && mLine.startsWith("$")) {
           const parts = mLine.split(/\s+/);
           if (parts.length >= 2) {
@@ -684,6 +695,18 @@ function parseFnScript(text) {
       const line = rawLine.trim();
       if (!line) continue;
       const { stripped, unit: u, label: lbl } = extractQuotedUnitLabel(line);
+      const cleanRead = stripped.replace(/\s+/g, " ");
+      const arrReadMatch = cleanRead.match(/^array\s*\[([^\]]*)\]\s*$/);
+      if (arrReadMatch) {
+        const refs = arrReadMatch[1]
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (refs.length > 0) {
+          delegateReading.push({ type: "array", ref: `[${refs.join(", ")}]`, refs, unit: u, label: lbl });
+        }
+        continue;
+      }
       const toks = stripped.split(/\s+/).map((s) => s.trim()).filter(Boolean);
       if (toks.length === 1) {
         const ref = toks[0];
@@ -757,6 +780,7 @@ function parseFnScript(text) {
         password,
         streamUser,
         streamControls,
+        syncGroups,
       },
       delegateReading,
       delegateReadingMeta,
@@ -815,10 +839,33 @@ function serializeFnScript(model) {
       if (dPass) {
         out += `        password="${dPass}"\n`;
       }
+      for (const sg of node.meta?.syncGroups || []) {
+        if (!sg || !sg.name) continue;
+        const sgName = String(sg.name).trim().startsWith("$") ? String(sg.name).trim() : `$${String(sg.name).trim()}`;
+        const refs = Array.isArray(sg.refs)
+          ? sg.refs.map((r) => String(r).trim()).filter(Boolean)
+          : [];
+        const sgLabel = String(sg.label ?? "").trim();
+        const labelSuffix = sgLabel ? ` "${sgLabel}"` : "";
+        out += `        array ${sgName} = [${refs.join(", ")}]${labelSuffix}\n`;
+      }
       out += `    </meta>\n\n`;
       out += `    <reading>\n`;
       const rMeta = node.delegateReadingMeta || {};
       for (const item of node.delegateReading || []) {
+        if (item && typeof item === "object" && item.type === "array") {
+          const wRef = String(item.ref || "").trim();
+          const u = String(item.unit ?? "").trim();
+          const lbl = String(item.label ?? "").trim();
+          if (wRef !== "") {
+            if (u || lbl) {
+              out += `        array ${wRef} "${u}" "${lbl}"\n`;
+            } else {
+              out += `        array ${wRef}\n`;
+            }
+          }
+          continue;
+        }
         const trimmed = String(item ?? "").trim();
         if (trimmed !== "") {
           const meta = rMeta[trimmed] || {};
@@ -1125,6 +1172,110 @@ function validateFnTextSyntax(text) {
   return diagnostics;
 }
 
+function findTargetNodeVariable(targetNode, targetVarName, requireGlobal = false) {
+  if (!targetNode) return null;
+  const raw = String(targetVarName ?? "").trim();
+  const cleanName = raw.startsWith("$") ? raw : `$${raw}`;
+  const inVars = (targetNode.variables || []).find(
+    (tv) => tv.name === cleanName && (!requireGlobal || tv.isGlobal)
+  );
+  if (inVars) return inVars;
+  if (targetNode.type === "STREAM") {
+    const sc = (targetNode.meta?.streamControls || []).find((item) => {
+      const n = String(item?.varName ?? "").trim();
+      if (!n) return false;
+      return (n.startsWith("$") ? n : `$${n}`) === cleanName;
+    });
+    if (sc) {
+      return { name: cleanName, type: "int", value: "0", isGlobal: true };
+    }
+  }
+  return null;
+}
+
+function parseArrayValuesListForSpan(rawVal) {
+  const s = String(rawVal ?? "").trim();
+  if (!s.startsWith("[") || !s.endsWith("]")) return [];
+  const inner = s.slice(1, -1).trim();
+  if (!inner) return [];
+  const rangeMatch = inner.match(/^(-?[0-9]+)\s*-\s*(-?[0-9]+)$/);
+  if (rangeMatch) {
+    const start = parseInt(rangeMatch[1], 10);
+    const end = parseInt(rangeMatch[2], 10);
+    const out = [];
+    const step = start <= end ? 1 : -1;
+    if (Math.abs(end - start) <= 4096) {
+      for (let v = start; step > 0 ? v <= end : v >= end; v += step) {
+        out.push(String(v));
+      }
+      return out;
+    }
+    return [`range:${start}..${end}`];
+  }
+  return inner.split(",").map((p) => p.trim().replace(/^"|"$/g, "")).filter((p) => p.length > 0);
+}
+
+function inspectDelegateSyncMember(nodeMap, rawRef) {
+  const ref = String(rawRef ?? "").trim();
+  const mm = ref.match(/^\$([0-9]+)(\$[a-zA-Z0-9_]+)$/);
+  if (!mm) {
+    return { error: `Invalid member reference "${ref}". Expected $<nodeIndex>$<varName>.` };
+  }
+  const targetNodeId = parseInt(mm[1], 10);
+  const targetVarName = mm[2];
+  const targetNode = nodeMap.get(targetNodeId);
+  if (!targetNode || targetNode.type === "DELEGATE") {
+    return { error: `References "${ref}", but Node #${targetNodeId} does not exist (or is a DELEGATE node).` };
+  }
+  const found = findTargetNodeVariable(targetNode, targetVarName, false);
+  if (!found) {
+    return { error: `References "${ref}", but variable "${targetVarName}" does not exist on Node #${targetNodeId}.` };
+  }
+  if (!found.isGlobal) {
+    return { error: `Variable "${ref}" must be declared "global" to be controlled by a sync group.` };
+  }
+  if (targetNode.type === "STREAM") {
+    return { role: "stream", dataType: "int", spanKey: "stream", spanDesc: "STREAM trigger" };
+  }
+  const varsByName = new Map((targetNode.variables || []).map((v) => [v.name, v]));
+  for (const el of targetNode.elements || []) {
+    if (el.elType === "switch" || el.elType === "trigger") {
+      if (el.value === targetVarName && el.force !== targetVarName) {
+        return { error: `"${ref}" is an element programmable variable on Node #${targetNodeId}; sync groups must use the element's force variable ("${el.force}").` };
+      }
+      if (el.force === targetVarName) {
+        return {
+          role: `${el.elType}_force`,
+          dataType: found.type,
+          spanKey: `${el.elType}_force`,
+          spanDesc: `${el.elType} force`,
+        };
+      }
+    } else if (el.elType === "list") {
+      if (el.state === targetVarName && el.force !== targetVarName) {
+        return { error: `"${ref}" is a list programmable variable on Node #${targetNodeId}; sync groups must use the list's force variable ("${el.force}").` };
+      }
+      if (el.force === targetVarName) {
+        const listVar = varsByName.get(el.listValues);
+        const vals = parseArrayValuesListForSpan(listVar ? listVar.value : "");
+        const spanSummary = vals.length > 0 ? `[${vals[0]}..${vals[vals.length - 1]}] (${vals.length})` : (listVar ? listVar.value : "empty");
+        return {
+          role: "list_force",
+          dataType: found.type,
+          spanKey: `list_force:${vals.join(",")}`,
+          spanDesc: `list ${spanSummary}`,
+        };
+      }
+    }
+  }
+  return {
+    role: found.type,
+    dataType: found.type,
+    spanKey: `var:${found.type}`,
+    spanDesc: found.type,
+  };
+}
+
 function validateFnModel(model) {
   const diagnostics = [];
   if (!model || !Array.isArray(model.nodes) || model.nodes.length === 0) {
@@ -1195,6 +1346,69 @@ function validateFnModel(model) {
       }
       const rList = Array.isArray(node.delegateReading) ? node.delegateReading : [];
       const wList = Array.isArray(node.delegateWriting) ? node.delegateWriting : [];
+      const sgList = Array.isArray(node.meta?.syncGroups) ? node.meta.syncGroups : [];
+      const syncGroupMap = new Map();
+
+      for (const sg of sgList) {
+        const sgName = String(sg?.name ?? "").trim();
+        if (!/^\$[a-zA-Z0-9_]+$/.test(sgName)) {
+          diagnostics.push({
+            severity: "error",
+            nodeIndex: nIdx,
+            section: "Meta",
+            message: `Invalid sync group name "${sgName}" in DELEGATE <meta>. Expected format: array $group_name = [$1$var, ...].`,
+          });
+          continue;
+        }
+        if (syncGroupMap.has(sgName)) {
+          diagnostics.push({
+            severity: "error",
+            nodeIndex: nIdx,
+            section: "Meta",
+            message: `Duplicate sync group "${sgName}" in DELEGATE #${nIdx} <meta>.`,
+          });
+          continue;
+        }
+        const sgRefs = Array.isArray(sg.refs) ? sg.refs.map((r) => String(r).trim()).filter(Boolean) : [];
+        if (sgRefs.length === 0) {
+          diagnostics.push({
+            severity: "error",
+            nodeIndex: nIdx,
+            section: "Meta",
+            message: `Sync group "${sgName}" in DELEGATE #${nIdx} <meta> must list at least one $<node>$<var> reference.`,
+          });
+          continue;
+        }
+        let baselineSpec = null;
+        let allValid = true;
+        for (const memberRef of sgRefs) {
+          const spec = inspectDelegateSyncMember(nodeMap, memberRef);
+          if (spec.error) {
+            allValid = false;
+            diagnostics.push({
+              severity: "error",
+              nodeIndex: nIdx,
+              section: "Meta",
+              message: `Sync group "${sgName}": ${spec.error}`,
+            });
+            continue;
+          }
+          if (!baselineSpec) {
+            baselineSpec = { ref: memberRef, ...spec };
+          } else if (spec.spanKey !== baselineSpec.spanKey) {
+            allValid = false;
+            diagnostics.push({
+              severity: "error",
+              nodeIndex: nIdx,
+              section: "Meta",
+              message: `Sync group "${sgName}" mixes incompatible types/spans: "${baselineSpec.ref}" (${baselineSpec.spanDesc}) vs "${memberRef}" (${spec.spanDesc}).`,
+            });
+          }
+        }
+        if (allValid || baselineSpec) {
+          syncGroupMap.set(sgName, { name: sgName, refs: sgRefs, spec: baselineSpec });
+        }
+      }
       if (rList.length === 0 && wList.length === 0) {
         diagnostics.push({
           severity: "warn",
@@ -1203,7 +1417,57 @@ function validateFnModel(model) {
           message: `DELEGATE node #${nIdx} has no variables in <reading> or <writing>.`,
         });
       }
-      for (const ref of rList) {
+      for (const rEntry of rList) {
+        if (rEntry && typeof rEntry === "object" && rEntry.type === "array") {
+          const rRefStr = String(rEntry.ref ?? "").trim();
+          const memberRefs = Array.isArray(rEntry.refs) && rEntry.refs.length > 0
+            ? rEntry.refs
+            : rRefStr.slice(1, -1).split(",").map((s) => s.trim()).filter(Boolean);
+          if (memberRefs.length === 0) {
+            diagnostics.push({
+              severity: "error",
+              nodeIndex: nIdx,
+              section: "Reading",
+              message: `Delegate <reading> group "${rRefStr}" must contain at least one $<node>$<var> reference.`,
+            });
+            continue;
+          }
+          for (const memberRef of memberRefs) {
+            const mm = String(memberRef ?? "").trim().match(/^\$([0-9]+)(\$[a-zA-Z0-9_]+)$/);
+            if (!mm) {
+              diagnostics.push({
+                severity: "error",
+                nodeIndex: nIdx,
+                section: "Reading",
+                message: `Invalid sensor group member "${memberRef}" in <reading> "${rRefStr}". Expected $<nodeIndex>$<varName>.`,
+              });
+              continue;
+            }
+            const targetNodeId = parseInt(mm[1], 10);
+            const targetVarName = mm[2];
+            const targetNode = nodeMap.get(targetNodeId);
+            if (!targetNode || targetNode.type === "DELEGATE") {
+              diagnostics.push({
+                severity: "error",
+                nodeIndex: nIdx,
+                section: "Reading",
+                message: `Delegate <reading> group "${rRefStr}" references "${memberRef}", but Node #${targetNodeId} does not exist (or is a DELEGATE node).`,
+              });
+            } else {
+              const found = findTargetNodeVariable(targetNode, targetVarName);
+              if (!found) {
+                diagnostics.push({
+                  severity: "error",
+                  nodeIndex: nIdx,
+                  section: "Reading",
+                  message: `Delegate <reading> group "${rRefStr}" references "${memberRef}", but variable "${targetVarName}" does not exist on Node #${targetNodeId}.`,
+                });
+              }
+            }
+          }
+          continue;
+        }
+        const ref = rEntry;
         const m = String(ref ?? "").trim().match(/^\$([0-9]+)(\$[a-zA-Z0-9_]+)$/);
         if (!m) {
           diagnostics.push({
@@ -1225,7 +1489,7 @@ function validateFnModel(model) {
             message: `Delegate <reading> references "${ref}", but Node #${targetNodeId} does not exist (or is a DELEGATE node).`,
           });
         } else {
-          const found = (targetNode.variables || []).find((tv) => tv.name === targetVarName);
+          const found = findTargetNodeVariable(targetNode, targetVarName);
           if (!found) {
             diagnostics.push({
               severity: "error",
@@ -1261,13 +1525,24 @@ function validateFnModel(model) {
             continue;
           }
           for (const memberRef of memberRefs) {
+            if (/^\$[a-zA-Z0-9_]+$/.test(memberRef)) {
+              if (!syncGroupMap.has(memberRef)) {
+                diagnostics.push({
+                  severity: "error",
+                  nodeIndex: nIdx,
+                  section: "Writing",
+                  message: `Delegate <writing> group "${ref}" references sync group "${memberRef}", which is not defined in <meta>.`,
+                });
+              }
+              continue;
+            }
             const mm = memberRef.match(/^\$([0-9]+)(\$[a-zA-Z0-9_]+)$/);
             if (!mm) {
               diagnostics.push({
                 severity: "error",
                 nodeIndex: nIdx,
                 section: "Writing",
-                message: `Invalid group member "${memberRef}" in <writing> "${ref}". Expected $<nodeIndex>$<varName>.`,
+                message: `Invalid group member "${memberRef}" in <writing> "${ref}". Expected $<nodeIndex>$<varName> or $<syncGroup>.`,
               });
               continue;
             }
@@ -1282,7 +1557,7 @@ function validateFnModel(model) {
                 message: `Delegate <writing> group "${ref}" references "${memberRef}", but Node #${targetNodeId} does not exist (or is a DELEGATE node).`,
               });
             } else {
-              const found = (targetNode.variables || []).find((tv) => tv.name === targetVarName);
+              const found = findTargetNodeVariable(targetNode, targetVarName);
               if (!found) {
                 diagnostics.push({
                   severity: "error",
@@ -1292,6 +1567,17 @@ function validateFnModel(model) {
                 });
               }
             }
+          }
+          continue;
+        }
+        if (/^\$[a-zA-Z0-9_]+$/.test(ref)) {
+          if (!syncGroupMap.has(ref)) {
+            diagnostics.push({
+              severity: "error",
+              nodeIndex: nIdx,
+              section: "Writing",
+              message: `Delegate <writing> references "${ref}", which is neither $<node>$<var> nor a sync group defined in <meta>.`,
+            });
           }
           continue;
         }
@@ -1316,7 +1602,7 @@ function validateFnModel(model) {
             message: `Delegate <writing> references "${ref}", but Node #${targetNodeId} does not exist (or is a DELEGATE node).`,
           });
         } else {
-          const found = (targetNode.variables || []).find((tv) => tv.name === targetVarName);
+          const found = findTargetNodeVariable(targetNode, targetVarName);
           if (!found) {
             diagnostics.push({
               severity: "error",
@@ -1413,7 +1699,7 @@ function validateFnModel(model) {
             message: `${contextDesc} references "${varRef}", but Node ${targetNodeId} is not defined in this file.`,
           });
         } else {
-          const found = targetNode.variables.find((tv) => tv.name === targetVarName && tv.isGlobal);
+          const found = findTargetNodeVariable(targetNode, targetVarName, true);
           if (!found) {
             diagnostics.push({
               severity: "error",
@@ -1452,7 +1738,7 @@ function validateFnModel(model) {
       if (crossMatch) {
         const targetNode = nodeMap.get(parseInt(crossMatch[1], 10));
         if (targetNode) {
-          targetVar = targetNode.variables.find((tv) => tv.name === crossMatch[2] && tv.isGlobal) || null;
+          targetVar = findTargetNodeVariable(targetNode, crossMatch[2], true);
         }
       } else {
         targetVar = localVars.get(refStr) || null;
@@ -1795,12 +2081,49 @@ function computeFnModelDiff(oldModel, newModel) {
         }
       }
 
-      const oldWritingMap = new Map(
-        (oldNode.delegateWriting || []).map((w) => [w.ref, w.type])
-      );
-      const newWritingMap = new Map(
-        (newNode.delegateWriting || []).map((w) => [w.ref, w.type])
-      );
+      const expandWritingMap = (delNode) => {
+        const sgMap = new Map();
+        for (const sg of delNode?.meta?.syncGroups || []) {
+          if (sg?.name && Array.isArray(sg.refs)) {
+            sgMap.set(String(sg.name).trim(), sg.refs.map((r) => String(r).trim()).filter(Boolean));
+          }
+        }
+        const expandRef = (rawRef) => {
+          const r = String(rawRef || "").trim();
+          return sgMap.has(r) ? sgMap.get(r) : [r];
+        };
+        const out = new Map();
+        for (const w of delNode?.delegateWriting || []) {
+          if (!w || !w.ref) continue;
+          const wRef = String(w.ref).trim();
+          const wType = String(w.type || "string").trim();
+          if (wType === "array" && wRef.startsWith("[") && wRef.endsWith("]")) {
+            const members = Array.isArray(w.refs) && w.refs.length > 0
+              ? w.refs
+              : wRef.slice(1, -1).split(",").map((s) => s.trim()).filter(Boolean);
+            const expanded = [];
+            for (const m of members) {
+              for (const er of expandRef(m)) {
+                if (!expanded.includes(er)) expanded.push(er);
+              }
+            }
+            if (expanded.length > 0) {
+              out.set(`[${expanded.join(", ")}]`, "array");
+            }
+          } else if (sgMap.has(wRef)) {
+            const expanded = sgMap.get(wRef);
+            if (expanded.length > 0) {
+              out.set(`[${expanded.join(", ")}]`, "array");
+            }
+          } else {
+            out.set(wRef, wType);
+          }
+        }
+        return out;
+      };
+
+      const oldWritingMap = expandWritingMap(oldNode);
+      const newWritingMap = expandWritingMap(newNode);
       for (const [ref] of oldWritingMap.entries()) {
         if (!newWritingMap.has(ref)) {
           changes.push({

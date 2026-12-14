@@ -174,6 +174,122 @@
       font-size: 12.5px;
       white-space: pre-wrap;
     }
+    .btn-basic-guide-pulse {
+      position: relative;
+      border-color: var(--warning) !important;
+      background: rgba(210, 153, 34, 0.16) !important;
+      color: var(--text-main) !important;
+      animation: basicGuidePulse 1.8s ease-in-out infinite;
+    }
+    .btn-basic-guide-pulse::after {
+      content: "";
+      position: absolute;
+      top: -3px;
+      right: -3px;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--warning);
+      box-shadow: 0 0 8px var(--warning);
+    }
+    @keyframes basicGuidePulse {
+      0% {
+        box-shadow: 0 0 0 0 rgba(210, 153, 34, 0.7);
+        transform: scale(1);
+      }
+      55% {
+        box-shadow: 0 0 0 9px rgba(210, 153, 34, 0);
+        transform: scale(1.03);
+      }
+      100% {
+        box-shadow: 0 0 0 0 rgba(210, 153, 34, 0);
+        transform: scale(1);
+      }
+    }
+    .guide-intro {
+      padding: 10px 12px;
+      border-radius: 6px;
+      border: 1px solid rgba(47, 129, 247, 0.35);
+      background: rgba(47, 129, 247, 0.09);
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--text-main);
+    }
+    .guide-steps-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .guide-step {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      padding: 11px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-app);
+    }
+    .guide-step-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: rgba(47, 129, 247, 0.18);
+      border: 1px solid rgba(47, 129, 247, 0.45);
+      color: var(--primary);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .guide-step-content {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+      flex: 1;
+    }
+    .guide-step-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-main);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .guide-step-desc {
+      margin: 0;
+      font-size: 12px;
+      line-height: 1.55;
+      color: var(--text-muted);
+    }
+    .guide-step-bullets {
+      margin: 2px 0 0 16px;
+      padding: 0;
+      font-size: 12px;
+      line-height: 1.55;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .guide-step-bullets strong,
+    .guide-step-desc strong {
+      color: var(--text-main);
+    }
+    .guide-tip-box {
+      padding: 9px 12px;
+      border-radius: 6px;
+      border: 1px dashed var(--border);
+      background: var(--bg-card);
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: var(--text-muted);
+    }
     @media (max-width: 980px) {
       #hubCardBody {
         grid-template-columns: 1fr 1fr;
@@ -220,6 +336,10 @@
       </div>
       <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+          <a href="#streamerSegment" class="streamer-pill disconnected" id="hubStreamerStatusPill" title="Live fn-streamer connection state">
+            <span class="streamer-pill-dot"></span>
+            <span id="hubStreamerStatusLabel">🎥 Streamer: Disconnected</span>
+          </a>
           <div class="aau-status-pill" id="fullConfigStatusPill" title="Status of saved Forge Node instance configuration (AAU/script/full-configuration/full-configuration.conf)">
             <span class="aau-dot" id="fullConfigStatusDot"></span>
             <span id="fullConfigStatusLabel">No default configuration</span>
@@ -232,6 +352,9 @@
           </button>
           <button type="button" class="btn btn-sm btn-secondary" onclick="fetch('/api/auth/logout',{method:'POST'}).finally(()=>location.href='/login.html')" title="Sign out">
             Sign Out
+          </button>
+          <button type="button" class="btn btn-sm btn-secondary" id="btnBasicInstructions" title="Spark Basic Setup Instructions" aria-label="Basic Setup Guide">
+            🧭 Setup Guide
           </button>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
@@ -634,15 +757,15 @@
             <span class="subcard-badge badge-switch">Streaming</span>
           </div>
           <p style="color:var(--text-muted);font-size:12px;line-height:1.5;">
-            Connect an external <code>UI/fn-streamer</code> container (disabled by default), push Forge Node's CA &amp; broker certificates, and attach <code>[STREAM]</code> nodes with their authorized <code>[DELEGATE]</code> users.
+            Connect an external <code>UI/fn-streamer</code> container to push Forge Node's CA &amp; broker certificates and immediately connect <strong>all</strong> <code>[STREAM]</code> nodes (and their authorized <code>[DELEGATE]</code> users) from <code>working.fn</code>. Disconnecting immediately detaches all stream nodes.
           </p>
         </div>
 
         <div style="display:flex;flex-direction:column;gap:10px;padding-top:8px;border-top:1px dashed var(--border);">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-            <div class="aau-status-pill" id="streamerStatusPill">
-              <span class="aau-dot" id="streamerStatusDot"></span>
-              <span id="streamerStatusLabel">Streamer: Disconnected</span>
+            <div class="streamer-pill disconnected" id="streamerStatusPill">
+              <span class="streamer-pill-dot" id="streamerStatusDot"></span>
+              <span id="streamerStatusLabel">🎥 Streamer: Disconnected</span>
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
               <button type="button" class="btn btn-primary btn-sm" id="btnOpenConnectStreamer">
@@ -654,15 +777,11 @@
             </div>
           </div>
 
-          <div id="streamerAttachRow" class="hidden" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px dashed var(--border);">
-            <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:220px;">
-              <label for="selStreamNodeAttach" style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Stream Node</label>
-              <select id="selStreamNodeAttach" class="select select-sm input-mono" style="flex:1;min-width:180px;"></select>
-            </div>
-            <button type="button" class="btn btn-primary btn-sm" id="btnAttachStreamNode">
-              🔗 Attach Nodes
-            </button>
+          <div id="streamerStateNotice" class="stream-state-banner disconnected">
+            <span>⚠️ Streamer Disconnected — all <code>[STREAM]</code> nodes are currently offline.</span>
           </div>
+
+          <div id="streamNodesLiveGrid" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
 
           <div id="streamerErrorBanner" class="startup-error-banner hidden" role="alert">
             <div class="startup-error-header">
@@ -670,6 +789,48 @@
               <button type="button" class="startup-error-dismiss" id="btnDismissStreamerError" title="Dismiss">✕</button>
             </div>
             <pre id="streamerErrorDetails" class="startup-error-details"></pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- Row 4 (col 3): API Bridge (fn-api-bridge) -->
+      <div class="subcard span-1" id="apiBridgeSegment" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div class="subcard-top">
+            <span class="card-title">🌐 API Bridge (<code>fn-api-bridge</code>)</span>
+            <span class="subcard-badge badge-valCondition">HTTPS ↔ MQTTS</span>
+          </div>
+          <p style="color:var(--text-muted);font-size:12px;line-height:1.5;">
+            Optional external <code>UI/fn-api-bridge</code> container letting hardware/wrapper nodes connect over HTTPS (<code>SSE</code> + <code>POST /publish</code> or <code>/sync</code>) using node MQTT credentials.
+          </p>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:10px;padding-top:8px;border-top:1px dashed var(--border);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div class="streamer-pill disconnected" id="apiBridgeStatusPill">
+              <span class="streamer-pill-dot" id="apiBridgeStatusDot"></span>
+              <span id="apiBridgeStatusLabel">API Bridge: Disconnected</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary btn-sm" id="btnOpenConnectApiBridge">
+                🔌 Connect Bridge
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm hidden" id="btnDisconnectApiBridge">
+                ⏹ Disconnect
+              </button>
+            </div>
+          </div>
+
+          <div id="apiBridgeStateNotice" class="stream-state-banner disconnected">
+            <span>🔴 <strong>API Bridge Disconnected</strong> — Nodes must connect directly over MQTTS (8883) unless enabled.</span>
+          </div>
+
+          <div id="apiBridgeErrorBanner" class="startup-error-banner hidden" role="alert">
+            <div class="startup-error-header">
+              <span id="apiBridgeErrorTitle">⚠️ API Bridge Error</span>
+              <button type="button" class="startup-error-dismiss" id="btnDismissApiBridgeError" title="Dismiss">✕</button>
+            </div>
+            <pre id="apiBridgeErrorDetails" class="startup-error-details"></pre>
           </div>
         </div>
       </div>
@@ -700,6 +861,46 @@
       <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="btn btn-secondary" id="btnCancelStreamerModal">Cancel</button>
         <button type="button" class="btn btn-primary" id="btnSubmitConnectStreamer">Connect &amp; Send Certs</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Connect API Bridge Modal -->
+  <div class="modal-backdrop hidden" id="apiBridgeConnectModal">
+    <div class="modal" style="width:460px;max-width:94vw;">
+      <div class="modal-header">
+        <h3>🌐 Connect to fn-api-bridge</h3>
+        <button type="button" class="btn-icon" id="btnCloseApiBridgeModal">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="field-group">
+          <label class="field-label" for="inpApiBridgeUrl">API Bridge URL</label>
+          <input type="text" id="inpApiBridgeUrl" class="input input-sm input-mono" value="https://localhost:10444" placeholder="https://fn-api-bridge:443" />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div class="field-group">
+            <label class="field-label" for="inpApiBridgeUser">Admin Username</label>
+            <input type="text" id="inpApiBridgeUser" class="input input-sm input-mono" placeholder="API_BRIDGE_ADMIN_USER" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="inpApiBridgePass">Admin Password</label>
+            <input type="password" id="inpApiBridgePass" class="input input-sm" placeholder="API_BRIDGE_ADMIN_PASSWORD" />
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1.5fr 0.7fr;gap:10px;padding-top:6px;border-top:1px dashed var(--border);">
+          <div class="field-group">
+            <label class="field-label" for="inpApiBridgeBrokerHost">MQTT Broker Host (for bridge)</label>
+            <input type="text" id="inpApiBridgeBrokerHost" class="input input-sm input-mono" placeholder="192.168.0.35 or remote host" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="inpApiBridgeBrokerPort">MQTT Port</label>
+            <input type="number" id="inpApiBridgeBrokerPort" class="input input-sm input-mono" value="8883" />
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn btn-secondary" id="btnCancelApiBridgeModal">Cancel</button>
+        <button type="button" class="btn btn-primary" id="btnSubmitConnectApiBridge">Connect &amp; Sync Certs</button>
       </div>
     </div>
   </div>
@@ -840,6 +1041,121 @@
           <button type="button" class="btn btn-secondary" id="btnCloseNotesFooter">Close</button>
           <button type="button" class="btn btn-primary" id="btnSaveNotes">💾 Save Notes</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Spark Basic Setup Instructions Modal -->
+  <div class="modal-backdrop hidden" id="basicInstructionsModal">
+    <div class="modal" style="width:720px;max-width:95vw;">
+      <div class="modal-header">
+        <h3>🧭 Forge Node Spark — Basic Setup Instructions</h3>
+        <button type="button" class="btn-icon" id="btnCloseBasicInstructions" title="Close" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body" style="max-height:74vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px;">
+        <div class="guide-intro">
+          Welcome to <strong>Forge Node Spark</strong> (the Forge Node server). To get your system operational and communicating securely with your nodes, complete the core setup steps below:
+        </div>
+
+        <div class="guide-steps-list">
+          <div class="guide-step">
+            <span class="guide-step-num">1</span>
+            <div class="guide-step-content">
+              <div class="guide-step-title">
+                <span>🔐 TLS Certificates (Required in Every Case)</span>
+                <span class="subcard-badge badge-valCondition">SHARED/</span>
+              </div>
+              <p class="guide-step-desc">
+                In every setup — whether you run local or remote services — Spark needs TLS certificates (<code>ca.crt</code>, <code>broker.crt</code>, <code>broker.key</code>) in <code>SHARED/</code> to encrypt communication.
+              </p>
+              <ul class="guide-step-bullets">
+                <li><strong>Create new certificates:</strong> In the <strong>Certificates</strong> card, click <strong>🔄 Create / Replace</strong> to generate a self-signed certificate set.</li>
+                <li><strong>Import existing certificates:</strong> Click <strong>⬆ Upload</strong> (or <strong>♻️ Restore</strong> from backup) if you already have certificates you want to reuse.</li>
+                <li>Use <strong>🔍 Certificate Details</strong> to view fingerprints for flashing nodes, and <strong>⬇ Download</strong> or <strong>📦 Backup</strong> to keep safe copies.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="guide-step">
+            <span class="guide-step-num">2</span>
+            <div class="guide-step-content">
+              <div class="guide-step-title">
+                <span>📝 .fn Script (Required)</span>
+                <span class="subcard-badge badge-valCondition">AAU/script/</span>
+              </div>
+              <p class="guide-step-desc">
+                A <code>.fn</code> script is always necessary — it defines all of your nodes (<code>MASTER</code>, <code>SHUNT</code>, <code>BRIDGE</code>, <code>SLAVE</code>, <code>DELEGATE</code>, <code>STREAM</code>), variables, sensors, elements, and automation logic.
+              </p>
+              <ul class="guide-step-bullets">
+                <li>Open <strong>📝 .fn Script Studio</strong> to create, edit, validate, or upload your <code>.fn</code> script.</li>
+                <li>Set your script as the <strong>default / operational script</strong> (<code>working.fn</code> / <code>default-script.conf</code>) so the AAU and MQTT Monitor know your node topology and topics.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="guide-step">
+            <span class="guide-step-num">3</span>
+            <div class="guide-step-content">
+              <div class="guide-step-title">
+                <span>🔌 MQTT Server — Local on Spark or Remote</span>
+                <span class="subcard-badge badge-switch">MQTT</span>
+              </div>
+              <p class="guide-step-desc">
+                Nodes and the AAU exchange messages through an encrypted Mosquitto MQTT server. Choose the option that fits your deployment in the <strong>MQTT Server Connection</strong> card:
+              </p>
+              <ul class="guide-step-bullets">
+                <li><strong>Local MQTT Server:</strong> Uncheck <strong>Remote MQTT Server</strong> to run Mosquitto directly on Spark. Click <strong>⚙️ Configure new local MQTT server</strong> (or <strong>🗄 Load</strong> / <strong>⬆ Upload</strong> a saved configuration), then click <strong>⚙️ Apply configuration</strong> and <strong>▶ Start server</strong>.</li>
+                <li><strong>Remote MQTT Server:</strong> Keep <strong>Remote MQTT Server</strong> checked if your MQTT broker runs on another server or external host.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="guide-step">
+            <span class="guide-step-num">4</span>
+            <div class="guide-step-content">
+              <div class="guide-step-title">
+                <span>⚙️ AAU — Local on Spark or Remote</span>
+                <span class="subcard-badge badge-timeLim">AAU</span>
+              </div>
+              <p class="guide-step-desc">
+                The <strong>Auxiliary Automation Unit (AAU)</strong> runs your <code>.fn</code> script logic and coordinates all nodes. In the <strong>Auxiliary Automation Unit (AAU)</strong> card:
+              </p>
+              <ul class="guide-step-bullets">
+                <li><strong>Local AAU on Spark:</strong> Uncheck <strong>Remote AAU</strong> to run the AAU right here on Spark (this also uses the local MQTT mode). Click <strong>⚙️ Set up AAU</strong> (or <strong>🗄 Load Config</strong>) to set your script, certificates, and broker settings, then click <strong>▶ Start local AAU</strong>.</li>
+                <li><strong>Remote AAU:</strong> Keep <strong>Remote AAU</strong> checked if your AAU engine runs on a separate machine while you use this dashboard to manage scripts, certificates, and monitoring.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="guide-step">
+            <span class="guide-step-num">5</span>
+            <div class="guide-step-content">
+              <div class="guide-step-title">
+                <span>📡 MQTT Real-Time Monitor</span>
+                <span class="subcard-badge badge-switch">Live MQTT</span>
+              </div>
+              <p class="guide-step-desc">
+                Once your certificates, <code>.fn</code> script, and MQTT server are ready, use <strong>📡 MQTT Real-Time Monitor</strong> to inspect live communication with your nodes:
+              </p>
+              <ul class="guide-step-bullets">
+                <li>First click <strong>▶ Activate Bridge</strong> on the <strong>MQTT Real-Time Monitor</strong> card (default port <code>8765</code>).</li>
+                <li>Open <strong>📡 MQTT Real-Time Monitor</strong>, connect with your local or remote MQTT broker settings, and monitor real-time node topics and admin channel traffic parsed from <code>AAU/script/working.fn</code>.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="guide-tip-box">
+          <strong>Tip:</strong> Once everything is configured, click <strong>💾 Save Present Forge Node Instance Configuration</strong> in the dashboard header to save your setup (<code>full-configuration.conf</code>). You can reopen this guide anytime from the <strong>🧭 Setup Guide</strong> button in the corner.
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--text-muted);">
+          <code>AAU/script/basic-instructions/basic_instruction_checked.conf</code>
+          <span id="basicInstructionsStatusText">Status: Checking…</span>
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn btn-primary" id="btnFooterCloseBasicInstructions">Got It</button>
       </div>
     </div>
   </div>
@@ -2743,13 +3059,14 @@
     }
 
     // --- Streamer (fn-streamer) Controls ---
-    const streamerStatusDot = document.getElementById("streamerStatusDot");
+    const hubStreamerStatusPill = document.getElementById("hubStreamerStatusPill");
+    const hubStreamerStatusLabel = document.getElementById("hubStreamerStatusLabel");
+    const streamerStatusPill = document.getElementById("streamerStatusPill");
     const streamerStatusLabel = document.getElementById("streamerStatusLabel");
     const btnOpenConnectStreamer = document.getElementById("btnOpenConnectStreamer");
     const btnDisconnectStreamer = document.getElementById("btnDisconnectStreamer");
-    const streamerAttachRow = document.getElementById("streamerAttachRow");
-    const selStreamNodeAttach = document.getElementById("selStreamNodeAttach");
-    const btnAttachStreamNode = document.getElementById("btnAttachStreamNode");
+    const streamerStateNotice = document.getElementById("streamerStateNotice");
+    const streamNodesLiveGrid = document.getElementById("streamNodesLiveGrid");
     const streamerErrorBanner = document.getElementById("streamerErrorBanner");
     const streamerErrorTitle = document.getElementById("streamerErrorTitle");
     const streamerErrorDetails = document.getElementById("streamerErrorDetails");
@@ -2766,6 +3083,14 @@
       btnDismissStreamerError.addEventListener("click", () => hideServiceError(streamerErrorBanner));
     }
 
+    function escapeStreamerHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
     async function refreshStreamerStatus() {
       try {
         const res = await fetch("/api/streamer/status", { cache: "no-store" });
@@ -2774,48 +3099,83 @@
         const isConn = Boolean(data.connected);
         const nodes = Array.isArray(data.streamNodes) ? data.streamNodes : [];
         const attached = Array.isArray(data.attachedIndices) ? data.attachedIndices : [];
+        const attachedSet = new Set(attached.map((x) => Number(x)));
+        const connectedNodesCount = isConn ? nodes.filter((n) => attachedSet.has(Number(n.index))).length : 0;
 
-        if (isConn) {
-          streamerStatusDot.classList.add("running");
-          const certTag = data.certsSent ? " · Certs synced" : "";
-          const attTag = attached.length ? ` · Attached (${attached.length})` : "";
-          streamerStatusLabel.textContent = `Streamer: Connected${certTag}${attTag}`;
-          streamerStatusLabel.style.color = "var(--success)";
-          btnOpenConnectStreamer.classList.add("hidden");
-          btnDisconnectStreamer.classList.remove("hidden");
-          streamerAttachRow.classList.remove("hidden");
-          streamerAttachRow.style.display = "flex";
-        } else {
-          streamerStatusDot.classList.remove("running");
-          streamerStatusLabel.textContent = "Streamer: Disconnected";
-          streamerStatusLabel.style.color = "var(--text-muted)";
-          btnOpenConnectStreamer.classList.remove("hidden");
-          btnDisconnectStreamer.classList.add("hidden");
-          streamerAttachRow.classList.add("hidden");
-          streamerAttachRow.style.display = "none";
+        if (streamerStatusPill) {
+          streamerStatusPill.classList.toggle("connected", isConn);
+          streamerStatusPill.classList.toggle("disconnected", !isConn);
+        }
+        if (hubStreamerStatusPill) {
+          hubStreamerStatusPill.classList.toggle("connected", isConn);
+          hubStreamerStatusPill.classList.toggle("disconnected", !isConn);
         }
 
-        if (selStreamNodeAttach) {
-          const prevVal = selStreamNodeAttach.value;
-          selStreamNodeAttach.innerHTML = "";
-          if (nodes.length === 0) {
-            const opt = document.createElement("option");
-            opt.value = "";
-            opt.textContent = "No [STREAM] nodes in working.fn";
-            selStreamNodeAttach.appendChild(opt);
-          } else {
-            const allOpt = document.createElement("option");
-            allOpt.value = "ALL";
-            allOpt.textContent = `All [STREAM] nodes (${nodes.length})`;
-            selStreamNodeAttach.appendChild(allOpt);
-            for (const n of nodes) {
-              const opt = document.createElement("option");
-              opt.value = String(n.index);
-              opt.textContent = `#${n.index} ${n.name} (${n.topic})`;
-              selStreamNodeAttach.appendChild(opt);
+        if (isConn) {
+          const certTag = data.certsSent ? " · Certs synced" : "";
+          const streamTag = nodes.length > 0
+            ? ` · ${connectedNodesCount}/${nodes.length} Stream(s) Connected`
+            : " · 0 [STREAM] nodes";
+          streamerStatusLabel.textContent = `🎥 Streamer: Connected${certTag}${streamTag}`;
+          if (hubStreamerStatusLabel) {
+            hubStreamerStatusLabel.textContent = nodes.length > 0
+              ? `🎥 Streamer: Connected (${connectedNodesCount}/${nodes.length} streams live)`
+              : "🎥 Streamer: Connected (0 streams)";
+          }
+          btnOpenConnectStreamer.classList.add("hidden");
+          btnDisconnectStreamer.classList.remove("hidden");
+          if (streamerStateNotice) {
+            streamerStateNotice.className = "stream-state-banner connected";
+            if (nodes.length > 0) {
+              streamerStateNotice.innerHTML = `<span>🟢 <strong>All ${nodes.length} [STREAM] node(s) connected</strong> to <code>${escapeStreamerHtml(data.streamerUrl || "fn-streamer")}</code> and ready to stream.</span><span class="stream-node-badge connected">● ACTIVE</span>`;
+            } else {
+              streamerStateNotice.innerHTML = `<span>🟢 <strong>fn-streamer connected</strong> (${escapeStreamerHtml(data.streamerUrl || "")}). Add a <code>[STREAM]</code> node in <code>working.fn</code> to auto-connect it.</span><span class="stream-node-badge connected">● READY</span>`;
             }
           }
-          if (prevVal) selStreamNodeAttach.value = prevVal;
+        } else {
+          streamerStatusLabel.textContent = "🎥 Streamer: Disconnected";
+          if (hubStreamerStatusLabel) {
+            hubStreamerStatusLabel.textContent = nodes.length > 0
+              ? `🎥 Streamer: Disconnected (${nodes.length} stream(s) offline)`
+              : "🎥 Streamer: Disconnected";
+          }
+          btnOpenConnectStreamer.classList.remove("hidden");
+          btnDisconnectStreamer.classList.add("hidden");
+          if (streamerStateNotice) {
+            streamerStateNotice.className = "stream-state-banner disconnected";
+            streamerStateNotice.innerHTML = nodes.length > 0
+              ? `<span>🔴 <strong>Streamer Disconnected</strong> — ${nodes.length} <code>[STREAM]</code> node(s) in <code>working.fn</code> are currently disconnected.</span><span class="stream-node-badge disconnected">○ OFFLINE</span>`
+              : `<span>🔴 <strong>Streamer Disconnected</strong> — Connect <code>fn-streamer</code> to auto-connect all <code>[STREAM]</code> nodes.</span><span class="stream-node-badge disconnected">○ OFFLINE</span>`;
+          }
+        }
+
+        if (data.lastSyncError) {
+          showServiceError(streamerErrorBanner, streamerErrorTitle, streamerErrorDetails, "Stream Auto-Sync Warning", data.lastSyncError);
+        }
+
+        if (streamNodesLiveGrid) {
+          if (nodes.length === 0) {
+            streamNodesLiveGrid.innerHTML = `<div style="font-size:11.5px;color:var(--text-dim);">No <code>[STREAM]</code> nodes currently defined in <code>AAU/script/working.fn</code>.</div>`;
+          } else {
+            streamNodesLiveGrid.innerHTML = nodes.map((n) => {
+              const nodeConn = isConn && (Boolean(n.connected) || attachedSet.has(Number(n.index)));
+              const ctrls = Array.isArray(n.controls)
+                ? n.controls.map((c) => `${escapeStreamerHtml(c.varName)} (${escapeStreamerHtml(c.mode)} ${escapeStreamerHtml(c.extension)})`).join(", ")
+                : "";
+              return `
+                <div style="flex:1;min-width:230px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 11px;border-radius:8px;border:1px solid ${nodeConn ? "rgba(63,185,80,0.45)" : "rgba(248,81,73,0.35)"};background:${nodeConn ? "rgba(63,185,80,0.08)" : "var(--bg-app)"};">
+                  <div style="display:flex;align-items:center;gap:9px;min-width:0;">
+                    <span style="font-size:17px;line-height:1;filter:${nodeConn ? "drop-shadow(0 0 6px rgba(63,185,80,0.65))" : "grayscale(0.8) opacity(0.7)"};" title="${nodeConn ? "Stream Connected" : "Stream Disconnected"}">🎥</span>
+                    <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+                      <span style="font-size:12px;font-weight:700;color:var(--text-main);font-family:var(--font-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">#${escapeStreamerHtml(n.index)} ${escapeStreamerHtml(n.name)} <span style="color:var(--text-muted);font-weight:400;">(${escapeStreamerHtml(n.topic)})</span></span>
+                      <span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">${ctrls || "No stream variables"}</span>
+                    </div>
+                  </div>
+                  <span class="stream-node-badge ${nodeConn ? "connected" : "disconnected"}">${nodeConn ? "● CONNECTED" : "○ DISCONNECTED"}</span>
+                </div>
+              `;
+            }).join("");
+          }
         }
       } catch (_) {}
     }
@@ -2851,7 +3211,12 @@
             throw new Error(data.error || "Failed to connect to fn-streamer");
           }
           streamerConnectModal.classList.add("hidden");
-          showToast(data.certsSent ? "Connected to fn-streamer & pushed certificates" : "Connected to fn-streamer");
+          const cnt = Number(data.streamCount || 0);
+          showToast(
+            cnt > 0
+              ? `Connected to fn-streamer & automatically connected ${cnt} stream node(s)`
+              : (data.certsSent ? "Connected to fn-streamer & pushed certificates" : "Connected to fn-streamer")
+          );
           refreshStreamerStatus();
         } catch (err) {
           showServiceError(streamerErrorBanner, streamerErrorTitle, streamerErrorDetails, "Failed to connect Streamer", err.message);
@@ -2866,45 +3231,138 @@
       btnDisconnectStreamer.addEventListener("click", async () => {
         await fetch("/api/streamer/disconnect", { method: "POST" }).catch(() => {});
         hideServiceError(streamerErrorBanner);
-        showToast("Streamer disconnected");
+        showToast("Streamer disconnected — all stream nodes detached");
         refreshStreamerStatus();
-      });
-    }
-    if (btnAttachStreamNode) {
-      btnAttachStreamNode.addEventListener("click", async () => {
-        const val = selStreamNodeAttach.value;
-        if (!val) {
-          showToast("No [STREAM] node selected", true);
-          return;
-        }
-        btnAttachStreamNode.disabled = true;
-        btnAttachStreamNode.textContent = "Attaching…";
-        hideServiceError(streamerErrorBanner);
-        try {
-          const payload = val === "ALL" ? {} : { nodeIndex: Number(val) };
-          const res = await fetch("/api/streamer/attach", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload)
-          });
-          const data = await res.json();
-          if (!res.ok || !data.ok) {
-            throw new Error(data.error || "Failed to attach stream nodes");
-          }
-          showToast(`Attached ${data.streamCount} stream node(s) & ${data.delegateCount} authorized delegate(s)`);
-          refreshStreamerStatus();
-        } catch (err) {
-          showServiceError(streamerErrorBanner, streamerErrorTitle, streamerErrorDetails, "Failed to attach Stream Nodes", err.message);
-          showToast("Attach failed", true);
-        } finally {
-          btnAttachStreamNode.disabled = false;
-          btnAttachStreamNode.textContent = "🔗 Attach Nodes";
-        }
       });
     }
 
     refreshStreamerStatus();
+    window.addEventListener("pageshow", refreshStreamerStatus);
     setInterval(refreshStreamerStatus, 4000);
+
+    // --- API Bridge (fn-api-bridge) Controls ---
+    const apiBridgeStatusPill = document.getElementById("apiBridgeStatusPill");
+    const apiBridgeStatusLabel = document.getElementById("apiBridgeStatusLabel");
+    const btnOpenConnectApiBridge = document.getElementById("btnOpenConnectApiBridge");
+    const btnDisconnectApiBridge = document.getElementById("btnDisconnectApiBridge");
+    const apiBridgeStateNotice = document.getElementById("apiBridgeStateNotice");
+    const apiBridgeErrorBanner = document.getElementById("apiBridgeErrorBanner");
+    const apiBridgeErrorTitle = document.getElementById("apiBridgeErrorTitle");
+    const apiBridgeErrorDetails = document.getElementById("apiBridgeErrorDetails");
+    const btnDismissApiBridgeError = document.getElementById("btnDismissApiBridgeError");
+    const apiBridgeConnectModal = document.getElementById("apiBridgeConnectModal");
+    const btnCloseApiBridgeModal = document.getElementById("btnCloseApiBridgeModal");
+    const btnCancelApiBridgeModal = document.getElementById("btnCancelApiBridgeModal");
+    const btnSubmitConnectApiBridge = document.getElementById("btnSubmitConnectApiBridge");
+    const inpApiBridgeUrl = document.getElementById("inpApiBridgeUrl");
+    const inpApiBridgeUser = document.getElementById("inpApiBridgeUser");
+    const inpApiBridgePass = document.getElementById("inpApiBridgePass");
+    const inpApiBridgeBrokerHost = document.getElementById("inpApiBridgeBrokerHost");
+    const inpApiBridgeBrokerPort = document.getElementById("inpApiBridgeBrokerPort");
+
+    if (btnDismissApiBridgeError) {
+      btnDismissApiBridgeError.addEventListener("click", () => hideServiceError(apiBridgeErrorBanner));
+    }
+
+    async function refreshApiBridgeStatus() {
+      try {
+        const res = await fetch("/api/api-bridge/status", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        const isConn = Boolean(data.connected);
+
+        if (inpApiBridgeBrokerHost && !inpApiBridgeBrokerHost.value && data.suggestedBrokerHost) {
+          inpApiBridgeBrokerHost.value = data.suggestedBrokerHost;
+        }
+        if (inpApiBridgeBrokerPort && data.suggestedBrokerPort && !isConn) {
+          inpApiBridgeBrokerPort.value = String(data.suggestedBrokerPort);
+        }
+
+        if (apiBridgeStatusPill) {
+          apiBridgeStatusPill.classList.toggle("connected", isConn);
+          apiBridgeStatusPill.classList.toggle("disconnected", !isConn);
+        }
+        if (isConn) {
+          const certTag = data.certsSent ? " · Certs synced" : "";
+          apiBridgeStatusLabel.textContent = `🌐 API Bridge: Connected${certTag}`;
+          btnOpenConnectApiBridge.classList.add("hidden");
+          btnDisconnectApiBridge.classList.remove("hidden");
+          if (apiBridgeStateNotice) {
+            apiBridgeStateNotice.className = "stream-state-banner connected";
+            const brokerDesc = data.brokerHost ? `${escapeStreamerHtml(data.brokerHost)}:${escapeStreamerHtml(data.brokerPort)}` : "configured";
+            apiBridgeStateNotice.innerHTML = `<span>🟢 <strong>Connected</strong> to <code>${escapeStreamerHtml(data.bridgeUrl || "fn-api-bridge")}</code> (MQTT: <code>${brokerDesc}</code>).</span><span class="stream-node-badge connected">● ACTIVE</span>`;
+          }
+        } else {
+          apiBridgeStatusLabel.textContent = "🌐 API Bridge: Disconnected";
+          btnOpenConnectApiBridge.classList.remove("hidden");
+          btnDisconnectApiBridge.classList.add("hidden");
+          if (apiBridgeStateNotice) {
+            apiBridgeStateNotice.className = "stream-state-banner disconnected";
+            apiBridgeStateNotice.innerHTML = `<span>🔴 <strong>API Bridge Disconnected</strong> — Connect <code>fn-api-bridge</code> to sync MQTT certificates and broker settings.</span><span class="stream-node-badge disconnected">○ OFFLINE</span>`;
+          }
+        }
+        if (data.lastSyncError) {
+          showServiceError(apiBridgeErrorBanner, apiBridgeErrorTitle, apiBridgeErrorDetails, "API Bridge Warning", data.lastSyncError);
+        }
+      } catch (_) {}
+    }
+
+    if (btnOpenConnectApiBridge) {
+      btnOpenConnectApiBridge.addEventListener("click", () => {
+        apiBridgeConnectModal.classList.remove("hidden");
+      });
+    }
+    if (btnCloseApiBridgeModal) {
+      btnCloseApiBridgeModal.addEventListener("click", () => apiBridgeConnectModal.classList.add("hidden"));
+    }
+    if (btnCancelApiBridgeModal) {
+      btnCancelApiBridgeModal.addEventListener("click", () => apiBridgeConnectModal.classList.add("hidden"));
+    }
+    if (btnSubmitConnectApiBridge) {
+      btnSubmitConnectApiBridge.addEventListener("click", async () => {
+        btnSubmitConnectApiBridge.disabled = true;
+        btnSubmitConnectApiBridge.textContent = "Connecting…";
+        hideServiceError(apiBridgeErrorBanner);
+        try {
+          const res = await fetch("/api/api-bridge/connect", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              url: inpApiBridgeUrl.value.trim(),
+              username: inpApiBridgeUser.value.trim(),
+              password: inpApiBridgePass.value,
+              brokerHost: inpApiBridgeBrokerHost.value.trim(),
+              brokerPort: Number(inpApiBridgeBrokerPort.value || 8883)
+            })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            throw new Error(data.error || "Failed to connect to fn-api-bridge");
+          }
+          apiBridgeConnectModal.classList.add("hidden");
+          showToast(data.certsSent ? "Connected to fn-api-bridge & synced certificates" : "Connected to fn-api-bridge");
+          refreshApiBridgeStatus();
+        } catch (err) {
+          showServiceError(apiBridgeErrorBanner, apiBridgeErrorTitle, apiBridgeErrorDetails, "Failed to connect API Bridge", err.message);
+          showToast("API Bridge connection failed", true);
+        } finally {
+          btnSubmitConnectApiBridge.disabled = false;
+          btnSubmitConnectApiBridge.textContent = "Connect & Sync Certs";
+        }
+      });
+    }
+    if (btnDisconnectApiBridge) {
+      btnDisconnectApiBridge.addEventListener("click", async () => {
+        await fetch("/api/api-bridge/disconnect", { method: "POST" }).catch(() => {});
+        hideServiceError(apiBridgeErrorBanner);
+        showToast("API Bridge disconnected");
+        refreshApiBridgeStatus();
+      });
+    }
+
+    refreshApiBridgeStatus();
+    window.addEventListener("pageshow", refreshApiBridgeStatus);
+    setInterval(refreshApiBridgeStatus, 4000);
 
     // --- Instance Notes Dialog ---
     const btnOpenNotes = document.getElementById("btnOpenNotes");
@@ -3089,10 +3547,106 @@
     }
 
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && notesModal && !notesModal.classList.contains("hidden")) {
-        closeNotesModal();
+      if (e.key === "Escape") {
+        if (notesModal && !notesModal.classList.contains("hidden")) {
+          closeNotesModal();
+        }
+        if (basicInstructionsModal && !basicInstructionsModal.classList.contains("hidden")) {
+          closeBasicInstructionsModal();
+        }
       }
     });
+
+    // --- Basic Setup Instructions (New User Pulsing Corner Button & Dialog) ---
+    const btnBasicInstructions = document.getElementById("btnBasicInstructions");
+    const basicInstructionsModal = document.getElementById("basicInstructionsModal");
+    const btnCloseBasicInstructions = document.getElementById("btnCloseBasicInstructions");
+    const btnFooterCloseBasicInstructions = document.getElementById("btnFooterCloseBasicInstructions");
+    const basicInstructionsStatusText = document.getElementById("basicInstructionsStatusText");
+
+    let basicInstructionsChecked = true;
+
+    function updateBasicInstructionsButton() {
+      if (!btnBasicInstructions) return;
+      btnBasicInstructions.classList.toggle("btn-basic-guide-pulse", !basicInstructionsChecked);
+    }
+
+    function updateBasicInstructionsModalStatus(checked, checkedAt) {
+      if (!basicInstructionsStatusText) return;
+      if (checked) {
+        if (checkedAt) {
+          const d = new Date(checkedAt);
+          const label = Number.isNaN(d.getTime()) ? checkedAt : d.toLocaleString();
+          basicInstructionsStatusText.textContent = `Acknowledged: ${label}`;
+        } else {
+          basicInstructionsStatusText.textContent = "Acknowledged";
+        }
+      } else {
+        basicInstructionsStatusText.textContent = "Not acknowledged yet";
+      }
+    }
+
+    async function refreshBasicInstructionsStatus() {
+      try {
+        const res = await fetch("/api/basic-instructions", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        basicInstructionsChecked = Boolean(data.checked);
+        updateBasicInstructionsButton();
+        updateBasicInstructionsModalStatus(basicInstructionsChecked, data.checkedAt);
+      } catch (_) {}
+    }
+
+    async function acknowledgeBasicInstructions() {
+      if (basicInstructionsChecked) return;
+      basicInstructionsChecked = true;
+      updateBasicInstructionsButton();
+      try {
+        const res = await fetch("/api/basic-instructions/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ checked: true })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          basicInstructionsChecked = Boolean(data.checked);
+          updateBasicInstructionsButton();
+          updateBasicInstructionsModalStatus(basicInstructionsChecked, data.checkedAt);
+        }
+      } catch (_) {}
+    }
+
+    function openBasicInstructionsModal() {
+      if (basicInstructionsModal) {
+        basicInstructionsModal.classList.remove("hidden");
+      }
+      acknowledgeBasicInstructions();
+    }
+
+    function closeBasicInstructionsModal() {
+      if (basicInstructionsModal) {
+        basicInstructionsModal.classList.add("hidden");
+      }
+    }
+
+    if (btnBasicInstructions) {
+      btnBasicInstructions.addEventListener("click", openBasicInstructionsModal);
+    }
+    if (btnCloseBasicInstructions) {
+      btnCloseBasicInstructions.addEventListener("click", closeBasicInstructionsModal);
+    }
+    if (btnFooterCloseBasicInstructions) {
+      btnFooterCloseBasicInstructions.addEventListener("click", closeBasicInstructionsModal);
+    }
+    if (basicInstructionsModal) {
+      basicInstructionsModal.addEventListener("click", (e) => {
+        if (e.target === basicInstructionsModal) {
+          closeBasicInstructionsModal();
+        }
+      });
+    }
+
+    refreshBasicInstructionsStatus();
   </script>
 </body>
 </html>

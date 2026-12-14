@@ -1,0 +1,4 @@
+-------------------------------------------------------------------------------
+Test set: com.aleksandar_damnjanovic.fn_streamer.StreamWebSocketIntegrationTest
+-------------------------------------------------------------------------------
+Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.853 s -- in com.aleksandar_damnjanovic.fn_streamer.StreamWebSocketIntegrationTest

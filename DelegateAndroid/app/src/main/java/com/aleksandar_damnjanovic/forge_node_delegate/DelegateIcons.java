@@ -7,6 +7,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -60,7 +61,31 @@ public final class DelegateIcons {
             new IconOption("room", "Room", R.drawable.ic_del_room, "#D2A8FF", "#281E3B"),
             new IconOption("kitchen", "Kitchen", R.drawable.ic_del_kitchen, "#FFA657", "#362314"),
             new IconOption("solar", "Solar", R.drawable.ic_del_solar, "#FACC15", "#332B12"),
-            new IconOption("tune", "Controls", R.drawable.ic_del_tune, "#A371F7", "#2B1E40")
+            new IconOption("tune", "Controls", R.drawable.ic_del_tune, "#A371F7", "#2B1E40"),
+            new IconOption("camera", "Camera", R.drawable.ic_del_camera, "#39C5CF", "#122D33"),
+            new IconOption("speaker", "Audio", R.drawable.ic_del_speaker, "#A371F7", "#281E3B"),
+            new IconOption("wifi", "Network", R.drawable.ic_del_wifi, "#58A6FF", "#1B2E4B"),
+            new IconOption("battery", "Battery", R.drawable.ic_del_battery, "#3FB950", "#173024"),
+            new IconOption("bell", "Alarm", R.drawable.ic_del_bell, "#F85149", "#38181A"),
+            new IconOption("fire", "Heating", R.drawable.ic_del_fire, "#F97316", "#362015"),
+            new IconOption("snow", "Cooling", R.drawable.ic_del_snow, "#38BDF8", "#142E3D"),
+            new IconOption("cloud", "Weather", R.drawable.ic_del_cloud, "#79C0FF", "#172A40"),
+            new IconOption("car", "Vehicle", R.drawable.ic_del_car, "#58A6FF", "#1B2E4B"),
+            new IconOption("tv", "Display", R.drawable.ic_del_tv, "#D2A8FF", "#281E3B"),
+            new IconOption("clock", "Timer", R.drawable.ic_del_clock, "#E3B341", "#302612"),
+            new IconOption("gauge", "Meter", R.drawable.ic_del_gauge, "#56D4DD", "#132E33"),
+            new IconOption("cpu", "MCU / Chip", R.drawable.ic_del_cpu, "#79C0FF", "#172A40"),
+            new IconOption("robot", "Automation", R.drawable.ic_del_robot, "#A371F7", "#2B1E40"),
+            new IconOption("bed", "Bedroom", R.drawable.ic_del_bed, "#D2A8FF", "#281E3B"),
+            new IconOption("office", "Office", R.drawable.ic_del_office, "#C9D1D9", "#21262D"),
+            new IconOption("warehouse", "Storage", R.drawable.ic_del_warehouse, "#FFA657", "#362314"),
+            new IconOption("window", "Blinds", R.drawable.ic_del_window, "#38BDF8", "#142E3D"),
+            new IconOption("plug", "Outlet", R.drawable.ic_del_plug, "#FACC15", "#332B12"),
+            new IconOption("palette", "RGB Color", R.drawable.ic_del_palette, "#FF7B72", "#361C1B"),
+            new IconOption("moon", "Night Mode", R.drawable.ic_del_moon, "#A371F7", "#2B1E40"),
+            new IconOption("key", "Key / Gate", R.drawable.ic_del_key, "#F2CC60", "#332914"),
+            new IconOption("pump", "Valve / Pump", R.drawable.ic_del_pump, "#56D4DD", "#132E33"),
+            new IconOption("antenna", "Telemetry", R.drawable.ic_del_antenna, "#3FB950", "#173024")
     ));
 
     private DelegateIcons() {
@@ -98,6 +123,34 @@ public final class DelegateIcons {
     }
 
     public static View buildInlinePickerGrid(Context ctx, String initialKey, OnIconSelected listener) {
+        final float density = ctxDensity(ctx);
+        View grid = buildGridView(ctx, initialKey, listener);
+
+        LinearLayout frame = new LinearLayout(ctx);
+        frame.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable boxBg = new GradientDrawable();
+        boxBg.setColor(Color.parseColor("#161B22"));
+        boxBg.setCornerRadius(dp(density, 10));
+        boxBg.setStroke(dp(density, 1), Color.parseColor("#30363D"));
+        frame.setBackground(boxBg);
+        frame.setPadding(dp(density, 6), dp(density, 6), dp(density, 6), dp(density, 6));
+
+        ScrollView boxScroll = new ScrollView(ctx);
+        boxScroll.setVerticalScrollBarEnabled(true);
+        boxScroll.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(density, 224)));
+        boxScroll.setOnTouchListener((v, ev) -> {
+            if (ev.getAction() == MotionEvent.ACTION_DOWN || ev.getAction() == MotionEvent.ACTION_MOVE) {
+                v.getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            return false;
+        });
+        boxScroll.addView(grid);
+        frame.addView(boxScroll);
+        return frame;
+    }
+
+    private static View buildGridView(Context ctx, String initialKey, OnIconSelected listener) {
         final float density = ctxDensity(ctx);
         final String[] selected = {resolve(initialKey).key};
 
@@ -194,7 +247,7 @@ public final class DelegateIcons {
         LinearLayout wrapper = new LinearLayout(ctx);
         wrapper.setOrientation(LinearLayout.VERTICAL);
         wrapper.setPadding(dp(density, 16), dp(density, 14), dp(density, 16), dp(density, 6));
-        wrapper.addView(buildInlinePickerGrid(ctx, chosen[0], key -> chosen[0] = key));
+        wrapper.addView(buildGridView(ctx, chosen[0], key -> chosen[0] = key));
         scroll.addView(wrapper);
 
         new AlertDialog.Builder(ctx)

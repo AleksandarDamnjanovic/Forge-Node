@@ -75,6 +75,10 @@ public class MqttBridgeController {
 	private final AuConfigController auConfigController;
 	private final InstanceConfigController instanceConfigController;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	@org.springframework.context.annotation.Lazy
+	private StreamerController streamerController;
+
 	public MqttBridgeController(
 			@Value("${expose-mqtt:true}") String exposeMqttValue,
 			@org.springframework.beans.factory.annotation.Autowired(required = false) @org.springframework.context.annotation.Lazy AauConfigController aauConfigController,
@@ -1179,6 +1183,9 @@ public class MqttBridgeController {
 				Files.createDirectories(aauScriptDir);
 				Files.writeString(aauScriptDir.resolve("script.fn"), loadedScriptContent, StandardCharsets.UTF_8);
 				Files.writeString(aauScriptDir.resolve("working.fn"), loadedScriptContent, StandardCharsets.UTF_8);
+				if (streamerController != null) {
+					streamerController.syncAllStreamsIfConnected();
+				}
 			}
 
 			if (scriptLoadedOnPage) {
@@ -2922,6 +2929,9 @@ public class MqttBridgeController {
 			Path scriptFn = scriptDir.resolve("script.fn").normalize();
 			if (!source.equals(scriptFn)) {
 				Files.writeString(scriptFn, content, StandardCharsets.UTF_8);
+			}
+			if (streamerController != null) {
+				streamerController.syncAllStreamsIfConnected();
 			}
 			return defaultScript;
 		} catch (Exception e) {

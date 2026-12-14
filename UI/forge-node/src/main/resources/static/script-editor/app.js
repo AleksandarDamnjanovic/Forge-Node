@@ -20,6 +20,12 @@ let appState = {
   autoAddVarsSensors: true,
   autoAddVarsElements: true,
   autoAddVarsPrograms: true,
+  streamerStatus: {
+    connected: false,
+    streamerUrl: "",
+    attachedIndices: [],
+    streamNodes: [],
+  },
 };
 
 // DOM References
@@ -88,6 +94,86 @@ async function initApp() {
   bindAauLiveDiffModalEvents();
   bindMqttSyncUsersModalEvents();
   renderAll(true);
+  await refreshStudioStreamerStatus();
+  window.addEventListener("pageshow", refreshStudioStreamerStatus);
+  setInterval(refreshStudioStreamerStatus, 4000);
+}
+
+function isStreamNodeConnected(node) {
+  if (!node || node.type !== "STREAM") return false;
+  if (!appState.streamerStatus || !appState.streamerStatus.connected) return false;
+  const attached = Array.isArray(appState.streamerStatus.attachedIndices)
+    ? appState.streamerStatus.attachedIndices.map((x) => Number(x))
+    : [];
+  return attached.includes(Number(node.index));
+}
+
+function renderStudioStreamerBannerHtml(node) {
+  if (!node || node.type !== "STREAM") return "";
+  const isConn = isStreamNodeConnected(node);
+  const url = escapeHtml(appState.streamerStatus?.streamerUrl || "fn-streamer");
+  if (isConn) {
+    return `
+      <div class="stream-state-banner connected" id="streamWorkspaceBanner" style="margin-bottom:12px;">
+        <span>🎥 <strong>STREAM CONNECTED</strong> — Node <code>#${escapeHtml(node.index)} (${escapeHtml(node.topic)})</code> is active on <code>${url}</code>.</span>
+        <span class="stream-node-badge connected">● CONNECTED</span>
+      </div>
+    `;
+  }
+  const reason = appState.streamerStatus?.connected
+    ? "fn-streamer is connected, but this node is not yet in saved AAU/script/working.fn (save as default to auto-connect)."
+    : "fn-streamer is currently disconnected. Connect Streamer on Main Hub to automatically connect all [STREAM] nodes.";
+  return `
+    <div class="stream-state-banner disconnected" id="streamWorkspaceBanner" style="margin-bottom:12px;">
+      <span>🔴 <strong>STREAM DISCONNECTED</strong> — ${escapeHtml(reason)}</span>
+      <a href="/index.html#streamerSegment" class="btn btn-xs btn-secondary" style="text-decoration:none;">🔌 Open Main Hub</a>
+    </div>
+  `;
+}
+
+function updateStudioStreamerPill() {
+  const pill = document.getElementById("studioStreamerPill");
+  const lbl = document.getElementById("studioStreamerLabel");
+  if (!pill || !lbl) return;
+  const st = appState.streamerStatus || {};
+  const isConn = Boolean(st.connected);
+  const streamCount = (appState.model?.nodes || []).filter((n) => n.type === "STREAM").length;
+  const attachedCount = Array.isArray(st.attachedIndices) ? st.attachedIndices.length : 0;
+  pill.classList.toggle("connected", isConn);
+  pill.classList.toggle("disconnected", !isConn);
+  if (isConn) {
+    lbl.textContent = streamCount > 0
+      ? `🎥 Streamer: Connected (${attachedCount}/${streamCount} live)`
+      : "🎥 Streamer: Connected (0 streams)";
+  } else {
+    lbl.textContent = streamCount > 0
+      ? `🎥 Streamer: Disconnected (${streamCount} offline)`
+      : "🎥 Streamer: Disconnected";
+  }
+}
+
+async function refreshStudioStreamerStatus() {
+  try {
+    const res = await fetch("/api/streamer/status", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const prevJson = JSON.stringify(appState.streamerStatus);
+    appState.streamerStatus = {
+      connected: Boolean(data.connected),
+      streamerUrl: data.streamerUrl || "",
+      attachedIndices: Array.isArray(data.attachedIndices) ? data.attachedIndices : [],
+      streamNodes: Array.isArray(data.streamNodes) ? data.streamNodes : [],
+    };
+    updateStudioStreamerPill();
+    if (prevJson !== JSON.stringify(appState.streamerStatus)) {
+      renderSidebarNodes();
+      const activeNode = appState.model?.nodes?.[appState.selectedNodeIdx];
+      const existingBanner = document.getElementById("streamWorkspaceBanner");
+      if (activeNode && activeNode.type === "STREAM" && existingBanner) {
+        existingBanner.outerHTML = renderStudioStreamerBannerHtml(activeNode);
+      }
+    }
+  } catch (_) {}
 }
 
 function showToast(msg) {
@@ -118,6 +204,7 @@ function renderAll(updateCodeFromModel = true) {
   elCurrentFileName.textContent = appState.fileName;
   elStatusDot.className = "status-dot" + (appState.isDirty ? " dirty" : "");
   updateDefaultScriptButton();
+  updateStudioStreamerPill();
 
   renderSidebarNodes();
   renderTopology();
@@ -154,14 +241,19 @@ function renderSidebarNodes() {
     const item = document.createElement("div");
     item.className = "node-item" + (idx === appState.selectedNodeIdx ? " active" : "");
     const metaRight =
-      node.type === "DELEGATE"
+      node.type === "STREAM"
+        ? (() => {
+            const live = isStreamNodeConnected(node);
+            return `<span class="stream-node-badge ${live ? "connected" : "disconnected"}">${live ? "● CONNECTED" : "○ DISCONNECTED"}</span>`;
+          })()
+        : node.type === "DELEGATE"
         ? `epoh: ${escapeHtml(node.meta?.epoh ?? 3)}s · ${(node.delegateReading || []).length}r · ${(node.delegateWriting || []).length}w`
         : `${node.variables.length}v · ${node.sensors.length}s · ${node.elements.length}e · ${node.programs.length}p`;
     item.innerHTML = `
       <div class="node-item-top">
         <div class="node-id-name">
           <span class="node-idx-badge">#${escapeHtml(node.index)}</span>
-          <span>${escapeHtml(node.name)}</span>
+          <span>${node.type === "STREAM" ? "🎥 " : ""}${escapeHtml(node.name)}</span>
         </div>
         <span class="role-badge role-${escapeHtml(node.type)}">${escapeHtml(node.type)}</span>
       </div>
@@ -295,6 +387,8 @@ function renderWorkspace() {
       </div>
     </div>
 
+    ${isStream ? renderStudioStreamerBannerHtml(node) : ""}
+
     <!-- Header & Meta Card -->
     <div class="card">
       <div class="card-header">
@@ -334,16 +428,16 @@ function renderWorkspace() {
         ${
           isStream
             ? `
-        <div class="meta-grid">
+        <div class="meta-grid stream-meta-grid">
           <div class="field-group">
-            <label class="field-label">Stream Node User <span>(used by stream node to authenticate to fn-streamer)</span></label>
+            <label class="field-label" for="inpMetaStreamUser">Stream Node User <span>(authenticates stream node to fn-streamer)</span></label>
             <input type="text" class="input input-mono input-sm" id="inpMetaStreamUser" value="${escapeHtml(node.meta?.streamUser ?? "")}" placeholder="e.g. cam_user" />
           </div>
           <div class="field-group">
-            <label class="field-label">Stream Node Password Hash <span>(SHA-256 hex)</span></label>
+            <label class="field-label" for="inpMetaStreamPass">Stream Node Password Hash <span>(SHA-256 hex)</span></label>
             <div style="display:flex;gap:6px;align-items:center;">
-              <input type="text" class="input input-mono input-sm" id="inpMetaStreamPass" value="${escapeHtml(node.meta?.password ?? "")}" placeholder="64-char SHA-256 hex" style="flex:1;" />
-              <button type="button" class="btn btn-secondary btn-sm" id="btnHashStreamPass" title="Convert a plain-text password to SHA-256 hash">🔒 Hash Password</button>
+              <input type="text" class="input input-mono input-sm" id="inpMetaStreamPass" value="${escapeHtml(node.meta?.password ?? "")}" placeholder="64-char SHA-256 hex" style="flex:1;min-width:0;" />
+              <button type="button" class="btn btn-secondary btn-sm" id="btnHashStreamPass" title="Convert a plain-text password to SHA-256 hash" style="white-space:nowrap;flex-shrink:0;">🔒 Hash Password</button>
             </div>
           </div>
         </div>
@@ -443,23 +537,23 @@ function renderStreamCardHtml(node) {
       const ext = sc?.extension || ".jpg";
       return `
         <tr>
-          <td style="width:52px;font-family:var(--font-mono);color:var(--text-muted);">#${idx + 1}</td>
-          <td style="min-width:190px;">
+          <td style="font-family:var(--font-mono);color:var(--text-muted);">#${idx + 1}</td>
+          <td>
             <input type="text" class="input input-sm input-mono stream-ctrl-var" data-idx="${idx}" value="${escapeHtml(vName)}" placeholder="$streamControl" />
           </td>
-          <td style="width:140px;">
+          <td>
             <select class="select select-sm input-mono stream-ctrl-mode" data-idx="${idx}">
               <option value="once" ${mode === "once" ? "selected" : ""}>once</option>
               <option value="continuous" ${mode === "continuous" ? "selected" : ""}>continuous</option>
             </select>
           </td>
-          <td style="width:120px;">
+          <td>
             <input type="text" class="input input-sm input-mono stream-ctrl-ext" data-idx="${idx}" value="${escapeHtml(ext)}" placeholder=".jpg / .mp4" />
           </td>
-          <td style="font-size:12px;color:var(--text-muted);">
+          <td style="font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
             Endpoint: <code>/${escapeHtml(node.topic)}/${escapeHtml(vName.replace(/^\$/, ""))}</code>
           </td>
-          <td style="width:44px;text-align:right;">
+          <td style="text-align:right;">
             <button class="btn-icon danger stream-ctrl-del" data-idx="${idx}" title="Remove stream control">✕</button>
           </td>
         </tr>
@@ -483,13 +577,13 @@ function renderStreamCardHtml(node) {
             ? `<div class="empty-state">No stream control variables yet. Click <strong>"＋ Add Stream Control"</strong> to define one (e.g. <code>$firstStreamControl once .jpg</code>).</div>`
             : `
           <div class="items-table-wrap">
-            <table class="items-table">
+            <table class="items-table stream-table">
               <thead>
                 <tr>
-                  <th style="width:52px;">Order</th>
-                  <th>Control Variable</th>
-                  <th style="width:140px;">Mode</th>
-                  <th style="width:120px;">Extension</th>
+                  <th style="width:54px;">Order</th>
+                  <th style="width:200px;">Control Variable</th>
+                  <th style="width:132px;">Mode</th>
+                  <th style="width:110px;">Extension</th>
                   <th>Streamer Endpoint</th>
                   <th style="width:44px;"></th>
                 </tr>
@@ -588,6 +682,24 @@ function buildDelegateVarOptionsHtml(delegateNode, selectedRef = null, forWritin
   let foundSelected = false;
   const infoMap = new Map(collectAllReadableDelegateVariables(delegateNode).map((item) => [item.ref, item]));
 
+  if (forWriting && Array.isArray(delegateNode.meta?.syncGroups) && delegateNode.meta.syncGroups.length > 0) {
+    const sgOpts = delegateNode.meta.syncGroups
+      .filter((sg) => sg && sg.name)
+      .map((sg) => {
+        const sgName = String(sg.name).trim();
+        const refs = Array.isArray(sg.refs) ? sg.refs : [];
+        const sgLbl = String(sg.label ?? "").trim();
+        const isSel = selectedRef === sgName;
+        if (isSel) foundSelected = true;
+        const lblNote = sgLbl ? ` "${sgLbl}"` : "";
+        return `<option value="${escapeHtml(sgName)}" ${isSel ? "selected" : ""}>${escapeHtml(sgName)}${escapeHtml(lblNote)} — sync group [${escapeHtml(refs.join(", "))}]</option>`;
+      })
+      .join("");
+    if (sgOpts) {
+      groups.push(`<optgroup label="Synchronized Command Groups (&lt;meta&gt;)">${sgOpts}</optgroup>`);
+    }
+  }
+
   for (const other of appState.model.nodes) {
     if (other.index === delegateNode.index || other.type === "DELEGATE") continue;
     if (other.type === "STREAM") {
@@ -639,6 +751,31 @@ function buildDelegateVarOptionsHtml(delegateNode, selectedRef = null, forWritin
   return groups.join("");
 }
 
+function renderDelegateArrayBuilderHtml(members, optionsHtml, scope, idx, isMemberResolved, syncGroupLabelMap = null) {
+  const chipsHtml = (members || [])
+    .map((m, mIdx) => {
+      const resolved = isMemberResolved(m);
+      const sgLbl = syncGroupLabelMap && syncGroupLabelMap.get(m);
+      const chipText = sgLbl ? `${m} (${sgLbl})` : m;
+      const badStyle = resolved ? "" : ' style="border-color:var(--danger);color:#ff7b72;background:rgba(248,81,73,0.12);"';
+      return `<span class="array-chip"${badStyle}>${escapeHtml(chipText)}<span class="array-chip-del delegate-arr-chip-del" data-scope="${scope}" data-idx="${idx}" data-midx="${mIdx}" title="Remove element">✕</span></span>`;
+    })
+    .join("");
+  return `
+    <div class="array-val-cell" style="margin-top:4px;">
+      <div class="array-chips-wrap">
+        ${chipsHtml || `<span style="font-size:11px;color:var(--text-muted);">No elements yet — pick one below and click <strong>＋ Add Element</strong>.</span>`}
+      </div>
+      <div class="array-picker-bar">
+        <select class="select select-sm input-mono var-arr-picker delegate-arr-picker" data-scope="${scope}" data-idx="${idx}">
+          ${optionsHtml}
+        </select>
+        <button type="button" class="btn btn-xs btn-secondary delegate-arr-add-btn" data-scope="${scope}" data-idx="${idx}">＋ Add Element</button>
+      </div>
+    </div>
+  `;
+}
+
 function renderDelegateCardsHtml(node) {
   if (!Array.isArray(node.delegateReading)) {
     node.delegateReading = [];
@@ -649,13 +786,104 @@ function renderDelegateCardsHtml(node) {
   if (!node.delegateReadingMeta || typeof node.delegateReadingMeta !== "object") {
     node.delegateReadingMeta = {};
   }
+  if (!node.meta || typeof node.meta !== "object") node.meta = {};
+  if (!Array.isArray(node.meta.syncGroups)) node.meta.syncGroups = [];
+  const syncGroupMap = new Map(
+    node.meta.syncGroups
+      .filter((sg) => sg && sg.name)
+      .map((sg) => [String(sg.name).trim(), Array.isArray(sg.refs) ? sg.refs : []])
+  );
+  const syncGroupLabelMap = new Map(
+    node.meta.syncGroups
+      .filter((sg) => sg && sg.name && String(sg.label ?? "").trim() !== "")
+      .map((sg) => [String(sg.name).trim(), String(sg.label).trim()])
+  );
   const readableVars = collectAllReadableDelegateVariables(node);
   const readableMap = new Map(readableVars.map((item) => [item.ref, item]));
   const pickerOptionsHtml = buildDelegateVarOptionsHtml(node, null, false);
   const writingPickerOptionsHtml = buildDelegateVarOptionsHtml(node, null, true);
+  const syncMemberPickerOptionsHtml = buildDelegateVarOptionsHtml(
+    { ...node, meta: { ...(node.meta || {}), syncGroups: [] } },
+    null,
+    true
+  );
+
+  const syncGroupRowsHtml = node.meta.syncGroups
+    .map((sg, idx) => {
+      const sgName = String(sg?.name ?? "");
+      const sgRefs = Array.isArray(sg?.refs) ? sg.refs : [];
+      const sgLabel = String(sg?.label ?? "");
+      const resolvedCount = sgRefs.filter((r) => readableMap.has(r)).length;
+      return `
+        <tr>
+          <td style="width:52px;font-family:var(--font-mono);color:var(--text-muted);border-bottom:none;">#${idx + 1}</td>
+          <td style="width:150px;border-bottom:none;">
+            <input type="text" class="input input-sm input-mono delegate-sync-name" data-idx="${idx}" value="${escapeHtml(sgName)}" placeholder="$group_r" />
+          </td>
+          <td style="min-width:190px;border-bottom:none;">
+            <input type="text" class="input input-sm input-mono delegate-sync-refs" data-idx="${idx}" value="${escapeHtml(`[${sgRefs.join(", ")}]`)}" placeholder="[$1$rf, $2$rf]" />
+          </td>
+          <td style="min-width:160px;border-bottom:none;">
+            <input type="text" class="input input-sm delegate-sync-label" data-idx="${idx}" value="${escapeHtml(sgLabel)}" placeholder="Friendly name (optional)" />
+          </td>
+          <td style="width:95px;font-size:11.5px;color:${resolvedCount === sgRefs.length && sgRefs.length > 0 ? "var(--success)" : "var(--danger)"};border-bottom:none;">
+            ${resolvedCount}/${sgRefs.length} valid
+          </td>
+          <td style="width:44px;text-align:right;border-bottom:none;">
+            <button class="btn-icon danger delegate-sync-del" data-idx="${idx}" title="Remove sync group">✕</button>
+          </td>
+        </tr>
+        <tr>
+          <td colspan="6" style="padding-top:0;padding-bottom:10px;">
+            <div style="padding:6px 10px;border-radius:6px;background:var(--bg-subtle, rgba(255,255,255,0.03));border:1px solid var(--border);">
+              ${renderDelegateArrayBuilderHtml(sgRefs, syncMemberPickerOptionsHtml, "sync", idx, (r) => readableMap.has(r))}
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
 
   const readingRowsHtml = node.delegateReading
-    .map((ref, idx) => {
+    .map((rEntry, idx) => {
+      const isGroup = Boolean(rEntry && typeof rEntry === "object" && rEntry.type === "array");
+      if (isGroup) {
+        const memberRefs = Array.isArray(rEntry.refs) && rEntry.refs.length > 0
+          ? rEntry.refs
+          : String(rEntry.ref || "").slice(1, -1).split(",").map((s) => s.trim()).filter(Boolean);
+        const rUnit = rEntry.unit || "";
+        const rLabel = rEntry.label || "";
+        const resolvedCount = memberRefs.filter((r) => readableMap.has(r)).length;
+        return `
+        <tr>
+          <td style="width:52px;font-family:var(--font-mono);color:var(--text-muted);border-bottom:none;">#${idx + 1}</td>
+          <td style="min-width:200px;border-bottom:none;">
+            <input type="text" class="input input-sm input-mono delegate-reading-group-input" data-idx="${idx}" value="${escapeHtml(rEntry.ref || `[${memberRefs.join(", ")}]`)}" placeholder="[$1$temp, $2$temp]" />
+          </td>
+          <td style="width:100px;border-bottom:none;">
+            <input type="text" class="input input-sm delegate-reading-group-unit" data-idx="${idx}" value="${escapeHtml(rUnit)}" placeholder="°C / %" />
+          </td>
+          <td style="min-width:180px;border-bottom:none;">
+            <input type="text" class="input input-sm delegate-reading-group-label" data-idx="${idx}" value="${escapeHtml(rLabel)}" placeholder="Sensor group title" />
+          </td>
+          <td style="width:44px;text-align:right;border-bottom:none;">
+            <button class="btn-icon danger delegate-reading-del" data-idx="${idx}" title="Remove from <reading>">✕</button>
+          </td>
+        </tr>
+        <tr>
+          <td colspan="5" style="padding-top:0;padding-bottom:10px;">
+            <div style="display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:6px;background:var(--bg-subtle, rgba(255,255,255,0.03));border:1px solid var(--border);font-size:11.5px;color:var(--text-muted);">
+              <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;">
+                <span style="color:${resolvedCount === memberRefs.length && memberRefs.length > 0 ? "var(--text-main)" : "var(--danger)"};"><strong>Sensor Group:</strong> ${resolvedCount}/${memberRefs.length} variables resolved</span>
+                <span><strong>Role:</strong> <code>grouped sensors (read-only)</code></span>
+              </div>
+              ${renderDelegateArrayBuilderHtml(memberRefs, pickerOptionsHtml, "reading", idx, (r) => readableMap.has(r))}
+            </div>
+          </td>
+        </tr>
+      `;
+      }
+      const ref = rEntry;
       const info = readableMap.get(ref);
       const parsed = String(ref ?? "").match(/^\$([0-9]+)\$([a-zA-Z0-9_]+)$/);
       const targetNodeIdx = info ? info.nodeIndex : parsed ? parsed[1] : "?";
@@ -709,7 +937,7 @@ function renderDelegateCardsHtml(node) {
           : String(ref).slice(1, -1).split(",").map((s) => s.trim()).filter(Boolean);
         const wUnit = wItem?.unit || "";
         const wLabel = wItem?.label || "";
-        const resolvedCount = memberRefs.filter((r) => readableMap.has(r)).length;
+        const resolvedCount = memberRefs.filter((r) => readableMap.has(r) || syncGroupMap.has(r)).length;
         return `
         <tr>
           <td style="width:52px;font-family:var(--font-mono);color:var(--text-muted);border-bottom:none;">#${idx + 1}</td>
@@ -737,28 +965,35 @@ function renderDelegateCardsHtml(node) {
         </tr>
         <tr>
           <td colspan="6" style="padding-top:0;padding-bottom:10px;">
-            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:6px 10px;border-radius:6px;background:var(--bg-subtle, rgba(255,255,255,0.03));border:1px solid var(--border);font-size:11.5px;color:var(--text-muted);">
-              <span style="color:${resolvedCount === memberRefs.length && memberRefs.length > 0 ? "var(--text-main)" : "var(--danger)"};"><strong>Group:</strong> ${resolvedCount}/${memberRefs.length} variables resolved</span>
-              <span><strong>Role:</strong> <code>grouped controls</code></span>
+            <div style="display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:6px;background:var(--bg-subtle, rgba(255,255,255,0.03));border:1px solid var(--border);font-size:11.5px;color:var(--text-muted);">
+              <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;">
+                <span style="color:${resolvedCount === memberRefs.length && memberRefs.length > 0 ? "var(--text-main)" : "var(--danger)"};"><strong>Group:</strong> ${resolvedCount}/${memberRefs.length} elements resolved</span>
+                <span><strong>Role:</strong> <code>grouped controls</code></span>
+              </div>
+              ${renderDelegateArrayBuilderHtml(memberRefs, writingPickerOptionsHtml, "writing", idx, (r) => readableMap.has(r) || syncGroupMap.has(r), syncGroupLabelMap)}
             </div>
           </td>
         </tr>
       `;
       }
       const info = readableMap.get(ref);
-      const wType = wItem?.type || (info ? info.type : "string");
+      const isSyncRef = !info && syncGroupMap.has(ref);
+      const syncMembers = isSyncRef ? syncGroupMap.get(ref) : [];
+      const wType = wItem?.type || (isSyncRef ? "array" : info ? info.type : "string");
       const wUnit = wItem?.unit || "";
       const wLabel = wItem?.label || "";
       const parsed = String(ref ?? "").match(/^\$([0-9]+)\$([a-zA-Z0-9_]+)$/);
       const targetNodeIdx = info ? info.nodeIndex : parsed ? parsed[1] : "?";
       const rawVar = info ? info.rawVarName : parsed ? parsed[2] : "?";
-      const tlToken = `TL_${targetNodeIdx}_${rawVar}`;
-      const riToken = `RI_${targetNodeIdx}_${rawVar}_<val>`;
-      const metaLabel = info
+      const tlToken = isSyncRef ? syncMembers.map((mr) => `TL_${mr.slice(1).replace("$", "_$")}`).join(" ") : `TL_${targetNodeIdx}_${rawVar}`;
+      const riToken = isSyncRef ? syncMembers.map((mr) => `RI_${mr.slice(1).replace("$", "_$")}_<val>`).join(" ") : `RI_${targetNodeIdx}_${rawVar}_<val>`;
+      const metaLabel = isSyncRef
+        ? `Synchronized Group [${escapeHtml(syncMembers.join(", "))}]`
+        : info
         ? `Node #${escapeHtml(info.nodeIndex)} (${escapeHtml(info.nodeName)}) · ${info.isGlobal ? "global" : "local"} ${escapeHtml(info.type)}`
         : `Unresolved variable reference`;
 
-      const roleHint = info?.delegateRole ? escapeHtml(info.delegateRole) : escapeHtml(wType);
+      const roleHint = isSyncRef ? "synced control" : info?.delegateRole ? escapeHtml(info.delegateRole) : escapeHtml(wType);
 
       return `
         <tr>
@@ -790,7 +1025,7 @@ function renderDelegateCardsHtml(node) {
         <tr>
           <td colspan="6" style="padding-top:0;padding-bottom:10px;">
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:6px 10px;border-radius:6px;background:var(--bg-subtle, rgba(255,255,255,0.03));border:1px solid var(--border);font-size:11.5px;color:var(--text-muted);">
-              <span style="color:${info ? "var(--text-main)" : "var(--danger)"};"><strong>Source:</strong> ${metaLabel}</span>
+              <span style="color:${info || isSyncRef ? "var(--text-main)" : "var(--danger)"};"><strong>Source:</strong> ${metaLabel}</span>
               <span><strong>Role:</strong> <code>${roleHint}</code></span>
               <span style="font-family:var(--font-mono);"><strong>Poll:</strong> <code>${escapeHtml(tlToken)}</code></span>
               <span style="font-family:var(--font-mono);"><strong>Remote Instruction:</strong> <code>${escapeHtml(riToken)}</code></span>
@@ -805,9 +1040,43 @@ function renderDelegateCardsHtml(node) {
     <div class="card">
       <div class="card-header">
         <div class="card-title-group">
+          <span class="card-tag">&lt;meta&gt; SYNC</span>
+          <span class="card-title">Synchronized Command Groups (${node.meta.syncGroups.length})</span>
+          <span class="card-subtitle">Define <code>array $group_name = [$1$var, $2$var, ...] "Friendly Name"</code> for compatible variables of the same role &amp; span so setting one sets all simultaneously</span>
+        </div>
+        <button type="button" class="btn btn-xs btn-secondary" id="btnAddDelegateSyncGroup">＋ Add Sync Group</button>
+      </div>
+      <div class="card-body">
+        ${
+          node.meta.syncGroups.length === 0
+            ? `<div class="empty-state">No synchronized command groups yet. Click <strong>"＋ Add Sync Group"</strong> to combine matching controls across nodes (e.g. <code>array $group_r = [$1$rf, $2$rf] "Group Name"</code>).</div>`
+            : `
+          <div class="items-table-wrap">
+            <table class="items-table">
+              <thead>
+                <tr>
+                  <th style="width:52px;">Order</th>
+                  <th style="width:150px;">Group Name</th>
+                  <th style="min-width:190px;">Target Member References</th>
+                  <th style="min-width:160px;">Friendly Name</th>
+                  <th style="width:95px;">Status</th>
+                  <th style="width:44px;"></th>
+                </tr>
+              </thead>
+              <tbody>${syncGroupRowsHtml}</tbody>
+            </table>
+          </div>
+        `
+        }
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title-group">
           <span class="card-tag">&lt;reading&gt;</span>
           <span class="card-title">Delegate Reading Variables (${node.delegateReading.length})</span>
-          <span class="card-subtitle">Variables polled every <code>epoh</code> seconds from AAU (read-only)</span>
+          <span class="card-subtitle">Variables or <code>array [...]</code> sensor groups polled every <code>epoh</code> seconds from AAU (read-only)</span>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           ${
@@ -818,6 +1087,7 @@ function renderDelegateCardsHtml(node) {
               ${pickerOptionsHtml}
             </select>
             <button type="button" class="btn btn-xs btn-primary" id="btnAddDelegateReading">＋ Add to &lt;reading&gt;</button>
+            <button type="button" class="btn btn-xs btn-secondary" id="btnAddDelegateReadingGroup">＋ Add Sensor Group</button>
           `
           }
         </div>
@@ -1800,6 +2070,56 @@ function bindWorkspaceEvents(node) {
     });
   }
 
+  const btnAddDelegateReadingGroup = document.getElementById("btnAddDelegateReadingGroup");
+  if (btnAddDelegateReadingGroup) {
+    btnAddDelegateReadingGroup.addEventListener("click", () => {
+      if (!Array.isArray(node.delegateReading)) node.delegateReading = [];
+      const picker = document.getElementById("selDelegateAddReading");
+      const firstRef = picker && picker.value ? picker.value : "";
+      const initRefs = firstRef ? [firstRef] : [];
+      node.delegateReading.push({
+        type: "array",
+        ref: `[${initRefs.join(", ")}]`,
+        refs: initRefs,
+        unit: "",
+        label: "Sensor Group",
+      });
+      markDirtyAndSync();
+      showToast("Added sensor group to <reading>");
+    });
+  }
+
+  document.querySelectorAll(".delegate-reading-group-input").forEach((inp) => {
+    inp.addEventListener("input", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (!Array.isArray(node.delegateReading) || !node.delegateReading[idx] || typeof node.delegateReading[idx] !== "object") return;
+      const raw = e.target.value;
+      const stripped = raw.replace(/^\[|\]$/g, "");
+      const refs = stripped.split(",").map((s) => s.trim()).filter(Boolean);
+      node.delegateReading[idx].ref = raw.trim();
+      node.delegateReading[idx].refs = refs;
+      syncWithoutFullWorkspaceRerender();
+    });
+  });
+
+  document.querySelectorAll(".delegate-reading-group-unit").forEach((inp) => {
+    inp.addEventListener("input", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (!Array.isArray(node.delegateReading) || !node.delegateReading[idx] || typeof node.delegateReading[idx] !== "object") return;
+      node.delegateReading[idx].unit = e.target.value.replace(/"/g, "");
+      syncWithoutFullWorkspaceRerender();
+    });
+  });
+
+  document.querySelectorAll(".delegate-reading-group-label").forEach((inp) => {
+    inp.addEventListener("input", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (!Array.isArray(node.delegateReading) || !node.delegateReading[idx] || typeof node.delegateReading[idx] !== "object") return;
+      node.delegateReading[idx].label = e.target.value.replace(/"/g, "");
+      syncWithoutFullWorkspaceRerender();
+    });
+  });
+
   document.querySelectorAll(".delegate-reading-select").forEach((sel) => {
     sel.addEventListener("change", (e) => {
       const idx = parseInt(e.target.dataset.idx, 10);
@@ -1860,23 +2180,152 @@ function bindWorkspaceEvents(node) {
       }
       const readableVars = collectAllReadableDelegateVariables(node);
       const info = readableVars.find((v) => v.ref === picker.value);
-      const inferredType = info ? info.type : "string";
+      const isSync = Array.isArray(node.meta?.syncGroups) && node.meta.syncGroups.some((sg) => sg.name === picker.value);
+      const inferredType = isSync ? "array" : info ? info.type : "string";
       node.delegateWriting.push({ type: inferredType, ref: picker.value });
       markDirtyAndSync();
       showToast(`Added ${inferredType} ${picker.value} to <writing>`);
     });
   }
 
+  const btnAddDelegateSyncGroup = document.getElementById("btnAddDelegateSyncGroup");
+  if (btnAddDelegateSyncGroup) {
+    btnAddDelegateSyncGroup.addEventListener("click", () => {
+      if (!node.meta || typeof node.meta !== "object") node.meta = {};
+      if (!Array.isArray(node.meta.syncGroups)) node.meta.syncGroups = [];
+      let nextNum = node.meta.syncGroups.length + 1;
+      while (node.meta.syncGroups.some((g) => g.name === `$group_${nextNum}`)) nextNum++;
+      const picker = document.getElementById("selDelegateAddWriting");
+      const firstRef = picker && picker.value && /^\$[0-9]+\$/.test(picker.value) ? picker.value : "$1$rf";
+      node.meta.syncGroups.push({ name: `$group_${nextNum}`, refs: [firstRef], label: "" });
+      markDirtyAndSync();
+    });
+  }
+
+  document.querySelectorAll(".delegate-sync-name").forEach((inp) => {
+    inp.addEventListener("input", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (!Array.isArray(node.meta?.syncGroups) || !node.meta.syncGroups[idx]) return;
+      let val = e.target.value.trim().replace(/\s+/g, "");
+      if (val && !val.startsWith("$")) val = "$" + val;
+      node.meta.syncGroups[idx].name = val;
+      syncWithoutFullWorkspaceRerender();
+    });
+  });
+
+  document.querySelectorAll(".delegate-sync-refs").forEach((inp) => {
+    inp.addEventListener("input", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (!Array.isArray(node.meta?.syncGroups) || !node.meta.syncGroups[idx]) return;
+      const stripped = e.target.value.trim().replace(/^\[|\]$/g, "");
+      node.meta.syncGroups[idx].refs = stripped.split(",").map((s) => s.trim()).filter(Boolean);
+      syncWithoutFullWorkspaceRerender();
+    });
+  });
+
+  document.querySelectorAll(".delegate-sync-label").forEach((inp) => {
+    inp.addEventListener("input", (e) => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (!Array.isArray(node.meta?.syncGroups) || !node.meta.syncGroups[idx]) return;
+      node.meta.syncGroups[idx].label = e.target.value.replace(/"/g, "");
+      syncWithoutFullWorkspaceRerender();
+    });
+  });
+
+  document.querySelectorAll(".delegate-sync-del").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      const idx = parseInt(e.currentTarget.dataset.idx, 10);
+      if (Array.isArray(node.meta?.syncGroups)) {
+        node.meta.syncGroups.splice(idx, 1);
+        markDirtyAndSync();
+      }
+    });
+  });
+
   const btnAddDelegateWritingGroup = document.getElementById("btnAddDelegateWritingGroup");
   if (btnAddDelegateWritingGroup) {
     btnAddDelegateWritingGroup.addEventListener("click", () => {
       if (!Array.isArray(node.delegateWriting)) node.delegateWriting = [];
       const picker = document.getElementById("selDelegateAddWriting");
-      const firstRef = picker && picker.value ? picker.value : "$1$f1";
-      node.delegateWriting.push({ type: "array", ref: `[${firstRef}]`, refs: [firstRef], unit: "", label: "Control Group" });
+      const firstRef = picker && picker.value ? picker.value : "";
+      const initRefs = firstRef ? [firstRef] : [];
+      node.delegateWriting.push({ type: "array", ref: `[${initRefs.join(", ")}]`, refs: initRefs, unit: "", label: "Control Group" });
       markDirtyAndSync();
     });
   }
+
+  document.querySelectorAll(".delegate-arr-add-btn").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      const scope = e.currentTarget.dataset.scope;
+      const idx = parseInt(e.currentTarget.dataset.idx, 10);
+      const sel = document.querySelector(`.delegate-arr-picker[data-scope="${scope}"][data-idx="${idx}"]`);
+      const val = sel ? sel.value.trim() : "";
+      if (!val) return;
+      if (scope === "writing") {
+        const item = node.delegateWriting?.[idx];
+        if (!item) return;
+        const refs = Array.isArray(item.refs) ? [...item.refs] : String(item.ref || "").slice(1, -1).split(",").map((s) => s.trim()).filter(Boolean);
+        if (refs.includes(val)) {
+          showToast(`${val} is already in this array`);
+          return;
+        }
+        refs.push(val);
+        item.type = "array";
+        item.refs = refs;
+        item.ref = `[${refs.join(", ")}]`;
+      } else if (scope === "reading") {
+        const item = node.delegateReading?.[idx];
+        if (!item || typeof item !== "object") return;
+        const refs = Array.isArray(item.refs) ? [...item.refs] : String(item.ref || "").slice(1, -1).split(",").map((s) => s.trim()).filter(Boolean);
+        if (refs.includes(val)) {
+          showToast(`${val} is already in this sensor group`);
+          return;
+        }
+        refs.push(val);
+        item.refs = refs;
+        item.ref = `[${refs.join(", ")}]`;
+      } else if (scope === "sync") {
+        const sg = node.meta?.syncGroups?.[idx];
+        if (!sg) return;
+        const refs = Array.isArray(sg.refs) ? [...sg.refs] : [];
+        if (refs.includes(val)) {
+          showToast(`${val} is already in ${sg.name}`);
+          return;
+        }
+        refs.push(val);
+        sg.refs = refs;
+      }
+      markDirtyAndSync();
+    });
+  });
+
+  document.querySelectorAll(".delegate-arr-chip-del").forEach((delBtn) => {
+    delBtn.addEventListener("click", (e) => {
+      const scope = e.currentTarget.dataset.scope;
+      const idx = parseInt(e.currentTarget.dataset.idx, 10);
+      const mIdx = parseInt(e.currentTarget.dataset.midx, 10);
+      if (scope === "writing") {
+        const item = node.delegateWriting?.[idx];
+        if (!item) return;
+        const refs = Array.isArray(item.refs) ? [...item.refs] : String(item.ref || "").slice(1, -1).split(",").map((s) => s.trim()).filter(Boolean);
+        refs.splice(mIdx, 1);
+        item.refs = refs;
+        item.ref = `[${refs.join(", ")}]`;
+      } else if (scope === "reading") {
+        const item = node.delegateReading?.[idx];
+        if (!item || typeof item !== "object") return;
+        const refs = Array.isArray(item.refs) ? [...item.refs] : String(item.ref || "").slice(1, -1).split(",").map((s) => s.trim()).filter(Boolean);
+        refs.splice(mIdx, 1);
+        item.refs = refs;
+        item.ref = `[${refs.join(", ")}]`;
+      } else if (scope === "sync") {
+        const sg = node.meta?.syncGroups?.[idx];
+        if (!sg || !Array.isArray(sg.refs)) return;
+        sg.refs.splice(mIdx, 1);
+      }
+      markDirtyAndSync();
+    });
+  });
 
   document.querySelectorAll(".delegate-writing-group-input").forEach((inp) => {
     inp.addEventListener("input", (e) => {
@@ -1895,7 +2344,26 @@ function bindWorkspaceEvents(node) {
     sel.addEventListener("change", (e) => {
       const idx = parseInt(e.target.dataset.idx, 10);
       if (!Array.isArray(node.delegateWriting) || !node.delegateWriting[idx]) return;
-      node.delegateWriting[idx].type = e.target.value;
+      const nextType = e.target.value;
+      const curItem = node.delegateWriting[idx];
+      const curRef = String(curItem.ref || "").trim();
+      const isCurrentlyBracketArray = curRef.startsWith("[");
+      const isSyncGroupName = Array.isArray(node.meta?.syncGroups) && node.meta.syncGroups.some((sg) => sg.name === curRef);
+      if (nextType === "array" && !isCurrentlyBracketArray && !isSyncGroupName) {
+        const initRefs = curRef ? [curRef] : [];
+        curItem.type = "array";
+        curItem.refs = initRefs;
+        curItem.ref = `[${initRefs.join(", ")}]`;
+      } else if (nextType !== "array" && isCurrentlyBracketArray) {
+        const refs = Array.isArray(curItem.refs) && curItem.refs.length > 0
+          ? curItem.refs
+          : curRef.slice(1, -1).split(",").map((s) => s.trim()).filter(Boolean);
+        curItem.type = nextType;
+        curItem.ref = refs[0] || "$1$f1";
+        delete curItem.refs;
+      } else {
+        curItem.type = nextType;
+      }
       markDirtyAndSync();
     });
   });
@@ -3533,6 +4001,7 @@ function bindTopbarEvents() {
       if (shouldSetDefault) {
         await saveDefaultScript(savedName);
       }
+      refreshStudioStreamerStatus();
       closeSaveScriptModal();
       renderAll(false);
       localStorage.setItem(STORAGE_KEY, code);

@@ -51,7 +51,7 @@ public class DelegateController {
 	private static final long TOKEN_TTL_SECONDS = 24 * 60 * 60;
 	private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 	private static final Pattern HEADER_PATTERN = Pattern.compile(
-			"^([0-9]+)\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*\"([^\"]*)\"\\s*,\\s*\\[\\s*(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE)\\s*\\]\\s*\\)",
+			"^([0-9]+)\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*\"([^\"]*)\"\\s*,\\s*\\[\\s*(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE|STREAM)\\s*\\]\\s*\\)",
 			Pattern.DOTALL
 	);
 
@@ -60,6 +60,15 @@ public class DelegateController {
 	private final Map<Integer, DelegateMqttBridge> bridges = new ConcurrentHashMap<>();
 	private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2);
 	private volatile Path extractedWorkerScript;
+	private final StreamerController streamerController;
+
+	public DelegateController(
+			@org.springframework.beans.factory.annotation.Autowired(required = false)
+			@org.springframework.context.annotation.Lazy
+			StreamerController streamerController
+	) {
+		this.streamerController = streamerController;
+	}
 
 	private static final class DelegateSession {
 		final String token;
@@ -88,6 +97,8 @@ public class DelegateController {
 	private static final class TargetNodeInfo {
 		final int index;
 		final String name;
+		final String topic;
+		final boolean isStream;
 		final Map<String, String> varTypes = new LinkedHashMap<>();
 		final Map<String, List<String>> arrayLiterals = new LinkedHashMap<>();
 		final Set<String> switchVars = new LinkedHashSet<>();
@@ -97,10 +108,13 @@ public class DelegateController {
 		final Map<String, String> forceToProgVar = new LinkedHashMap<>();
 		final Set<String> elementProgVars = new LinkedHashSet<>();
 		final Map<String, String> elementLabels = new LinkedHashMap<>();
+		final Map<String, Map<String, String>> streamControls = new LinkedHashMap<>();
 
-		TargetNodeInfo(int index, String name) {
+		TargetNodeInfo(int index, String name, String topic, boolean isStream) {
 			this.index = index;
 			this.name = name;
+			this.topic = topic;
+			this.isStream = isStream;
 		}
 	}
 
@@ -120,6 +134,22 @@ public class DelegateController {
 		}
 	}
 
+	private static final class ReadingEntry {
+		final boolean isGroup;
+		final String ref;
+		final List<String> refs;
+		final String unit;
+		final String label;
+
+		ReadingEntry(boolean isGroup, String ref, List<String> refs, String unit, String label) {
+			this.isGroup = isGroup;
+			this.ref = ref;
+			this.refs = refs;
+			this.unit = unit;
+			this.label = label;
+		}
+	}
+
 	private static final class DelegateDef {
 		final int index;
 		final String name;
@@ -128,10 +158,13 @@ public class DelegateController {
 		final String username;
 		final String password;
 		final List<String> readingRefs = new ArrayList<>();
+		final List<ReadingEntry> readingEntries = new ArrayList<>();
 		final List<WritingEntry> writingEntries = new ArrayList<>();
 		final Map<String, String> writingRefTypes = new LinkedHashMap<>();
 		final Map<String, String> itemUnits = new LinkedHashMap<>();
 		final Map<String, String> itemLabels = new LinkedHashMap<>();
+		final Map<String, List<String>> syncGroups = new LinkedHashMap<>();
+		final Map<String, String> syncGroupLabels = new LinkedHashMap<>();
 		final List<Map<String, Object>> items = new ArrayList<>();
 
 		DelegateDef(int index, String name, String topic, int epoh, String username, String password) {
@@ -143,14 +176,19 @@ public class DelegateController {
 			this.password = password;
 		}
 
-		Map<String, Object> toPublicMap() {
+		Map<String, Object> toPublicMap(String connectedStreamerUrl) {
 			Map<String, Object> m = new LinkedHashMap<>();
 			m.put("index", index);
 			m.put("name", name);
 			m.put("topic", topic);
 			m.put("epoh", epoh);
+			m.put("streamerUrl", connectedStreamerUrl == null ? "" : connectedStreamerUrl);
 			m.put("items", items);
 			return m;
+		}
+
+		Map<String, Object> toPublicMap() {
+			return toPublicMap("");
 		}
 	}
 
@@ -283,6 +321,21 @@ public class DelegateController {
 			if (!Boolean.TRUE.equals(item.get("readable"))) {
 				return;
 			}
+			if (item.get("memberRefs") instanceof List<?> mList && !mList.isEmpty()) {
+				for (Object mObj : mList) {
+					if (mObj != null) {
+						appendSingleTelemetryRef(String.valueOf(mObj).trim(), seenRefs, refs, cmd);
+					}
+				}
+				if (item.get("companionRefs") instanceof List<?> cList) {
+					for (Object cObj : cList) {
+						if (cObj != null) {
+							appendSingleTelemetryRef(String.valueOf(cObj).trim(), seenRefs, refs, cmd);
+						}
+					}
+				}
+				return;
+			}
 			Object refObj = item.get("ref");
 			Object idObj = item.get("targetNodeId");
 			Object varObj = item.get("varName");
@@ -299,14 +352,17 @@ public class DelegateController {
 			}
 			Object compObj = item.get("companionRef");
 			if (compObj != null) {
-				String compRef = String.valueOf(compObj).trim();
-				int[] compParsed = parseRef(compRef);
-				if (compParsed != null && seenRefs.add(compRef)) {
-					String compVar = compRef.substring(compRef.indexOf('$', 1) + 1);
-					if (cmd.length() > 0) cmd.append(' ');
-					cmd.append("TL_").append(compParsed[0]).append("_$").append(compVar);
-					refs.add(compRef);
-				}
+				appendSingleTelemetryRef(String.valueOf(compObj).trim(), seenRefs, refs, cmd);
+			}
+		}
+
+		private void appendSingleTelemetryRef(String rawRef, Set<String> seenRefs, List<String> refs, StringBuilder cmd) {
+			int[] parsed = parseRef(rawRef);
+			if (parsed != null && seenRefs.add(rawRef)) {
+				String cleanVar = rawRef.substring(rawRef.indexOf('$', 1) + 1);
+				if (cmd.length() > 0) cmd.append(' ');
+				cmd.append("TL_").append(parsed[0]).append("_$").append(cleanVar);
+				refs.add(rawRef);
 			}
 		}
 
@@ -471,10 +527,11 @@ public class DelegateController {
 		String token = "fnd_" + HexFormat.of().formatHex(raw);
 		sessions.put(token, new DelegateSession(token, matched.index, matched.topic, matched.username));
 
+		String sUrl = streamerController != null ? streamerController.getConnectedStreamerUrl() : "";
 		return ResponseEntity.ok(Map.of(
 				"ok", true,
 				"token", token,
-				"delegate", matched.toPublicMap()
+				"delegate", matched.toPublicMap(sUrl)
 		));
 	}
 
@@ -497,9 +554,10 @@ public class DelegateController {
 		if (def == null) {
 			return ResponseEntity.status(404).body(Map.of("ok", false, "error", "Delegate node not found in working.fn"));
 		}
+		String sUrl = streamerController != null ? streamerController.getConnectedStreamerUrl() : "";
 		return ResponseEntity.ok(Map.of(
 				"ok", true,
-				"delegate", def.toPublicMap()
+				"delegate", def.toPublicMap(sUrl)
 		));
 	}
 
@@ -557,33 +615,42 @@ public class DelegateController {
 		if (def == null) {
 			return ResponseEntity.status(404).body(Map.of("ok", false, "error", "Delegate node not found"));
 		}
-		if (!def.writingRefTypes.containsKey(ref)) {
+		List<String> targetRefs = def.syncGroups.containsKey(ref)
+				? def.syncGroups.get(ref)
+				: List.of(ref);
+		if (targetRefs.isEmpty()) {
 			return ResponseEntity.status(403).body(Map.of("ok", false, "error", "Variable is not permitted in <writing>"));
 		}
 
-		for (Map<String, Object> item : def.items) {
-			if (isNonWritableItemMatch(item, ref)) {
-				return ResponseEntity.status(403).body(Map.of(
-						"ok", false,
-						"error", "Only force variables can be written by a delegate; programmable variables are controlled by programs."
-				));
+		List<String> riCommands = new ArrayList<>();
+		for (String targetRef : targetRefs) {
+			if (!def.writingRefTypes.containsKey(targetRef)) {
+				return ResponseEntity.status(403).body(Map.of("ok", false, "error", "Variable is not permitted in <writing>"));
 			}
+			for (Map<String, Object> item : def.items) {
+				if (isNonWritableItemMatch(item, targetRef)) {
+					return ResponseEntity.status(403).body(Map.of(
+							"ok", false,
+							"error", "Only force variables can be written by a delegate; programmable variables are controlled by programs."
+					));
+				}
+			}
+			int[] parsed = parseRef(targetRef);
+			if (parsed == null) {
+				return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Invalid variable reference: " + targetRef));
+			}
+			String varName = targetRef.substring(targetRef.indexOf('$', 1) + 1);
+			riCommands.add("RI_" + parsed[0] + "_$" + varName + "_" + value);
 		}
 
-		int[] parsed = parseRef(ref);
-		if (parsed == null) {
-			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Invalid variable reference"));
-		}
-		String varName = ref.substring(ref.indexOf('$', 1) + 1);
-		String riCommand = "RI_" + parsed[0] + "_$" + varName + "_" + value;
-
+		String combinedCommand = String.join(" ", riCommands);
 		DelegateMqttBridge bridge = bridges.computeIfAbsent(def.index, idx -> new DelegateMqttBridge(idx, def.topic));
-		boolean sent = bridge.publishLine(riCommand);
+		boolean sent = bridge.publishLine(combinedCommand);
 		if (!sent) {
 			return ResponseEntity.status(502).body(Map.of("ok", false, "error", "Failed to publish to MQTT broker"));
 		}
 		scheduler.schedule(() -> bridge.requestTelemetry(def), 250, TimeUnit.MILLISECONDS);
-		return ResponseEntity.ok(Map.of("ok", true, "command", riCommand));
+		return ResponseEntity.ok(Map.of("ok", true, "command", combinedCommand, "commands", riCommands));
 	}
 
 	private DelegateSession requireSession(HttpServletRequest request, String queryToken) {
@@ -691,6 +758,8 @@ public class DelegateController {
 				int epoh = 3;
 				String username = "";
 				String password = "";
+				Map<String, List<String>> parsedSyncGroups = new LinkedHashMap<>();
+				Map<String, String> parsedSyncGroupLabels = new LinkedHashMap<>();
 				if (meta != null) {
 					for (String mLine : meta.split("\\R")) {
 						String line = mLine.trim();
@@ -703,11 +772,29 @@ public class DelegateController {
 							username = unquote(line.substring(line.indexOf('=') + 1).trim());
 						} else if (line.startsWith("password") && line.contains("=")) {
 							password = unquote(line.substring(line.indexOf('=') + 1).trim());
+						} else if (line.startsWith("array")) {
+							Matcher sgM = Pattern.compile("^array\\s+(\\$[A-Za-z0-9_]+)\\s*=\\s*\\[([^\\]]*)\\](?:\\s+\"([^\"]*)\")?\\s*$").matcher(line);
+							if (sgM.matches()) {
+								String sgName = sgM.group(1).trim();
+								List<String> members = new ArrayList<>();
+								for (String rawM : sgM.group(2).split(",")) {
+									String trimmedM = rawM.trim();
+									if (!trimmedM.isEmpty()) members.add(trimmedM);
+								}
+								if (!members.isEmpty()) {
+									parsedSyncGroups.put(sgName, members);
+									if (sgM.group(3) != null && !sgM.group(3).trim().isEmpty()) {
+										parsedSyncGroupLabels.put(sgName, sgM.group(3).trim());
+									}
+								}
+							}
 						}
 					}
 				}
 
 				DelegateDef def = new DelegateDef(idx, name, topic, epoh, username, password);
+				def.syncGroups.putAll(parsedSyncGroups);
+				def.syncGroupLabels.putAll(parsedSyncGroupLabels);
 				String reading = extractTag(unit, "reading");
 				if (reading != null) {
 					for (String rLine : reading.split("\\R")) {
@@ -717,16 +804,38 @@ public class DelegateController {
 						}
 						String[] ulMeta = extractUnitAndLabel(line);
 						String stripped = ulMeta[0];
+						String cleanRead = stripped.replaceAll("\\s+", " ").trim();
+						Matcher arrReadM = Pattern.compile("^array\\s*\\[([^\\]]*)\\]\\s*$").matcher(cleanRead);
+						if (arrReadM.matches()) {
+							List<String> groupRefs = new ArrayList<>();
+							for (String rawRef : arrReadM.group(1).split(",")) {
+								String trimmed = rawRef.trim();
+								if (!trimmed.isEmpty()) {
+									groupRefs.add(trimmed);
+								}
+							}
+							if (!groupRefs.isEmpty()) {
+								String normRef = "[" + String.join(", ", groupRefs) + "]";
+								def.readingEntries.add(new ReadingEntry(true, normRef, groupRefs, ulMeta[1], ulMeta[2]));
+								for (String gr : groupRefs) {
+									def.readingRefs.add(gr);
+								}
+							}
+							continue;
+						}
 						String[] toks = stripped.split("\\s+");
 						if (toks.length == 1 && !toks[0].isBlank()) {
 							String ref = toks[0].trim();
 							def.readingRefs.add(ref);
+							def.readingEntries.add(new ReadingEntry(false, ref, List.of(ref), ulMeta[1], ulMeta[2]));
 							if (!ulMeta[1].isEmpty()) def.itemUnits.putIfAbsent(ref, ulMeta[1]);
 							if (!ulMeta[2].isEmpty()) def.itemLabels.putIfAbsent(ref, ulMeta[2]);
 						} else {
 							for (String tok : toks) {
 								if (!tok.isBlank()) {
-									def.readingRefs.add(tok.trim());
+									String ref = tok.trim();
+									def.readingRefs.add(ref);
+									def.readingEntries.add(new ReadingEntry(false, ref, List.of(ref), "", ""));
 								}
 							}
 						}
@@ -757,7 +866,13 @@ public class DelegateController {
 								String normRef = "[" + String.join(", ", groupRefs) + "]";
 								def.writingEntries.add(new WritingEntry("array", normRef, groupRefs, ulMeta[1], ulMeta[2]));
 								for (String memberRef : groupRefs) {
-									def.writingRefTypes.putIfAbsent(memberRef, "string");
+									if (def.syncGroups.containsKey(memberRef)) {
+										for (String syncM : def.syncGroups.get(memberRef)) {
+											def.writingRefTypes.putIfAbsent(syncM, "string");
+										}
+									} else {
+										def.writingRefTypes.putIfAbsent(memberRef, "string");
+									}
 								}
 							}
 							continue;
@@ -773,7 +888,13 @@ public class DelegateController {
 						}
 						if (ref != null) {
 							def.writingEntries.add(new WritingEntry(wType, ref, List.of(ref), ulMeta[1], ulMeta[2]));
-							def.writingRefTypes.put(ref, wType);
+							if (def.syncGroups.containsKey(ref)) {
+								for (String syncM : def.syncGroups.get(ref)) {
+									def.writingRefTypes.putIfAbsent(syncM, "string");
+								}
+							} else {
+								def.writingRefTypes.put(ref, wType);
+							}
 							if (!ulMeta[1].isEmpty()) def.itemUnits.put(ref, ulMeta[1]);
 							if (!ulMeta[2].isEmpty()) def.itemLabels.put(ref, ulMeta[2]);
 						}
@@ -781,7 +902,27 @@ public class DelegateController {
 				}
 				delegates.add(def);
 			} else {
-				TargetNodeInfo info = new TargetNodeInfo(idx, name);
+				boolean isStream = "STREAM".equals(type);
+				TargetNodeInfo info = new TargetNodeInfo(idx, name, topic, isStream);
+				if (isStream) {
+					String meta = extractTag(unit, "meta");
+					if (meta != null) {
+						for (String rawLine : meta.split("\\R")) {
+							String line = rawLine.trim();
+							if (!line.startsWith("$")) continue;
+							String[] parts = line.split("\\s+");
+							if (parts.length >= 2) {
+								String cVar = parts[0].trim();
+								String cMode = parts[1].trim().toLowerCase(Locale.ROOT).startsWith("continu") ? "continuous" : "once";
+								String cExt = parts.length >= 3 ? parts[2].trim() : ".bin";
+								info.varTypes.put(cVar, "int");
+								info.streamControls.put(cVar, Map.of("mode", cMode, "extension", cExt));
+							}
+						}
+					}
+					targetNodes.put(idx, info);
+					continue;
+				}
 				String vars = extractTag(unit, "variables");
 				if (vars != null) {
 					for (String vLine : vars.split("\\R")) {
@@ -916,7 +1057,48 @@ public class DelegateController {
 		for (DelegateDef def : delegates) {
 			Set<String> emittedWritingRefs = new LinkedHashSet<>();
 
-			for (String ref : def.readingRefs) {
+			for (ReadingEntry rEntry : def.readingEntries) {
+				if (rEntry.isGroup) {
+					List<Map<String, Object>> subItems = new ArrayList<>();
+					String firstNodeName = "";
+					for (String memberRef : rEntry.refs) {
+						String subLabel = def.itemLabels.getOrDefault(memberRef, "");
+						String subUnit = def.itemUnits.getOrDefault(memberRef, rEntry.unit);
+						Map<String, Object> sub = buildDelegateItem(
+								memberRef,
+								null,
+								subLabel,
+								subUnit,
+								true,
+								false,
+								targetNodes
+						);
+						if (sub != null) {
+							subItems.add(sub);
+							if (firstNodeName.isEmpty()) {
+								firstNodeName = String.valueOf(sub.getOrDefault("targetNodeName", ""));
+							}
+						}
+					}
+					if (!subItems.isEmpty()) {
+						Map<String, Object> groupItem = new LinkedHashMap<>();
+						groupItem.put("ref", "reading_group:" + rEntry.ref);
+						groupItem.put("targetNodeId", 0);
+						groupItem.put("targetNodeName", firstNodeName);
+						groupItem.put("varName", rEntry.ref);
+						groupItem.put("label", rEntry.label.isEmpty() ? "Sensor Group" : rEntry.label);
+						groupItem.put("unit", rEntry.unit);
+						groupItem.put("dataType", "array");
+						groupItem.put("readable", true);
+						groupItem.put("writable", false);
+						groupItem.put("kind", "group");
+						groupItem.put("role", "group");
+						groupItem.put("subItems", subItems);
+						def.items.add(groupItem);
+					}
+					continue;
+				}
+				String ref = rEntry.ref;
 				if (def.writingRefTypes.containsKey(ref)) {
 					continue;
 				}
@@ -939,18 +1121,33 @@ public class DelegateController {
 					List<Map<String, Object>> subItems = new ArrayList<>();
 					String firstNodeName = "";
 					for (String memberRef : entry.refs) {
-						Map<String, Object> sub = buildDelegateItem(
+						String resolvedSubLabel = def.itemLabels.getOrDefault(
 								memberRef,
-								null,
-								def.itemLabels.getOrDefault(memberRef, ""),
-								def.itemUnits.getOrDefault(memberRef, ""),
-								true,
-								true,
-								targetNodes
+								def.syncGroupLabels.getOrDefault(memberRef, "")
 						);
+						Map<String, Object> sub = def.syncGroups.containsKey(memberRef)
+								? buildSyncGroupItem(
+										memberRef,
+										def.syncGroups.get(memberRef),
+										resolvedSubLabel,
+										def.itemUnits.getOrDefault(memberRef, ""),
+										targetNodes
+								)
+								: buildDelegateItem(
+										memberRef,
+										null,
+										resolvedSubLabel,
+										def.itemUnits.getOrDefault(memberRef, ""),
+										true,
+										true,
+										targetNodes
+								);
 						if (sub != null) {
 							subItems.add(sub);
 							emittedWritingRefs.add(memberRef);
+							if (def.syncGroups.containsKey(memberRef)) {
+								emittedWritingRefs.addAll(def.syncGroups.get(memberRef));
+							}
 							if (firstNodeName.isEmpty()) {
 								firstNodeName = String.valueOf(sub.getOrDefault("targetNodeName", ""));
 							}
@@ -971,6 +1168,22 @@ public class DelegateController {
 						groupItem.put("role", "group");
 						groupItem.put("subItems", subItems);
 						def.items.add(groupItem);
+					}
+				} else if (def.syncGroups.containsKey(entry.ref) && !emittedWritingRefs.contains(entry.ref)) {
+					String resolvedLabel = (entry.label != null && !entry.label.isEmpty())
+							? entry.label
+							: def.syncGroupLabels.getOrDefault(entry.ref, "");
+					Map<String, Object> syncItem = buildSyncGroupItem(
+							entry.ref,
+							def.syncGroups.get(entry.ref),
+							resolvedLabel,
+							entry.unit,
+							targetNodes
+					);
+					if (syncItem != null) {
+						def.items.add(syncItem);
+						emittedWritingRefs.add(entry.ref);
+						emittedWritingRefs.addAll(def.syncGroups.get(entry.ref));
 					}
 				} else if (!emittedWritingRefs.contains(entry.ref)) {
 					Map<String, Object> item = buildDelegateItem(
@@ -1033,7 +1246,9 @@ public class DelegateController {
 				: (target != null ? target.varTypes.getOrDefault(varWithDollar, "string") : "string");
 
 		String kind = "sensor";
-		if (target != null && target.switchVars.contains(varWithDollar)) {
+		if (target != null && target.isStream) {
+			kind = "stream";
+		} else if (target != null && target.switchVars.contains(varWithDollar)) {
 			kind = "switch";
 		} else if (writable) {
 			String lower = varName.toLowerCase(Locale.ROOT);
@@ -1047,7 +1262,9 @@ public class DelegateController {
 		}
 
 		String role = target != null ? target.elementRoles.getOrDefault(varWithDollar, "") : "";
-		if (role.isEmpty()) {
+		if (target != null && target.isStream) {
+			role = "stream";
+		} else if (role.isEmpty()) {
 			if (writable) {
 				role = "fun".equals(dataType) ? "fun" : "variable";
 			} else {
@@ -1078,7 +1295,69 @@ public class DelegateController {
 		if (target != null && target.listOptionsByVar.containsKey(varWithDollar)) {
 			item.put("options", target.listOptionsByVar.get(varWithDollar));
 		}
+		if (target != null && target.isStream) {
+			Map<String, String> sc = target.streamControls.get(varWithDollar);
+			item.put("streamTopic", target.topic);
+			item.put("streamMode", sc != null ? sc.getOrDefault("mode", "once") : "once");
+			item.put("streamExtension", sc != null ? sc.getOrDefault("extension", ".bin") : ".bin");
+			item.put("streamerUrl", streamerController != null ? streamerController.getConnectedStreamerUrl() : "");
+		}
 		return item;
+	}
+
+	private Map<String, Object> buildSyncGroupItem(
+			String groupName,
+			List<String> memberRefs,
+			String labelOverride,
+			String unitOverride,
+			Map<Integer, TargetNodeInfo> targetNodes) {
+		if (memberRefs == null || memberRefs.isEmpty()) {
+			return null;
+		}
+		Map<String, Object> template = null;
+		List<String> validMembers = new ArrayList<>();
+		List<String> companionRefs = new ArrayList<>();
+		boolean allWritable = true;
+
+		for (String mRef : memberRefs) {
+			Map<String, Object> sub = buildDelegateItem(mRef, null, labelOverride, unitOverride, true, true, targetNodes);
+			if (sub == null) continue;
+			validMembers.add(mRef);
+			if (Boolean.FALSE.equals(sub.get("writable"))) {
+				allWritable = false;
+			}
+			Object compObj = sub.get("companionRef");
+			if (compObj != null) {
+				String compStr = String.valueOf(compObj).trim();
+				if (!compStr.isEmpty() && !companionRefs.contains(compStr)) {
+					companionRefs.add(compStr);
+				}
+			}
+			if (template == null) {
+				template = sub;
+			}
+		}
+		if (template == null || validMembers.isEmpty()) {
+			return null;
+		}
+
+		String cleanGroupVar = groupName.startsWith("$") ? groupName.substring(1) : groupName;
+		Map<String, Object> synced = new LinkedHashMap<>(template);
+		synced.put("ref", groupName);
+		synced.put("syncGroup", true);
+		synced.put("memberRefs", validMembers);
+		if (!companionRefs.isEmpty()) {
+			synced.put("companionRefs", companionRefs);
+		}
+		synced.put("targetNodeId", 0);
+		synced.put("targetNodeName", validMembers.size() + " synced nodes");
+		synced.put("varName", cleanGroupVar);
+		synced.put("label", (labelOverride != null && !labelOverride.isEmpty())
+				? labelOverride
+				: formatFriendlyLabel(cleanGroupVar));
+		synced.put("unit", unitOverride == null ? "" : unitOverride);
+		synced.put("writable", allWritable);
+		return synced;
 	}
 
 	private String[] extractUnitAndLabel(String rawLine) {

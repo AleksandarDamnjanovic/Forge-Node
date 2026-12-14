@@ -65,6 +65,7 @@ def parseNodes(factory, __nodes, __globalVars):
             delegateWriting = list()
             delegateUsername = ""
             delegatePassword = ""
+            delegateSyncGroups = dict()
             streamUser = ""
             streamPassword = ""
             streamControls = list()
@@ -122,6 +123,12 @@ def parseNodes(factory, __nodes, __globalVars):
                                 if len(val) >= 2 and val.startswith('"') and val.endswith('"'):
                                     val = val[1:-1]
                                 streamUser = val
+                            elif unitType == "DELEGATE" and m.startswith("array"):
+                                sgMatch = re.match(r'^array\s+(\$[A-Za-z0-9_]+)\s*=\s*\[([^\]]*)\](?:\s+"([^"]*)")?\s*$', m)
+                                if sgMatch:
+                                    sgName = sgMatch.group(1).strip()
+                                    sgRefs = [r.strip() for r in sgMatch.group(2).split(",") if r.strip() != ""]
+                                    delegateSyncGroups[sgName] = sgRefs
                             elif unitType == "STREAM" and m.startswith("$"):
                                 parts = m.split()
                                 if len(parts) >= 2:
@@ -139,8 +146,9 @@ def parseNodes(factory, __nodes, __globalVars):
         if unitType == "STREAM":
             streamVars = list()
             for sc in streamControls:
-                v = varObj(unitIndex, sc["varName"], "int", 0, False)
+                v = variable("int", sc["varName"], 0)
                 streamVars.append(v)
+                __globalVars.append(globalVariable("global int", sc["varName"], 0, unitIndex))
             __nodes.append(node(unitIndex, unitName, unitTopic, streamVars, list(), list(), list(),
                                 list(), list(), list(), list(), list(), unitType, slaveOf, masterOf,
                                 1, list(), list(), list(), list(),
@@ -169,6 +177,16 @@ def parseNodes(factory, __nodes, __globalVars):
                         line = line.strip()
                         if line != "":
                             stripped, u, lbl = extract_unit_label(line)
+                            cleanRead = " ".join(stripped.split())
+                            arrReadMatch = re.match(r"^array\s*\[([^\]]*)\]\s*$", cleanRead)
+                            if arrReadMatch:
+                                refs = [r.strip() for r in arrReadMatch.group(1).split(",") if r.strip() != ""]
+                                if len(refs) > 0:
+                                    normReadRef = "array [" + ", ".join(refs) + "]"
+                                    delegateReading.append(normReadRef)
+                                    if u or lbl:
+                                        delegateReadingMeta[normReadRef] = {"unit": u, "label": lbl}
+                                continue
                             toks = [t.strip() for t in stripped.split() if t.strip() != ""]
                             if len(toks) == 1:
                                 ref = toks[0]
@@ -180,6 +198,21 @@ def parseNodes(factory, __nodes, __globalVars):
                                     delegateReading.append(tok)
                 else:
                     raise Exception("Missing <reading> section in DELEGATE node")
+
+                def expand_sync_refs(raw_refs):
+                    expanded = list()
+                    for rr in raw_refs:
+                        tok = str(rr).strip()
+                        if not tok:
+                            continue
+                        if tok in delegateSyncGroups:
+                            for mref in delegateSyncGroups[tok]:
+                                if mref not in expanded:
+                                    expanded.append(mref)
+                        else:
+                            if tok not in expanded:
+                                expanded.append(tok)
+                    return expanded
 
                 if str(unit).__contains__("<writing>") and str(unit).__contains__("</writing>"):
                     b = str(unit).index("<writing>")
@@ -193,17 +226,31 @@ def parseNodes(factory, __nodes, __globalVars):
                             arrMatch = re.match(r"^array\s*\[([^\]]*)\]\s*$", clean)
                             if arrMatch:
                                 refs = [r.strip() for r in arrMatch.group(1).split(",") if r.strip() != ""]
-                                if len(refs) > 0:
-                                    normRef = "[" + ", ".join(refs) + "]"
-                                    delegateWriting.append({"type": "array", "ref": normRef, "refs": refs, "unit": u, "label": lbl})
+                                expanded = expand_sync_refs(refs)
+                                if len(expanded) > 0:
+                                    normRef = "[" + ", ".join(expanded) + "]"
+                                    delegateWriting.append({"type": "array", "ref": normRef, "refs": expanded, "unit": u, "label": lbl})
                                 continue
                             parts = clean.split(" ") if clean else []
                             if len(parts) >= 2:
                                 wType = parts[0].strip()
                                 wRef = parts[1].strip()
-                                delegateWriting.append({"type": wType, "ref": wRef, "unit": u, "label": lbl})
+                                if wRef in delegateSyncGroups:
+                                    expanded = expand_sync_refs([wRef])
+                                    if len(expanded) > 0:
+                                        normRef = "[" + ", ".join(expanded) + "]"
+                                        delegateWriting.append({"type": "array", "ref": normRef, "refs": expanded, "unit": u, "label": lbl})
+                                else:
+                                    delegateWriting.append({"type": wType, "ref": wRef, "unit": u, "label": lbl})
                             elif len(parts) == 1 and parts[0].startswith("$"):
-                                delegateWriting.append({"type": "string", "ref": parts[0].strip(), "unit": u, "label": lbl})
+                                wRef = parts[0].strip()
+                                if wRef in delegateSyncGroups:
+                                    expanded = expand_sync_refs([wRef])
+                                    if len(expanded) > 0:
+                                        normRef = "[" + ", ".join(expanded) + "]"
+                                        delegateWriting.append({"type": "array", "ref": normRef, "refs": expanded, "unit": u, "label": lbl})
+                                else:
+                                    delegateWriting.append({"type": "string", "ref": wRef, "unit": u, "label": lbl})
                 else:
                     raise Exception("Missing <writing> section in DELEGATE node")
             except Exception as e:

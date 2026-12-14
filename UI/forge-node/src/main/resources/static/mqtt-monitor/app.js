@@ -975,9 +975,12 @@ async function initApp() {
   } catch (_) {}
 
   await refreshBridgeStatus(true);
+  await refreshMonitorStreamerStatus();
   if (isSpringBootHosted()) {
     setInterval(() => refreshBridgeStatus(false), 3000);
+    setInterval(refreshMonitorStreamerStatus, 4000);
   }
+  window.addEventListener("pageshow", refreshMonitorStreamerStatus);
 
   bindEvents();
   updateBridgeUI();
@@ -3012,6 +3015,41 @@ function bindEvents() {
   document.getElementById("pubPayloadInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter") sendPub();
   });
+}
+
+async function refreshMonitorStreamerStatus() {
+  if (!isSpringBootHosted()) return;
+  const pill = document.getElementById("monitorStreamerPill");
+  const dot = document.getElementById("monitorStreamerDot");
+  const lbl = document.getElementById("monitorStreamerLabel");
+  const badge = document.getElementById("monitorStreamerBadge");
+  if (!pill || !dot || !lbl || !badge) return;
+  try {
+    const res = await fetch("/api/streamer/status", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const isConn = Boolean(data.connected);
+    const total = Number(data.totalStreamCount ?? (Array.isArray(data.streamNodes) ? data.streamNodes.length : 0));
+    const attached = isConn ? Number(data.attachedCount ?? (Array.isArray(data.attachedIndices) ? data.attachedIndices.length : 0)) : 0;
+
+    if (isConn) {
+      dot.className = "status-dot connected";
+      pill.style.borderColor = "rgba(63, 185, 80, 0.55)";
+      pill.style.background = "rgba(63, 185, 80, 0.12)";
+      lbl.style.color = "var(--success)";
+      lbl.textContent = `🎥 Streamer: Connected (${attached}/${total} streams)`;
+      badge.className = "validation-pill valid";
+      badge.textContent = "LIVE";
+    } else {
+      dot.className = "status-dot disconnected";
+      pill.style.borderColor = "rgba(248, 81, 73, 0.45)";
+      pill.style.background = "rgba(248, 81, 73, 0.08)";
+      lbl.style.color = "#ff7b72";
+      lbl.textContent = total > 0 ? `🎥 Streamer: Disconnected (${total} offline)` : "🎥 Streamer: Disconnected";
+      badge.className = "validation-pill error";
+      badge.textContent = "OFFLINE";
+    }
+  } catch (_) {}
 }
 
 document.addEventListener("DOMContentLoaded", initApp);

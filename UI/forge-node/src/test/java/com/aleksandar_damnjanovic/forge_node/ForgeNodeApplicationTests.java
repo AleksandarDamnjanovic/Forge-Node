@@ -98,6 +98,9 @@ class ForgeNodeApplicationTests {
 				.andExpect(content().string(containsString("id=\"btnSaveFullConfig\"")))
 				.andExpect(content().string(containsString("id=\"btnOpenNotes\"")))
 				.andExpect(content().string(containsString("id=\"notesModal\"")))
+				.andExpect(content().string(containsString("id=\"btnBasicInstructions\"")))
+				.andExpect(content().string(containsString("id=\"basicInstructionsModal\"")))
+				.andExpect(content().string(containsString("btn-basic-guide-pulse")))
 				.andExpect(content().string(containsString("Save Present Forge Node Instance Configuration")));
 
 		mockMvc.perform(get("/script-editor/index.html").cookie(tokenCookie))
@@ -1084,6 +1087,698 @@ class ForgeNodeApplicationTests {
 			}
 		} finally {
 			java.nio.file.Files.deleteIfExists(savedPath);
+		}
+	}
+
+	@Test
+	void basicInstructionsCheckPersistsConfFile() throws Exception {
+		mockMvc.perform(get("/api/basic-instructions"))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.ok").value(false));
+
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path dir = root.resolve("AAU/script/basic-instructions");
+		java.nio.file.Path confFile = dir.resolve("basic_instruction_checked.conf");
+		String origContent = java.nio.file.Files.exists(confFile) ? java.nio.file.Files.readString(confFile) : null;
+
+		try {
+			java.nio.file.Files.deleteIfExists(confFile);
+
+			mockMvc.perform(get("/api/basic-instructions").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.exists").value(false))
+					.andExpect(jsonPath("$.checked").value(false))
+					.andExpect(jsonPath("$.path").value("AAU/script/basic-instructions/basic_instruction_checked.conf"));
+
+			mockMvc.perform(post("/api/basic-instructions/check")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"checked\":true}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.exists").value(true))
+					.andExpect(jsonPath("$.checked").value(true))
+					.andExpect(jsonPath("$.checkedAt").isNotEmpty());
+
+			org.junit.jupiter.api.Assertions.assertTrue(java.nio.file.Files.isRegularFile(confFile));
+			String written = java.nio.file.Files.readString(confFile);
+			org.junit.jupiter.api.Assertions.assertTrue(written.contains("checked=true"));
+
+			mockMvc.perform(get("/api/basic-instructions").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.exists").value(true))
+					.andExpect(jsonPath("$.checked").value(true));
+		} finally {
+			if (origContent != null) {
+				java.nio.file.Files.createDirectories(dir);
+				java.nio.file.Files.writeString(confFile, origContent);
+			} else {
+				java.nio.file.Files.deleteIfExists(confFile);
+				if (java.nio.file.Files.isDirectory(dir)) {
+					try (var s = java.nio.file.Files.list(dir)) {
+						if (s.findAny().isEmpty()) {
+							java.nio.file.Files.deleteIfExists(dir);
+						}
+					}
+				}
+			}
+		}
+	}
+
+	@Test
+	void createdCertificatesHaveFiveYearLifespan() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("SHARED"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path sharedDir = root.resolve("SHARED");
+		String[] certFiles = {"ca.key", "ca.crt", "broker.key", "broker.crt"};
+		java.util.Map<String, byte[]> backups = new java.util.LinkedHashMap<>();
+		for (String name : certFiles) {
+			java.nio.file.Path p = sharedDir.resolve(name);
+			if (java.nio.file.Files.isRegularFile(p)) {
+				backups.put(name, java.nio.file.Files.readAllBytes(p));
+			}
+		}
+
+		try {
+			mockMvc.perform(post("/api/certs/create")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"commonName\":\"127.0.0.1\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.present").value(true));
+
+			java.security.cert.CertificateFactory cf = java.security.cert.CertificateFactory.getInstance("X.509");
+			for (String certName : new String[]{"ca.crt", "broker.crt"}) {
+				java.nio.file.Path certPath = sharedDir.resolve(certName);
+				org.junit.jupiter.api.Assertions.assertTrue(java.nio.file.Files.isRegularFile(certPath));
+				try (java.io.InputStream in = java.nio.file.Files.newInputStream(certPath)) {
+					java.security.cert.X509Certificate x509 =
+							(java.security.cert.X509Certificate) cf.generateCertificate(in);
+					java.time.ZonedDateTime from = java.time.ZonedDateTime.ofInstant(
+							x509.getNotBefore().toInstant(), java.time.ZoneOffset.UTC);
+					java.time.ZonedDateTime until = java.time.ZonedDateTime.ofInstant(
+							x509.getNotAfter().toInstant(), java.time.ZoneOffset.UTC);
+					org.junit.jupiter.api.Assertions.assertEquals(from.plusDays(1825), until,
+							certName + " should be valid for 1825 days (5 years)");
+				}
+			}
+
+			mockMvc.perform(get("/api/certs/details").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.certificates[0].validityStatus").value("Valid"))
+					.andExpect(jsonPath("$.certificates[1].validityStatus").value("Valid"));
+		} finally {
+			for (String name : certFiles) {
+				java.nio.file.Path p = sharedDir.resolve(name);
+				if (backups.containsKey(name)) {
+					java.nio.file.Files.write(p, backups.get(name));
+				} else {
+					java.nio.file.Files.deleteIfExists(p);
+				}
+			}
+		}
+	}
+
+	@Test
+	void delegateLoginIncludesStreamNodeMetadata() throws Exception {
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path workingFn = root.resolve("AAU/script/working.fn");
+		String origWorkingFn = java.nio.file.Files.exists(workingFn) ? java.nio.file.Files.readString(workingFn) : null;
+
+		String delHash = java.util.HexFormat.of().formatHex(
+				java.security.MessageDigest.getInstance("SHA-256")
+						.digest("phonepass".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+		String camHash = java.util.HexFormat.of().formatHex(
+				java.security.MessageDigest.getInstance("SHA-256")
+						.digest("campass".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+		String script = """
+				43("Camera Stream", "first_stream", [STREAM])
+				{
+				<meta>
+				user="cam_user"
+				password="%s"
+				$snapOnce once .jpg
+				$liveFeed continuous .mp4
+				</meta>
+				}
+				44("Phone", "phone_del", [DELEGATE])
+				{
+				<meta>
+				epoh = 1
+				username="phone_user"
+				password="%s"
+				</meta>
+				<reading>
+				</reading>
+				<writing>
+				int $43$snapOnce "" "Snapshot"
+				int $43$liveFeed "" "Live Feed"
+				</writing>
+				}
+				""".formatted(camHash, delHash);
+
+		try {
+			java.nio.file.Files.createDirectories(workingFn.getParent());
+			java.nio.file.Files.writeString(workingFn, script);
+
+			mockMvc.perform(post("/api/delegate/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"username\":\"phone_user\",\"password\":\"phonepass\",\"topic\":\"phone_del\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.delegate.items[0].kind").value("stream"))
+					.andExpect(jsonPath("$.delegate.items[0].role").value("stream"))
+					.andExpect(jsonPath("$.delegate.items[0].streamTopic").value("first_stream"))
+					.andExpect(jsonPath("$.delegate.items[0].streamMode").value("once"))
+					.andExpect(jsonPath("$.delegate.items[0].streamExtension").value(".jpg"))
+					.andExpect(jsonPath("$.delegate.items[1].kind").value("stream"))
+					.andExpect(jsonPath("$.delegate.items[1].streamMode").value("continuous"))
+					.andExpect(jsonPath("$.delegate.items[1].streamExtension").value(".mp4"));
+		} finally {
+			if (origWorkingFn != null) {
+				java.nio.file.Files.writeString(workingFn, origWorkingFn);
+			} else {
+				java.nio.file.Files.deleteIfExists(workingFn);
+			}
+		}
+	}
+
+	@Test
+	void streamerConnectAcceptsSelfSignedCnWithoutSanOverIp() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path tmpDir = java.nio.file.Files.createTempDirectory("fn-streamer-tls-test");
+		java.nio.file.Path p12 = tmpDir.resolve("streamer.p12");
+		com.sun.net.httpserver.HttpsServer httpsServer = null;
+		try {
+			String keytool = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "keytool").toString();
+			Process kp = new ProcessBuilder(
+					keytool, "-genkeypair", "-alias", "streamer",
+					"-keyalg", "RSA", "-keysize", "2048", "-validity", "30",
+					"-dname", "CN=fn-streamer",
+					"-storetype", "PKCS12", "-keystore", p12.toString(),
+					"-storepass", "testpass", "-keypass", "testpass"
+			).redirectErrorStream(true).start();
+			org.junit.jupiter.api.Assertions.assertEquals(0, kp.waitFor());
+
+			java.security.KeyStore ks = java.security.KeyStore.getInstance("PKCS12");
+			try (java.io.InputStream is = java.nio.file.Files.newInputStream(p12)) {
+				ks.load(is, "testpass".toCharArray());
+			}
+			javax.net.ssl.KeyManagerFactory kmf = javax.net.ssl.KeyManagerFactory.getInstance(
+					javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm());
+			kmf.init(ks, "testpass".toCharArray());
+			javax.net.ssl.SSLContext serverCtx = javax.net.ssl.SSLContext.getInstance("TLS");
+			serverCtx.init(kmf.getKeyManagers(), null, null);
+
+			httpsServer = com.sun.net.httpserver.HttpsServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+			httpsServer.setHttpsConfigurator(new com.sun.net.httpserver.HttpsConfigurator(serverCtx));
+			httpsServer.createContext("/api/admin/connect", ex -> {
+				byte[] resp = "{\"ok\":true,\"status\":\"connected\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+				ex.getResponseHeaders().add("Content-Type", "application/json");
+				ex.sendResponseHeaders(200, resp.length);
+				try (java.io.OutputStream os = ex.getResponseBody()) {
+					os.write(resp);
+				}
+			});
+			httpsServer.createContext("/api/admin/certs", ex -> {
+				byte[] resp = "{\"ok\":true}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+				ex.getResponseHeaders().add("Content-Type", "application/json");
+				ex.sendResponseHeaders(200, resp.length);
+				try (java.io.OutputStream os = ex.getResponseBody()) {
+					os.write(resp);
+				}
+			});
+			httpsServer.start();
+			int port = httpsServer.getAddress().getPort();
+
+			mockMvc.perform(post("/api/streamer/connect")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"url\":\"https://127.0.0.1:" + port + "\",\"username\":\"streamer_admin\",\"password\":\"secret\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.connected").value(true));
+
+			mockMvc.perform(post("/api/streamer/disconnect").cookie(tokenCookie))
+					.andExpect(status().isOk());
+		} finally {
+			if (httpsServer != null) {
+				httpsServer.stop(0);
+			}
+			java.nio.file.Files.deleteIfExists(p12);
+			java.nio.file.Files.deleteIfExists(tmpDir);
+		}
+	}
+
+	@Test
+	void streamerConnectAutoAttachesAllStreamsAndDisconnectDetachesAll() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path workingFn = root.resolve("AAU/script/working.fn");
+		String origWorkingFn = java.nio.file.Files.exists(workingFn) ? java.nio.file.Files.readString(workingFn) : null;
+
+		String hash = java.util.HexFormat.of().formatHex(
+				java.security.MessageDigest.getInstance("SHA-256")
+						.digest("secret".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+		String twoStreamsScript = """
+				43("Cam One", "cam_one", [STREAM])
+				{
+				<meta>
+				user="u1"
+				password="%s"
+				$sc1 once .jpg
+				</meta>
+				}
+				44("Cam Two", "cam_two", [STREAM])
+				{
+				<meta>
+				user="u2"
+				password="%s"
+				$sc2 continuous .mp4
+				</meta>
+				}
+				45("Phone", "phone_del", [DELEGATE])
+				{
+				<meta>
+				epoh = 1
+				username="phone"
+				password="%s"
+				</meta>
+				<reading>
+				</reading>
+				<writing>
+				int $43$sc1 "" "Cam 1"
+				int $44$sc2 "" "Cam 2"
+				</writing>
+				}
+				""".formatted(hash, hash, hash);
+
+		java.nio.file.Path tmpDir = java.nio.file.Files.createTempDirectory("fn-streamer-autoattach-test");
+		java.nio.file.Path p12 = tmpDir.resolve("streamer.p12");
+		com.sun.net.httpserver.HttpsServer httpsServer = null;
+		java.util.List<String> attachPayloads = new java.util.concurrent.CopyOnWriteArrayList<>();
+		try {
+			java.nio.file.Files.createDirectories(workingFn.getParent());
+			java.nio.file.Files.writeString(workingFn, twoStreamsScript);
+
+			String keytool = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "keytool").toString();
+			Process kp = new ProcessBuilder(
+					keytool, "-genkeypair", "-alias", "streamer",
+					"-keyalg", "RSA", "-keysize", "2048", "-validity", "30",
+					"-dname", "CN=fn-streamer",
+					"-storetype", "PKCS12", "-keystore", p12.toString(),
+					"-storepass", "testpass", "-keypass", "testpass"
+			).redirectErrorStream(true).start();
+			org.junit.jupiter.api.Assertions.assertEquals(0, kp.waitFor());
+
+			java.security.KeyStore ks = java.security.KeyStore.getInstance("PKCS12");
+			try (java.io.InputStream is = java.nio.file.Files.newInputStream(p12)) {
+				ks.load(is, "testpass".toCharArray());
+			}
+			javax.net.ssl.KeyManagerFactory kmf = javax.net.ssl.KeyManagerFactory.getInstance(
+					javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm());
+			kmf.init(ks, "testpass".toCharArray());
+			javax.net.ssl.SSLContext serverCtx = javax.net.ssl.SSLContext.getInstance("TLS");
+			serverCtx.init(kmf.getKeyManagers(), null, null);
+
+			httpsServer = com.sun.net.httpserver.HttpsServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+			httpsServer.setHttpsConfigurator(new com.sun.net.httpserver.HttpsConfigurator(serverCtx));
+			httpsServer.createContext("/api/admin/connect", ex -> {
+				byte[] resp = "{\"ok\":true,\"status\":\"connected\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+				ex.getResponseHeaders().add("Content-Type", "application/json");
+				ex.sendResponseHeaders(200, resp.length);
+				try (java.io.OutputStream os = ex.getResponseBody()) { os.write(resp); }
+			});
+			httpsServer.createContext("/api/admin/certs", ex -> {
+				byte[] resp = "{\"ok\":true}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+				ex.getResponseHeaders().add("Content-Type", "application/json");
+				ex.sendResponseHeaders(200, resp.length);
+				try (java.io.OutputStream os = ex.getResponseBody()) { os.write(resp); }
+			});
+			httpsServer.createContext("/api/admin/attach", ex -> {
+				String body = new String(ex.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+				attachPayloads.add(body);
+				byte[] resp = "{\"ok\":true}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+				ex.getResponseHeaders().add("Content-Type", "application/json");
+				ex.sendResponseHeaders(200, resp.length);
+				try (java.io.OutputStream os = ex.getResponseBody()) { os.write(resp); }
+			});
+			httpsServer.start();
+			int port = httpsServer.getAddress().getPort();
+
+			mockMvc.perform(post("/api/streamer/connect")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"url\":\"https://127.0.0.1:" + port + "\",\"username\":\"streamer_admin\",\"password\":\"secret\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.connected").value(true))
+					.andExpect(jsonPath("$.streamCount").value(2))
+					.andExpect(jsonPath("$.attachedIndices.length()").value(2));
+
+			org.junit.jupiter.api.Assertions.assertEquals(1, attachPayloads.size());
+			org.junit.jupiter.api.Assertions.assertTrue(attachPayloads.get(0).contains("cam_one"));
+			org.junit.jupiter.api.Assertions.assertTrue(attachPayloads.get(0).contains("cam_two"));
+
+			mockMvc.perform(get("/api/streamer/status").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.connected").value(true))
+					.andExpect(jsonPath("$.allStreamsConnected").value(true))
+					.andExpect(jsonPath("$.attachedCount").value(2))
+					.andExpect(jsonPath("$.totalStreamCount").value(2))
+					.andExpect(jsonPath("$.streamNodes[0].connected").value(true))
+					.andExpect(jsonPath("$.streamNodes[1].connected").value(true));
+
+			mockMvc.perform(post("/api/streamer/disconnect").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.connected").value(false))
+					.andExpect(jsonPath("$.attachedIndices.length()").value(0));
+
+			org.junit.jupiter.api.Assertions.assertEquals(2, attachPayloads.size());
+			org.junit.jupiter.api.Assertions.assertTrue(attachPayloads.get(1).contains("\"streamNodes\":[]"));
+
+			mockMvc.perform(get("/api/streamer/status").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.connected").value(false))
+					.andExpect(jsonPath("$.allStreamsConnected").value(false))
+					.andExpect(jsonPath("$.attachedCount").value(0))
+					.andExpect(jsonPath("$.streamNodes[0].connected").value(false));
+		} finally {
+			if (httpsServer != null) {
+				httpsServer.stop(0);
+			}
+			if (origWorkingFn != null) {
+				java.nio.file.Files.writeString(workingFn, origWorkingFn);
+			} else {
+				java.nio.file.Files.deleteIfExists(workingFn);
+			}
+			java.nio.file.Files.deleteIfExists(p12);
+			java.nio.file.Files.deleteIfExists(tmpDir);
+		}
+	}
+
+	@Test
+	void delegateSyncGroupValidationAndLoginExpansion() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path workingFn = root.resolve("AAU/script/working.fn");
+		java.nio.file.Path testSaveFile = root.resolve("AAU/script/sync_group_test.fn");
+		String origWorkingFn = java.nio.file.Files.exists(workingFn) ? java.nio.file.Files.readString(workingFn) : null;
+
+		String delHash = java.util.HexFormat.of().formatHex(
+				java.security.MessageDigest.getInstance("SHA-256")
+						.digest("stripPass".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+		String validScript = """
+				1("Strip One", "strip1", [MASTER])
+				{
+				<variables>
+				int $e1 = 5
+				float $t = 0.0
+				array $idx = [0-255]
+				array $nms = [0-255]
+				int $r = 0
+				global string $rf = ""
+				int $g = 0
+				global string $gf = ""
+				int $b = 0
+				global string $bf = ""
+				</variables>
+				<sensors>
+				sensor("tick", 0, $e1, $t)
+				</sensors>
+				<elements>
+				list("Red1", 0, $idx, $nms, $r, $rf)
+				list("Green1", 1, $idx, $nms, $g, $gf)
+				list("Blue1", 2, $idx, $nms, $b, $bf)
+				</elements>
+				<programs>
+				</programs>
+				}
+				2("Strip Two", "strip2", [MASTER])
+				{
+				<variables>
+				float $t2 = 0.0
+				array $idx = [0-255]
+				array $nms = [0-255]
+				int $r = 0
+				global string $rf = ""
+				int $g = 0
+				global string $gf = ""
+				int $b = 0
+				global string $bf = ""
+				</variables>
+				<sensors>
+				sensor("s2", 0, $idx, $t2)
+				</sensors>
+				<elements>
+				list("Red2", 0, $idx, $nms, $r, $rf)
+				list("Green2", 1, $idx, $nms, $g, $gf)
+				list("Blue2", 2, $idx, $nms, $b, $bf)
+				</elements>
+				<programs>
+				</programs>
+				}
+				3("Phone Control", "ledLights", [DELEGATE])
+				{
+				<meta>
+				epoh=3
+				username="ledStripLights"
+				password="%s"
+				array $group_r = [$1$rf, $2$rf] "Прва група"
+				array $group_g = [$1$gf, $2$gf] "Друга група"
+				array $group_b = [$1$bf, $2$bf]
+				</meta>
+				<reading>
+				array [$1$t, $2$t2] "°C" "Temperatures"
+				</reading>
+				<writing>
+				array [$group_r, $group_g, $group_b] "" "Color light"
+				</writing>
+				}
+				""".formatted(delHash);
+
+		String mismatchedSpanScript = validScript.replace("float $t2 = 0.0\narray $idx = [0-255]\narray $nms = [0-255]\nint $r = 0\nglobal string $rf = \"\"\nint $g = 0\nglobal string $gf = \"\"\nint $b = 0\nglobal string $bf = \"\"\n</variables>\n<sensors>\nsensor(\"s2\", 0, $idx, $t2)\n</sensors>\n<elements>\nlist(\"Red2\"",
+				"float $t2 = 0.0\narray $idx = [0-10]\narray $nms = [0-10]\nint $r = 0\nglobal string $rf = \"\"\nint $g = 0\nglobal string $gf = \"\"\nint $b = 0\nglobal string $bf = \"\"\n</variables>\n<sensors>\nsensor(\"s2\", 0, $idx, $t2)\n</sensors>\n<elements>\nlist(\"Red2\"");
+
+		try {
+			// Mismatched list spans in sync group are rejected on save
+			String badBody = new tools.jackson.databind.ObjectMapper().writeValueAsString(
+					java.util.Map.of("fileName", "sync_group_test.fn", "content", mismatchedSpanScript));
+			mockMvc.perform(post("/api/files/scripts/save")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(badBody))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.ok").value(false));
+
+			// Valid sync group script passes save validation
+			String okBody = new tools.jackson.databind.ObjectMapper().writeValueAsString(
+					java.util.Map.of("fileName", "sync_group_test.fn", "content", validScript));
+			mockMvc.perform(post("/api/files/scripts/save")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(okBody))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true));
+
+			// Delegate login resolves 1 UI group item containing 3 synced RGB subItems with 256 options each
+			java.nio.file.Files.createDirectories(workingFn.getParent());
+			java.nio.file.Files.writeString(workingFn, validScript);
+
+			mockMvc.perform(post("/api/delegate/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"username\":\"ledStripLights\",\"password\":\"stripPass\",\"topic\":\"ledLights\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.delegate.items.length()").value(2))
+					.andExpect(jsonPath("$.delegate.items[0].kind").value("group"))
+					.andExpect(jsonPath("$.delegate.items[0].writable").value(false))
+					.andExpect(jsonPath("$.delegate.items[0].label").value("Temperatures"))
+					.andExpect(jsonPath("$.delegate.items[0].subItems.length()").value(2))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[0].unit").value("°C"))
+					.andExpect(jsonPath("$.delegate.items[1].kind").value("group"))
+					.andExpect(jsonPath("$.delegate.items[1].label").value("Color light"))
+					.andExpect(jsonPath("$.delegate.items[1].subItems.length()").value(3))
+					.andExpect(jsonPath("$.delegate.items[1].subItems[0].ref").value("$group_r"))
+					.andExpect(jsonPath("$.delegate.items[1].subItems[0].label").value("Прва група"))
+					.andExpect(jsonPath("$.delegate.items[1].subItems[1].label").value("Друга група"))
+					.andExpect(jsonPath("$.delegate.items[1].subItems[0].syncGroup").value(true))
+					.andExpect(jsonPath("$.delegate.items[1].subItems[0].role").value("list_force"))
+					.andExpect(jsonPath("$.delegate.items[1].subItems[0].memberRefs[0]").value("$1$rf"))
+					.andExpect(jsonPath("$.delegate.items[1].subItems[0].memberRefs[1]").value("$2$rf"))
+					.andExpect(jsonPath("$.delegate.items[1].subItems[0].companionRefs[0]").value("$1$r"))
+					.andExpect(jsonPath("$.delegate.items[1].subItems[0].companionRefs[1]").value("$2$r"))
+					.andExpect(jsonPath("$.delegate.items[1].subItems[0].options.length()").value(256));
+		} finally {
+			java.nio.file.Files.deleteIfExists(testSaveFile);
+			if (origWorkingFn != null) {
+				java.nio.file.Files.writeString(workingFn, origWorkingFn);
+			} else {
+				java.nio.file.Files.deleteIfExists(workingFn);
+			}
+		}
+	}
+
+	@Test
+	void apiBridgeConnectPushesCertsAndBrokerOverSelfSignedTls() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path tmpDir = java.nio.file.Files.createTempDirectory("fn-api-bridge-tls-test");
+		java.nio.file.Path p12 = tmpDir.resolve("bridge.p12");
+		com.sun.net.httpserver.HttpsServer httpsServer = null;
+		java.util.List<String> brokerPayloads = new java.util.concurrent.CopyOnWriteArrayList<>();
+		try {
+			String keytool = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "keytool").toString();
+			Process kp = new ProcessBuilder(
+					keytool, "-genkeypair", "-alias", "bridge",
+					"-keyalg", "RSA", "-keysize", "2048", "-validity", "30",
+					"-dname", "CN=fn-api-bridge",
+					"-storetype", "PKCS12", "-keystore", p12.toString(),
+					"-storepass", "testpass", "-keypass", "testpass"
+			).redirectErrorStream(true).start();
+			org.junit.jupiter.api.Assertions.assertEquals(0, kp.waitFor());
+
+			java.security.KeyStore ks = java.security.KeyStore.getInstance("PKCS12");
+			try (java.io.InputStream is = java.nio.file.Files.newInputStream(p12)) {
+				ks.load(is, "testpass".toCharArray());
+			}
+			javax.net.ssl.KeyManagerFactory kmf = javax.net.ssl.KeyManagerFactory.getInstance(
+					javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm());
+			kmf.init(ks, "testpass".toCharArray());
+			javax.net.ssl.SSLContext serverCtx = javax.net.ssl.SSLContext.getInstance("TLS");
+			serverCtx.init(kmf.getKeyManagers(), null, null);
+
+			httpsServer = com.sun.net.httpserver.HttpsServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+			httpsServer.setHttpsConfigurator(new com.sun.net.httpserver.HttpsConfigurator(serverCtx));
+			httpsServer.createContext("/api/admin/connect", ex -> {
+				byte[] resp = "{\"ok\":true,\"status\":\"connected\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+				ex.getResponseHeaders().add("Content-Type", "application/json");
+				ex.sendResponseHeaders(200, resp.length);
+				try (java.io.OutputStream os = ex.getResponseBody()) { os.write(resp); }
+			});
+			httpsServer.createContext("/api/admin/certs", ex -> {
+				byte[] resp = "{\"ok\":true}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+				ex.getResponseHeaders().add("Content-Type", "application/json");
+				ex.sendResponseHeaders(200, resp.length);
+				try (java.io.OutputStream os = ex.getResponseBody()) { os.write(resp); }
+			});
+			httpsServer.createContext("/api/admin/broker", ex -> {
+				brokerPayloads.add(new String(ex.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+				byte[] resp = "{\"ok\":true,\"brokerConfigured\":true}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+				ex.getResponseHeaders().add("Content-Type", "application/json");
+				ex.sendResponseHeaders(200, resp.length);
+				try (java.io.OutputStream os = ex.getResponseBody()) { os.write(resp); }
+			});
+			httpsServer.createContext("/api/admin/disconnect", ex -> {
+				byte[] resp = "{\"ok\":true}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+				ex.getResponseHeaders().add("Content-Type", "application/json");
+				ex.sendResponseHeaders(200, resp.length);
+				try (java.io.OutputStream os = ex.getResponseBody()) { os.write(resp); }
+			});
+			httpsServer.start();
+			int port = httpsServer.getAddress().getPort();
+
+			mockMvc.perform(post("/api/api-bridge/connect")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"url\":\"https://127.0.0.1:" + port + "\",\"username\":\"bridge_admin\",\"password\":\"secret\",\"brokerHost\":\"192.168.0.35\",\"brokerPort\":8883}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.connected").value(true))
+					.andExpect(jsonPath("$.brokerHost").value("192.168.0.35"))
+					.andExpect(jsonPath("$.brokerPort").value(8883));
+
+			org.junit.jupiter.api.Assertions.assertEquals(1, brokerPayloads.size());
+			org.junit.jupiter.api.Assertions.assertTrue(brokerPayloads.get(0).contains("192.168.0.35"));
+
+			mockMvc.perform(get("/api/api-bridge/status").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.connected").value(true))
+					.andExpect(jsonPath("$.brokerHost").value("192.168.0.35"));
+
+			mockMvc.perform(post("/api/api-bridge/disconnect").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.connected").value(false));
+		} finally {
+			if (httpsServer != null) {
+				httpsServer.stop(0);
+			}
+			java.nio.file.Files.deleteIfExists(p12);
+			java.nio.file.Files.deleteIfExists(tmpDir);
 		}
 	}
 }

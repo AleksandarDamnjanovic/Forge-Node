@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
@@ -25,6 +26,45 @@ public class StreamHttpController {
 
 	public StreamHttpController(StreamerStateService state) {
 		this.state = state;
+	}
+
+	@GetMapping(value = "/status/{topic}", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<Map<String, Object>> topicStatus(
+			@PathVariable String topic,
+			@RequestParam(value = "user", required = false) String qUser,
+			@RequestParam(value = "pass", required = false) String qPass,
+			HttpServletRequest req) {
+		String[] creds = extractCredentials(req, "X-Stream-User", "X-Stream-Pass", qUser, qPass);
+		if (!state.authenticateStreamNode(topic, creds[0], creds[1])) {
+			return ResponseEntity.status(401).body(Map.of("ok", false, "error", "Invalid stream node credentials"));
+		}
+		return ResponseEntity.ok(Map.of(
+				"ok", true,
+				"topic", topic,
+				"channels", state.getChannelsForTopic(topic)
+		));
+	}
+
+	@GetMapping(value = "/status/{topic}/{varName}", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<Map<String, Object>> channelStatus(
+			@PathVariable String topic,
+			@PathVariable String varName,
+			@RequestParam(value = "user", required = false) String qUser,
+			@RequestParam(value = "pass", required = false) String qPass,
+			HttpServletRequest req) {
+		String[] creds = extractCredentials(req, "X-Stream-User", "X-Stream-Pass", qUser, qPass);
+		if (!state.authenticateStreamNode(topic, creds[0], creds[1])) {
+			return ResponseEntity.status(401).body(Map.of("ok", false, "error", "Invalid stream node credentials"));
+		}
+		Map<String, Object> snap = state.getChannelSnapshot(topic, varName);
+		if (snap == null) {
+			return ResponseEntity.status(404).body(Map.of("ok", false, "error", "Channel not found"));
+		}
+		Map<String, Object> resp = new LinkedHashMap<>();
+		resp.put("ok", true);
+		resp.put("topic", topic);
+		resp.putAll(snap);
+		return ResponseEntity.ok(resp);
 	}
 
 	@PostMapping(value = "/{topic}/{varName}")
@@ -43,15 +83,20 @@ public class StreamHttpController {
 		StreamerStateService.ChannelState cs = state.getChannel(topic, varName);
 		byte[] bytes = payload == null ? new byte[0] : payload;
 		cs.lastPayload = bytes;
-		cs.updatedAt = System.currentTimeMillis();
+		cs.updatedAt = Math.max(System.currentTimeMillis(), cs.updatedAt + 1);
 		if ("once".equals(cs.mode)) {
 			cs.open = false;
 		}
-		return ResponseEntity.ok(Map.of("ok", true, "bytes", bytes.length, "mode", cs.mode));
+		return ResponseEntity.ok(Map.of(
+				"ok", true,
+				"bytes", bytes.length,
+				"mode", cs.mode,
+				"updatedAt", cs.updatedAt
+		));
 	}
 
-	@GetMapping(value = "/{topic}/{varName}")
-	public ResponseEntity<?> fetchOnce(
+	@GetMapping(value = "/info/{topic}/{varName}", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<Map<String, Object>> delegateChannelInfo(
 			@PathVariable String topic,
 			@PathVariable String varName,
 			@RequestParam(value = "user", required = false) String qUser,
@@ -61,13 +106,48 @@ public class StreamHttpController {
 		if (!state.authenticateDelegate(topic, varName, creds[0], creds[1])) {
 			return ResponseEntity.status(401).body(Map.of("ok", false, "error", "Unauthorized delegate"));
 		}
+		Map<String, Object> snap = state.getChannelSnapshot(topic, varName);
+		if (snap == null) {
+			return ResponseEntity.status(404).body(Map.of("ok", false, "error", "Stream channel not found"));
+		}
+		Map<String, Object> resp = new LinkedHashMap<>();
+		resp.put("ok", true);
+		resp.put("topic", topic);
+		resp.putAll(snap);
+		return ResponseEntity.ok(resp);
+	}
+
+	@GetMapping(value = "/{topic}/{varName}")
+	public ResponseEntity<?> fetchOnce(
+			@PathVariable String topic,
+			@PathVariable String varName,
+			@RequestParam(value = "user", required = false) String qUser,
+			@RequestParam(value = "pass", required = false) String qPass,
+			@RequestParam(value = "since", required = false) Long since,
+			HttpServletRequest req) {
+		String[] creds = extractCredentials(req, "X-Delegate-User", "X-Delegate-Pass", qUser, qPass);
+		if (!state.authenticateDelegate(topic, varName, creds[0], creds[1])) {
+			return ResponseEntity.status(401).body(Map.of("ok", false, "error", "Unauthorized delegate"));
+		}
 		StreamerStateService.ChannelState cs = state.getChannel(topic, varName);
-		if (cs == null || cs.lastPayload.length == 0) {
+		if (since != null) {
+			long currentUpdatedAt = cs == null ? 0L : cs.updatedAt;
+			if (cs == null || cs.lastPayload.length == 0 || currentUpdatedAt <= since) {
+				return ResponseEntity.status(202).body(Map.of(
+						"ok", false,
+						"pending", true,
+						"updatedAt", currentUpdatedAt
+				));
+			}
+		} else if (cs == null || cs.lastPayload.length == 0) {
 			return ResponseEntity.status(404).body(Map.of("ok", false, "error", "No stream data available yet"));
 		}
 		MediaType ct = contentTypeForExtension(cs.extension);
 		return ResponseEntity.ok()
 				.header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + state.cleanVarName(varName) + cs.extension + "\"")
+				.header("X-Stream-Updated-At", String.valueOf(cs.updatedAt))
+				.header("X-Stream-Mode", cs.mode)
+				.header("X-Stream-Extension", cs.extension)
 				.contentType(ct)
 				.body(cs.lastPayload);
 	}
@@ -100,9 +180,22 @@ public class StreamHttpController {
 			case ".jpg", ".jpeg" -> MediaType.IMAGE_JPEG;
 			case ".png" -> MediaType.IMAGE_PNG;
 			case ".gif" -> MediaType.IMAGE_GIF;
+			case ".webp" -> MediaType.parseMediaType("image/webp");
+			case ".bmp" -> MediaType.parseMediaType("image/bmp");
+			case ".pdf" -> MediaType.APPLICATION_PDF;
 			case ".mp3" -> MediaType.parseMediaType("audio/mpeg");
+			case ".wav" -> MediaType.parseMediaType("audio/wav");
+			case ".ogg" -> MediaType.parseMediaType("audio/ogg");
+			case ".m4a" -> MediaType.parseMediaType("audio/mp4");
+			case ".aac" -> MediaType.parseMediaType("audio/aac");
+			case ".flac" -> MediaType.parseMediaType("audio/flac");
 			case ".mp4" -> MediaType.parseMediaType("video/mp4");
-			case ".txt", ".log" -> MediaType.TEXT_PLAIN;
+			case ".webm" -> MediaType.parseMediaType("video/webm");
+			case ".3gp" -> MediaType.parseMediaType("video/3gpp");
+			case ".mkv" -> MediaType.parseMediaType("video/x-matroska");
+			case ".txt", ".log", ".md", ".conf", ".fn", ".ini" -> MediaType.TEXT_PLAIN;
+			case ".csv" -> MediaType.parseMediaType("text/csv");
+			case ".xml" -> MediaType.APPLICATION_XML;
 			case ".json" -> MediaType.APPLICATION_JSON;
 			default -> MediaType.APPLICATION_OCTET_STREAM;
 		};

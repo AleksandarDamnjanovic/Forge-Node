@@ -1171,3 +1171,13 @@
 *** 09.12.2026 21:33:52 *** MESSAGE: Processing script
 *** 09.12.2026 21:33:52 *** ERROR: Script parsing error!!! Headers or meta, not formed properly!!!
 *** 09.12.2026 21:33:52 *** ERROR: AAU terminated!!!
+*** 12.12.2026 22:07:35 *** MESSAGE: Processing script
+*** 13.12.2026 22:19:14 *** MESSAGE: Processing script
+*** 13.12.2026 22:25:15 *** MESSAGE: Processing script
+*** 13.12.2026 22:25:15 *** ERROR: Script parsing error!!! Variables, sensors, elements or programs not splited properly in node 1!!!
+*** 13.12.2026 22:25:15 *** ERROR: AAU terminated!!!
+*** 13.12.2026 22:27:07 *** MESSAGE: Processing script
+*** 13.12.2026 22:27:07 *** ERROR: Script parsing error!!! Variables, sensors, elements or programs not splited properly in node 1!!!
+*** 13.12.2026 22:27:07 *** ERROR: AAU terminated!!!
+*** 13.12.2026 22:28:32 *** MESSAGE: Processing script
+*** 13.12.2026 22:28:43 *** MESSAGE: Processing script
