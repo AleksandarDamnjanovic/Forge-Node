@@ -13,7 +13,6 @@
 #else
 #include <ESP8266WiFi.h>
 #endif
-#include <WiFiClient.h>
 #include <WiFiClientSecure.h>
 #include "transport.hpp"
 
@@ -26,9 +25,6 @@ class FN_API_BRIDGE_TRANSPORT : public NODE_TRANSPORT {
             const String &username,
             const String &password,
             const String &topic = "",
-            bool useHttps = true,
-            const String &tlsFingerprintOrCa = "",
-            bool insecureTls = true,
             bool sseMode = false,
             unsigned long publishIntervalMs = 10000UL,
             unsigned long syncPollIntervalMs = 1500UL
@@ -48,7 +44,6 @@ class FN_API_BRIDGE_TRANSPORT : public NODE_TRANSPORT {
     private:
         Client *createClient(bool isStreamClient);
         void destroyClient(Client *client);
-        void configureSecureClient(WiFiClientSecure &sec);
         bool sendHttpPost(const String &action, const String &body, String &responseBody, int &statusCode);
         String buildEndpoint(const String &action) const;
         static String urlEncode(const String &raw);
@@ -64,9 +59,6 @@ class FN_API_BRIDGE_TRANSPORT : public NODE_TRANSPORT {
         String username;
         String password;
         String topic;
-        bool useHttps;
-        String tlsFingerprintOrCa;
-        bool insecureTls;
         bool sseMode;
 
         unsigned long syncPollIntervalMs;

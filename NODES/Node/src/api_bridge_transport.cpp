@@ -13,9 +13,6 @@ FN_API_BRIDGE_TRANSPORT::FN_API_BRIDGE_TRANSPORT(
     const String &username,
     const String &password,
     const String &topic,
-    bool useHttps,
-    const String &tlsFingerprintOrCa,
-    bool insecureTls,
     bool sseMode,
     unsigned long publishIntervalMs,
     unsigned long syncPollIntervalMs
@@ -25,9 +22,6 @@ FN_API_BRIDGE_TRANSPORT::FN_API_BRIDGE_TRANSPORT(
     username(username),
     password(password),
     topic(topic.length() > 0 ? topic : username),
-    useHttps(useHttps),
-    tlsFingerprintOrCa(tlsFingerprintOrCa),
-    insecureTls(insecureTls),
     sseMode(sseMode),
     syncPollIntervalMs(syncPollIntervalMs < 250UL ? 250UL : syncPollIntervalMs),
     lastSyncMs(0),
@@ -64,33 +58,14 @@ void FN_API_BRIDGE_TRANSPORT::begin() {
     this->lastSseAttemptMs = 0;
 }
 
-void FN_API_BRIDGE_TRANSPORT::configureSecureClient(WiFiClientSecure &sec) {
-#if defined(ESP32)
-    if (this->insecureTls || this->tlsFingerprintOrCa.length() == 0) {
-        sec.setInsecure();
-    } else {
-        sec.setCACert(this->tlsFingerprintOrCa.c_str());
-    }
-#else
-    if (!this->insecureTls && this->tlsFingerprintOrCa.length() > 0) {
-        sec.setFingerprint(this->tlsFingerprintOrCa.c_str());
-    } else {
-        sec.setInsecure();
-    }
-#endif
-}
-
 Client *FN_API_BRIDGE_TRANSPORT::createClient(bool isStreamClient) {
     (void)isStreamClient;
-    if (this->useHttps) {
-        WiFiClientSecure *sec = new WiFiClientSecure();
-        configureSecureClient(*sec);
-        sec->setTimeout(6000);
-        return sec;
-    }
-    WiFiClient *plain = new WiFiClient();
-    plain->setTimeout(6000);
-    return plain;
+    WiFiClientSecure *sec = new WiFiClientSecure();
+    // Node <-> FN-API-BRIDGE uses encrypted HTTPS against the bridge's self-signed TLS cert
+    // without requiring fingerprint/CA management on the microcontroller.
+    sec->setInsecure();
+    sec->setTimeout(6000);
+    return sec;
 }
 
 void FN_API_BRIDGE_TRANSPORT::destroyClient(Client *client) {

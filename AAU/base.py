@@ -23,6 +23,33 @@ import traceback
 
 wakeupEvent = threading.Event()
 lastLoggedFactoryEpoh = None
+_restartScheduled = False
+
+
+def schedule_self_restart():
+    global _restartScheduled
+    if _restartScheduled:
+        return
+    _restartScheduled = True
+
+    def _do_restart():
+        time.sleep(0.35)
+        try:
+            for c in list(clients.values()):
+                try:
+                    c.loop_stop()
+                except Exception:
+                    pass
+                try:
+                    c.disconnect()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        os.execv(sys.executable, [sys.executable] + sys.argv)
+
+    t = threading.Thread(target=_do_restart, daemon=False)
+    t.start()
 
 # 📎 function that does all the work
 def rerun(targetNodes=None):
@@ -71,7 +98,9 @@ def on_message(client, data, message):
                 client = clients.get(0)
                 if client != None:
                     client.publish("admin", mess)
-                if "UPDATED" in mess:
+                if "RESTARTING" in mess:
+                    schedule_self_restart()
+                elif "UPDATED" in mess:
                     rerun()
         else:
             if text.__contains__("\r"):

@@ -35,6 +35,8 @@ NODE::NODE(int type,
     NODE::numOfSensors = numOfSensors;
     NODE::numOfTransmitters = numOfTransmitters;
     NODE::numOfSignals = (signals != NULL && numOfSignals > 0) ? numOfSignals : 0;
+    NODE::sensorsHandler = NULL;
+    NODE::transmittersHandler = NULL;
 }
 
 static String sanitizeSignalString(String raw) {
@@ -168,17 +170,35 @@ void NODE::sensorRead(int index){
     processSensors();
 }
 
+void NODE::setSensorsHandler(NodeHookCallback handler){
+    NODE::sensorsHandler = handler;
+}
+
+void NODE::setTransmittersHandler(NodeHookCallback handler){
+    NODE::transmittersHandler = handler;
+}
+
+void NODE::setHandlers(NodeHookCallback sensorsAndSignalsFn, NodeHookCallback handleTransmittersFn){
+    NODE::sensorsHandler = sensorsAndSignalsFn;
+    NODE::transmittersHandler = handleTransmittersFn;
+}
+
 boolean NODE::validate(){
     for(int i = 0; i < NODE::numOfSwitches; i++)
         digitalWrite(NODE::switches[i], NODE::switchStates[i]?HIGH:LOW);
 
-    //all that is necessary to process transmitters should be done in here
+    if(NODE::transmittersHandler != NULL){
+        NODE::transmittersHandler(this);
+    }
 
     return true;
 }
 
 boolean NODE::processSensors(){
-    // all that is necessary to read sensors should be done in here
+    if(NODE::sensorsHandler != NULL){
+        NODE::sensorsHandler(this);
+    }
+
     return true;
 }
 

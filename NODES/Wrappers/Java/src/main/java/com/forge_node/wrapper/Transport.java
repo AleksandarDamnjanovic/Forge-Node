@@ -27,9 +27,13 @@ public interface Transport {
 
     void writeTransmitter(int index, String value);
 
+    void writeSignal(int index, String value);
+
     boolean getSwitchValue(int index);
 
     float getSensorValue(int index);
 
     String getTransmitterValue(int index);
+
+    String getSignalValue(int index);
 }

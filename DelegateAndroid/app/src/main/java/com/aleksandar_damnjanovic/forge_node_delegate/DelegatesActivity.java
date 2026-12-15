@@ -27,6 +27,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import org.json.JSONObject;
 
+import java.util.Arrays;
 import java.util.List;
 
 public class DelegatesActivity extends AppCompatActivity {
@@ -382,11 +383,13 @@ public class DelegatesActivity extends AppCompatActivity {
             refreshControls.run();
         });
 
-        new AlertDialog.Builder(this)
+        AlertDialog reorderDlg = new AlertDialog.Builder(this)
                 .setTitle("Arrange \"" + profile.getDisplayTitle() + "\"")
                 .setView(container)
                 .setPositiveButton("Done", null)
-                .show();
+                .create();
+        reorderDlg.show();
+        DelegateDialogs.applyDarkTheme(reorderDlg, this);
     }
 
     private Button makeReorderButton(String text, String bgHex, String textHex) {
@@ -409,28 +412,50 @@ public class DelegatesActivity extends AppCompatActivity {
     }
 
     private void openAddChoiceDialog() {
-        String[] options = new String[]{
-                "Add Delegate (controls, sensors & linked streams)",
-                "Add Stream (direct fn-streamer viewer)"
-        };
-        new AlertDialog.Builder(this)
-                .setTitle("Add to FN Delegate")
-                .setItems(options, (dlg, which) -> {
+        List<DelegateDialogs.OptionItem> options = Arrays.asList(
+                new DelegateDialogs.OptionItem(
+                        R.drawable.ic_del_home,
+                        "#58A6FF",
+                        "#182A3F",
+                        "Add Delegate",
+                        "Controls, sensors & linked streams"
+                ),
+                new DelegateDialogs.OptionItem(
+                        R.drawable.ic_del_camera,
+                        "#39C5CF",
+                        "#132E35",
+                        "Add Stream",
+                        "Direct fn-streamer viewer (once or live)"
+                )
+        );
+        DelegateDialogs.showOptionListDialog(
+                this,
+                "Add to FN Delegate",
+                "Choose the type of card to add to your dashboard",
+                options,
+                "Cancel",
+                which -> {
                     if (which == 0) {
                         openDelegateFormDialog(null);
                     } else {
                         openStreamFormDialog(null);
                     }
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                }
+        );
     }
 
     private void confirmDeleteDelegate(DelegateSession.DelegateProfile profile) {
-        new AlertDialog.Builder(this)
-                .setTitle(profile.isStreamProfile() ? "Delete Stream" : "Delete Delegate")
-                .setMessage("Remove \"" + profile.getDisplayTitle() + "\" from this phone?")
-                .setPositiveButton("Delete", (dlg, which) -> {
+        String label = profile.getDisplayTitle();
+        DelegateDialogs.showConfirmDialog(
+                this,
+                R.drawable.ic_link_off,
+                "#F85149",
+                "#331B1B",
+                profile.isStreamProfile() ? "Delete Stream" : "Delete Delegate",
+                "Remove \"" + label + "\" from this phone?",
+                "Delete",
+                "#DA3633",
+                () -> {
                     String oldUrl = profile.serverUrl;
                     String oldToken = profile.token;
                     session.removeProfile(profile.id);
@@ -439,9 +464,8 @@ public class DelegatesActivity extends AppCompatActivity {
                         new Thread(() -> apiClient.logout(oldUrl, oldToken)).start();
                     }
                     Toast.makeText(this, profile.isStreamProfile() ? "Stream removed" : "Delegate removed", Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                }
+        );
     }
 
     private void openDelegateFormDialog(DelegateSession.DelegateProfile existing) {
@@ -544,6 +568,7 @@ public class DelegatesActivity extends AppCompatActivity {
                 .create();
 
         dlg.setOnShowListener(d -> {
+            DelegateDialogs.applyDarkTheme(dlg, this);
             Button btnPositive = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
             Button btnNegative = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
             btnPositive.setOnClickListener(v -> {
@@ -798,6 +823,7 @@ public class DelegatesActivity extends AppCompatActivity {
                 .create();
 
         dlg.setOnShowListener(d -> {
+            DelegateDialogs.applyDarkTheme(dlg, this);
             Button btnPos = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
             Button btnNeg = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
             btnPos.setOnClickListener(v -> {

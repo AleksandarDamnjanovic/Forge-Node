@@ -128,12 +128,37 @@ public class Main {
     }
 
 
+    // ============================================================================
+    // USER HARDWARE LOGIC (Edit these two methods to handle transmitters/sensors)
+    // - handleTransmitters(node): runs inside node.validate() after commands & before outbound sync
+    // - sensorsAndSignals(node): runs inside node.processSensors() on commands & before outbound sync
+    // ============================================================================
+    public static void handleTransmitters(NODE node) {
+        // Apply node.getTransmitterValue(i) / node.getSwitchValue(i) to hardware or app state
+    }
+
+    public static void sensorsAndSignals(NODE node) {
+        // Read sensors / generate signals via node.writeSensor(i, val) & node.writeSignal(i, "EVENT")
+    }
+    // ============================================================================
+
     public static void masterExample(){
         boolean switches[] = {false, false};
         float sensors[]= {0f,0f};
         String transmitters[] = {"", ""};
+        String signals[] = {""};
 
-        NODE node = new NODE(1, 2, 2, 2, switches, sensors, transmitters);
+        NODE node = new NODE(1,             // Node index matching your .fn script
+                             2,             // Number of switches
+                             2,             // Number of sensors
+                             2,             // Number of transmitters
+                             1,             // Number of signals
+                             switches,      // Switch state array
+                             sensors,       // Sensor values array
+                             transmitters,  // Transmitter values array
+                             signals);      // Node-originated event signals array
+        node.setHandlers(Main::sensorsAndSignals, Main::handleTransmitters);
+
         boolean useApiBridge = false; // switch to true to connect via FN-API-BRIDGE instead of direct MQTT
         Transport transport = useApiBridge
                 ? new FnApiBridgeTransport(node, "https://192.168.0.24:10444", "1f", "00004444")

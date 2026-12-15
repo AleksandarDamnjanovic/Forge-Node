@@ -40,16 +40,16 @@ class FN_API_BRIDGE_TRANSPORT(TRANSPORT):
 
         parsed = urlparse(self.bridge_url if "://" in self.bridge_url else f"https://{self.bridge_url}")
         self.scheme = (parsed.scheme or "https").lower()
+        if self.scheme != "https":
+            raise ValueError("FN_API_BRIDGE_TRANSPORT requires HTTPS (https://...)")
         self.host = parsed.hostname or "127.0.0.1"
-        self.port = parsed.port or (443 if self.scheme == "https" else 80)
+        self.port = parsed.port or 443
         self.base_path = parsed.path.rstrip("/")
 
         self._ssl_context = self._buildSslContext()
         self._sse_conn = None
 
     def _buildSslContext(self):
-        if self.scheme != "https":
-            return None
         ctx = ssl.create_default_context()
         if self.verify_tls:
             if self.certificate:
@@ -62,14 +62,12 @@ class FN_API_BRIDGE_TRANSPORT(TRANSPORT):
         return ctx
 
     def _openConnection(self, timeout: float):
-        if self.scheme == "https":
-            return http.client.HTTPSConnection(
-                self.host,
-                self.port,
-                timeout=timeout,
-                context=self._ssl_context,
-            )
-        return http.client.HTTPConnection(self.host, self.port, timeout=timeout)
+        return http.client.HTTPSConnection(
+            self.host,
+            self.port,
+            timeout=timeout,
+            context=self._ssl_context,
+        )
 
     def _authHeaders(self, content_type: str = "") -> dict:
         headers = {
@@ -137,6 +135,9 @@ class FN_API_BRIDGE_TRANSPORT(TRANSPORT):
             if body and not self.isEchoMessage(body):
                 self.handleIncoming(body)
                 print(f"[BRIDGE <-] {body}")
+                confirm = self.nextOutboundMessage()
+                if confirm:
+                    self.publishPayload(confirm)
             return True
         except Exception as exc:
             print(f"[BRIDGE] Sync error: {exc}")
@@ -175,6 +176,9 @@ class FN_API_BRIDGE_TRANSPORT(TRANSPORT):
                             if not self.isEchoMessage(payload):
                                 self.handleIncoming(payload)
                                 print(f"[BRIDGE <-] {payload}")
+                                confirm = self.nextOutboundMessage()
+                                if confirm:
+                                    self.publishPayload(confirm)
                     event_name = ""
                     data_lines = []
                 elif line.startswith(":"):

@@ -19,34 +19,15 @@
 #define NODE_BRIDGE      3
 #define NODE_DELEGATE    4
 
-#define NODE_FINGERPRINT         ""
-#define NODE_WLAN_SSID           ""
-#define NODE_WLAN_PASSWORD       ""
-
-// Transport selection: set NODE_TRANSPORT_MODE to NODE_TRANSPORT_MODE_MQTT or NODE_TRANSPORT_MODE_API_BRIDGE
+// Transport mode constants (user network/credential config lives in main.cpp)
 #define NODE_TRANSPORT_MODE_MQTT        0
 #define NODE_TRANSPORT_MODE_API_BRIDGE  1
-#ifndef NODE_TRANSPORT_MODE
-#define NODE_TRANSPORT_MODE             NODE_TRANSPORT_MODE_MQTT
-#endif
 
-// Direct MQTT broker configuration
-#define NODE_SERVER_ADDRESS      ""
-#define NODE_SERVER_PORT         8883
+// Defined in main.cpp (used as default AES key argument by SHUNT/BRIDGE)
+extern const char *NODE_AES_SECRET_KEY;
 
-#define NODE_MQTT_USERNAME       ""
-#define NODE_MQTT_PASSWORD       ""
-
-// FN-API-BRIDGE configuration (HTTPS port 10444 by default)
-#define NODE_API_BRIDGE_HOST            NODE_SERVER_ADDRESS
-#define NODE_API_BRIDGE_PORT            10444
-#define NODE_API_BRIDGE_USE_HTTPS       true
-#define NODE_API_BRIDGE_FINGERPRINT     ""
-#define NODE_API_BRIDGE_CA_CERT         ""
-#define NODE_API_BRIDGE_INSECURE_TLS    true
-#define NODE_API_BRIDGE_SSE_MODE        false
-
-#define NODE_AES_SECRET_KEY      ""
+class NODE;
+typedef void (*NodeHookCallback)(NODE *node);
 
 class NODE{
     public:
@@ -96,6 +77,9 @@ class NODE{
         void setSensorValue(int index, float value);
         void setSignalValue(int index, String value);
         void sensorRead(int index);
+        void setSensorsHandler(NodeHookCallback handler);
+        void setTransmittersHandler(NodeHookCallback handler);
+        void setHandlers(NodeHookCallback sensorsAndSignalsFn, NodeHookCallback handleTransmittersFn);
 
     private:
         int numOfSwitches;
@@ -110,6 +94,8 @@ class NODE{
         int type;
         int slaveTo;
         int nodeIndex;
+        NodeHookCallback sensorsHandler;
+        NodeHookCallback transmittersHandler;
 };
 
 #endif

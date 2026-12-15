@@ -93,6 +93,7 @@ async function initApp() {
   bindQuickVarModalEvents();
   bindAauLiveDiffModalEvents();
   bindMqttSyncUsersModalEvents();
+  bindRemoteAauRestartModalEvents();
   renderAll(true);
   await refreshStudioStreamerStatus();
   window.addEventListener("pageshow", refreshStudioStreamerStatus);
@@ -3846,7 +3847,7 @@ function bindTopbarEvents() {
     }
     appState.defaultScript = data.defaultScript || fileName;
     updateDefaultScriptButton();
-    return appState.defaultScript;
+    return data;
   }
 
   async function fetchServerScriptsList() {
@@ -3915,8 +3916,15 @@ function bindTopbarEvents() {
         const files = await fetchServerScriptsList();
         const activeName = isFnFileName(appState.fileName) ? appState.fileName.trim() : "";
         if (activeName && files.includes(activeName) && !appState.isDirty) {
-          await saveDefaultScript(activeName);
-          showToast(`Set "${activeName}" as default script (AAU/script/default-script.conf)`);
+          const defData = await saveDefaultScript(activeName);
+          if (defData.localAauRestarted) {
+            showToast(`Set "${activeName}" as default and automatically restarted Local AAU`);
+          } else if (defData.remoteAauRestartRequired) {
+            showToast(`Set "${activeName}" as default`);
+            openRemoteAauRestartModal(elCodeTextarea.value, activeName, []);
+          } else {
+            showToast(`Set "${activeName}" as default script (AAU/script/default-script.conf)`);
+          }
           return;
         }
       } catch (_) {}
@@ -3983,10 +3991,11 @@ function bindTopbarEvents() {
         return comm.length > 0 && n.type !== "STREAM" && comm !== "admin" && !newCommNames.has(comm);
       });
 
+      const shouldSetDefault = Boolean(chkSaveScriptDefault && chkSaveScriptDefault.checked);
       const res = await fetch("/api/files/scripts/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fileName, content: code }),
+        body: JSON.stringify({ fileName, content: code, skipAauRestart: shouldSetDefault }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -3997,20 +4006,38 @@ function bindTopbarEvents() {
       appState.model = newParsedModel;
       appState.baselineModel = JSON.parse(JSON.stringify(newParsedModel));
       appState.isDirty = false;
-      const shouldSetDefault = chkSaveScriptDefault && chkSaveScriptDefault.checked;
+      let aauSaveOutcome = data;
       if (shouldSetDefault) {
-        await saveDefaultScript(savedName);
+        aauSaveOutcome = await saveDefaultScript(savedName);
       }
       refreshStudioStreamerStatus();
       closeSaveScriptModal();
       renderAll(false);
       localStorage.setItem(STORAGE_KEY, code);
       localStorage.setItem(STORAGE_FILENAME_KEY, savedName);
-      showToast(
-        shouldSetDefault
-          ? `Saved ${savedName} to AAU/script/ and set as default`
-          : `Saved ${savedName} to AAU/script/`
-      );
+
+      const localRestarted = Boolean(aauSaveOutcome?.localAauRestarted);
+      const remoteRestartRequired = Boolean(aauSaveOutcome?.remoteAauRestartRequired);
+      const isRemoteAau = Boolean(aauSaveOutcome?.remoteAau);
+
+      if (localRestarted) {
+        showToast(
+          shouldSetDefault
+            ? `Saved ${savedName}, set as default, and automatically restarted Local AAU`
+            : `Saved ${savedName} and automatically restarted Local AAU`
+        );
+      } else {
+        showToast(
+          shouldSetDefault
+            ? `Saved ${savedName} to AAU/script/ and set as default`
+            : `Saved ${savedName} to AAU/script/`
+        );
+      }
+
+      const effectiveLiveChanges = (!localRestarted && !remoteRestartRequired) ? detectedChanges : [];
+      const pendingRemoteRestart = remoteRestartRequired
+        ? { scriptContent: code, fileName: savedName, detectedChanges }
+        : null;
 
       let handledDeferredDiff = false;
       try {
@@ -4042,14 +4069,20 @@ function bindTopbarEvents() {
               existingUsers.has(String(n.topic || "").trim())
             );
             if (nodesNeedingMqtt.length > 0 || nodesToDeleteFromMqtt.length > 0) {
-              openMqttSyncUsersModal(nodesNeedingMqtt, nodesToDeleteFromMqtt, detectedChanges);
+              appState.pendingRemoteAauRestart = pendingRemoteRestart;
+              appState.pendingLocalAauRestartAfterMqttSync = !isRemoteAau && Boolean(aauSaveOutcome?.localAauRunning);
+              openMqttSyncUsersModal(nodesNeedingMqtt, nodesToDeleteFromMqtt, effectiveLiveChanges);
               handledDeferredDiff = true;
             }
           }
         }
       } catch (_) {}
-      if (!handledDeferredDiff && detectedChanges.length > 0) {
-        openAauLiveDiffModal(detectedChanges);
+      if (!handledDeferredDiff) {
+        if (pendingRemoteRestart) {
+          openRemoteAauRestartModal(pendingRemoteRestart.scriptContent, pendingRemoteRestart.fileName, pendingRemoteRestart.detectedChanges);
+        } else if (effectiveLiveChanges.length > 0) {
+          openAauLiveDiffModal(effectiveLiveChanges);
+        }
       }
     } catch (err) {
       showToast(err.message || "Failed to save script");
@@ -4478,13 +4511,36 @@ function openMqttSyncUsersModal(nodesToSync, nodesToDelete = [], deferredLiveCha
 function bindMqttSyncUsersModalEvents() {
   const modal = document.getElementById("mqttSyncUsersModal");
   if (!modal) return;
-  const closeAndContinue = () => {
+  const closeAndContinue = async (mqttWasUpdated = false) => {
     modal.classList.add("hidden");
     const deferred = appState.pendingDeferredLiveChanges || [];
+    const deferredRemoteRestart = appState.pendingRemoteAauRestart || null;
+    const restartLocalAfterMqtt = Boolean(appState.pendingLocalAauRestartAfterMqttSync);
     appState.pendingMqttSyncNodes = [];
     appState.pendingMqttDeleteNodes = [];
     appState.pendingDeferredLiveChanges = [];
-    if (deferred.length > 0) {
+    appState.pendingRemoteAauRestart = null;
+    appState.pendingLocalAauRestartAfterMqttSync = false;
+    if (mqttWasUpdated && restartLocalAfterMqtt) {
+      try {
+        const rRes = await fetch("/api/aau/restart", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        const rData = await rRes.json().catch(() => ({}));
+        if (rRes.ok && rData.restarted) {
+          showToast("Local AAU restarted to reconnect with updated MQTT users");
+        }
+      } catch (_) {}
+    }
+    if (deferredRemoteRestart) {
+      openRemoteAauRestartModal(
+        deferredRemoteRestart.scriptContent,
+        deferredRemoteRestart.fileName,
+        deferredRemoteRestart.detectedChanges
+      );
+    } else if (deferred.length > 0) {
       openAauLiveDiffModal(deferred);
     }
   };
@@ -4493,8 +4549,8 @@ function bindMqttSyncUsersModalEvents() {
   const btnSkip = document.getElementById("btnSkipMqttSyncUsers");
   const btnConfirm = document.getElementById("btnConfirmMqttSyncUsers");
 
-  if (btnClose) btnClose.addEventListener("click", closeAndContinue);
-  if (btnSkip) btnSkip.addEventListener("click", closeAndContinue);
+  if (btnClose) btnClose.addEventListener("click", () => closeAndContinue(false));
+  if (btnSkip) btnSkip.addEventListener("click", () => closeAndContinue(false));
 
   if (btnConfirm) {
     btnConfirm.addEventListener("click", async () => {
@@ -4529,11 +4585,89 @@ function bindMqttSyncUsersModalEvents() {
         showToast(
           `Local MQTT updated (${data.totalUsers} users) and server restarted!`
         );
-        closeAndContinue();
+        await closeAndContinue(true);
       } catch (err) {
         btnConfirm.disabled = false;
         btnConfirm.textContent = "🔄 Update & Restart Local MQTT";
         showToast(err.message || "Failed to sync local MQTT users");
+      }
+    });
+  }
+}
+
+function openRemoteAauRestartModal(scriptContent, fileName, detectedChanges = []) {
+  const modal = document.getElementById("remoteAauRestartModal");
+  const detailEl = document.getElementById("remoteAauRestartDetail");
+  const btnApprove = document.getElementById("btnApproveRemoteAauRestart");
+  if (!modal) return;
+
+  appState.pendingRemoteRestartPayload = {
+    scriptContent: typeof scriptContent === "string" ? scriptContent : "",
+    fileName: fileName || "working.fn",
+    detectedChanges: Array.isArray(detectedChanges) ? detectedChanges : [],
+  };
+
+  if (detailEl) {
+    const fnLabel = escapeHtml(fileName || "working.fn");
+    detailEl.innerHTML = `Saved <code>${fnLabel}</code>. Approve restarting Remote AAU so the updated script and delegate configuration are pushed over the MQTT <code>admin</code> topic and reloaded immediately.`;
+  }
+  if (btnApprove) {
+    btnApprove.disabled = false;
+    btnApprove.textContent = "🔄 Approve & Restart Remote AAU";
+  }
+  modal.classList.remove("hidden");
+}
+
+function bindRemoteAauRestartModalEvents() {
+  const modal = document.getElementById("remoteAauRestartModal");
+  if (!modal) return;
+
+  const closeModal = () => {
+    modal.classList.add("hidden");
+    appState.pendingRemoteRestartPayload = null;
+  };
+
+  const btnClose = document.getElementById("btnCloseRemoteAauRestart");
+  const btnCancel = document.getElementById("btnCancelRemoteAauRestart");
+  const btnApprove = document.getElementById("btnApproveRemoteAauRestart");
+
+  if (btnClose) btnClose.addEventListener("click", () => {
+    closeModal();
+    showToast("Remember to restart Remote AAU before changes take effect", true);
+  });
+  if (btnCancel) btnCancel.addEventListener("click", () => {
+    closeModal();
+    showToast("Changes saved only — Remote AAU must be restarted to take effect", true);
+  });
+
+  if (btnApprove) {
+    btnApprove.addEventListener("click", async () => {
+      const payload = appState.pendingRemoteRestartPayload || {};
+      btnApprove.disabled = true;
+      btnApprove.textContent = "⏳ Restarting Remote AAU…";
+      try {
+        const res = await fetch("/api/aau/restart", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            syncScript: true,
+            scriptContent: payload.scriptContent || "",
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || "Failed to send restart command to Remote AAU");
+        }
+        closeModal();
+        if (data.restarted || data.aauResponded) {
+          showToast("Remote AAU approved and restarted with updated script!");
+        } else {
+          showToast("Restart command published to Remote AAU (no reply received within timeout)", true);
+        }
+      } catch (err) {
+        btnApprove.disabled = false;
+        btnApprove.textContent = "🔄 Approve & Restart Remote AAU";
+        showToast(err.message || "Error restarting Remote AAU", true);
       }
     });
   }

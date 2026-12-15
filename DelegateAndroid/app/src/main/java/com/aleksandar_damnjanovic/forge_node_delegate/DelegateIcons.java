@@ -122,6 +122,49 @@ public final class DelegateIcons {
         iv.setBackground(bg);
     }
 
+    private static final class NestedIconScrollView extends ScrollView {
+        private float downY;
+        private float lastY;
+        private final int touchSlop;
+
+        NestedIconScrollView(Context ctx) {
+            super(ctx);
+            this.touchSlop = android.view.ViewConfiguration.get(ctx).getScaledTouchSlop();
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent ev) {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downY = ev.getY();
+                lastY = downY;
+                if (getParent() != null) {
+                    getParent().requestDisallowInterceptTouchEvent(
+                            canScrollVertically(1) || canScrollVertically(-1));
+                }
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                float curY = ev.getY();
+                float stepDy = lastY - curY;
+                float totalDy = downY - curY;
+                lastY = curY;
+                if (getParent() != null) {
+                    if (Math.abs(totalDy) >= touchSlop && Math.abs(stepDy) > 0.5f) {
+                        int dir = stepDy > 0 ? 1 : -1;
+                        getParent().requestDisallowInterceptTouchEvent(canScrollVertically(dir));
+                    } else {
+                        getParent().requestDisallowInterceptTouchEvent(
+                                canScrollVertically(1) || canScrollVertically(-1));
+                    }
+                }
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (getParent() != null) {
+                    getParent().requestDisallowInterceptTouchEvent(false);
+                }
+            }
+            return super.dispatchTouchEvent(ev);
+        }
+    }
+
     public static View buildInlinePickerGrid(Context ctx, String initialKey, OnIconSelected listener) {
         final float density = ctxDensity(ctx);
         View grid = buildGridView(ctx, initialKey, listener);
@@ -135,16 +178,12 @@ public final class DelegateIcons {
         frame.setBackground(boxBg);
         frame.setPadding(dp(density, 6), dp(density, 6), dp(density, 6), dp(density, 6));
 
-        ScrollView boxScroll = new ScrollView(ctx);
+        NestedIconScrollView boxScroll = new NestedIconScrollView(ctx);
         boxScroll.setVerticalScrollBarEnabled(true);
+        boxScroll.setScrollbarFadingEnabled(false);
+        boxScroll.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
         boxScroll.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(density, 224)));
-        boxScroll.setOnTouchListener((v, ev) -> {
-            if (ev.getAction() == MotionEvent.ACTION_DOWN || ev.getAction() == MotionEvent.ACTION_MOVE) {
-                v.getParent().requestDisallowInterceptTouchEvent(true);
-            }
-            return false;
-        });
         boxScroll.addView(grid);
         frame.addView(boxScroll);
         return frame;
@@ -250,7 +289,7 @@ public final class DelegateIcons {
         wrapper.addView(buildGridView(ctx, chosen[0], key -> chosen[0] = key));
         scroll.addView(wrapper);
 
-        new AlertDialog.Builder(ctx)
+        AlertDialog dlg = new AlertDialog.Builder(ctx)
                 .setTitle("Choose Delegate Icon")
                 .setView(scroll)
                 .setPositiveButton("Save", (d, w) -> {
@@ -259,7 +298,9 @@ public final class DelegateIcons {
                     }
                 })
                 .setNegativeButton("Cancel", null)
-                .show();
+                .create();
+        dlg.show();
+        DelegateDialogs.applyDarkTheme(dlg, ctx);
     }
 
     private static float ctxDensity(Context ctx) {

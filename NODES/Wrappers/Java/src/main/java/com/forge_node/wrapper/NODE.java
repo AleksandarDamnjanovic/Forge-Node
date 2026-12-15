@@ -11,6 +11,7 @@ package com.forge_node.wrapper;
 
 import java.util.ArrayList;
 import java.util.Locale;
+import java.util.function.Consumer;
 
 public class NODE {
     private int nodeIndex;
@@ -23,6 +24,8 @@ public class NODE {
     private float clientNodeSensors[];
     private String clientNodeTransmitters[];
     private String clientNodeSignals[];
+    private Consumer<NODE> sensorsHandler;
+    private Consumer<NODE> transmittersHandler;
 
     private static String sanitizeSignal(String value) {
         if (value == null) return "";
@@ -125,6 +128,35 @@ public class NODE {
                     this.writeTransmitter(lista.get(i).getElementIndex(), lista.get(i).getStringValue());
             }
         }
+        this.processSensors();
+        this.validate();
+    }
+
+    public void setSensorsHandler(Consumer<NODE> handler) {
+        this.sensorsHandler = handler;
+    }
+
+    public void setTransmittersHandler(Consumer<NODE> handler) {
+        this.transmittersHandler = handler;
+    }
+
+    public void setHandlers(Consumer<NODE> sensorsAndSignalsFn, Consumer<NODE> handleTransmittersFn) {
+        this.sensorsHandler = sensorsAndSignalsFn;
+        this.transmittersHandler = handleTransmittersFn;
+    }
+
+    public boolean processSensors() {
+        if (this.sensorsHandler != null) {
+            this.sensorsHandler.accept(this);
+        }
+        return true;
+    }
+
+    public boolean validate() {
+        if (this.transmittersHandler != null) {
+            this.transmittersHandler.accept(this);
+        }
+        return true;
     }
 
     public int getNodeIndex() {

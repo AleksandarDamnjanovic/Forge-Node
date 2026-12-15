@@ -471,11 +471,22 @@ public class MqttBridgeController {
 			Files.createDirectories(scriptDir);
 			Files.writeString(resolveDefaultMonitorScriptConfPath(), "default_script=" + fileName + "\n", StandardCharsets.UTF_8);
 			applyDefaultScriptAsOperational();
-			return ResponseEntity.ok(Map.of(
-					"ok", true,
-					"defaultScript", fileName,
-					"path", "AAU/script/default-script.conf"
-			));
+			boolean isRemote = aauConfigController != null && aauConfigController.isRemoteAau();
+			boolean localRunning = aauConfigController != null && aauConfigController.isLocalAauRunning();
+			boolean localRestarted = false;
+			if (!isRemote && localRunning) {
+				localRestarted = aauConfigController.restartLocalAauIfRunning();
+				localRunning = aauConfigController.isLocalAauRunning();
+			}
+			Map<String, Object> resp = new LinkedHashMap<>();
+			resp.put("ok", true);
+			resp.put("defaultScript", fileName);
+			resp.put("path", "AAU/script/default-script.conf");
+			resp.put("remoteAau", isRemote);
+			resp.put("localAauRunning", localRunning);
+			resp.put("localAauRestarted", localRestarted);
+			resp.put("remoteAauRestartRequired", isRemote);
+			return ResponseEntity.ok(resp);
 		} catch (Exception e) {
 			return ResponseEntity.status(500).body(Map.of(
 					"ok", false,

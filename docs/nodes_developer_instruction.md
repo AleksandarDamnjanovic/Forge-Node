@@ -57,15 +57,15 @@ The microcontroller reference project under [`NODES/Node`](./../NODES/Node) is a
 
 ### 3.1 Project Files & Responsibilities
 - [`NODES/Node/platformio.ini`](./../NODES/Node/platformio.ini) — Board target (`espressif8266`, `esp12e`, `arduino`) and dependency (`adafruit/Adafruit MQTT Library@^2.6.4`).
-- [`NODES/Node/src/node.hpp`](./../NODES/Node/src/node.hpp) — Wi-Fi, transport mode, MQTT/`fn-api-bridge` credentials, and the `NODE` class declaration.
-- [`NODES/Node/src/node.cpp`](./../NODES/Node/src/node.cpp) — Message parsing (`processMessage`, `processInstruction`), payload compilation (`getResponse`), and hardware hooks (`validate`, `processSensors`, `processSwitches`, `processTransmitters`).
-- [`NODES/Node/src/transport.hpp`](./../NODES/Node/src/transport.hpp) — Common `NODE_TRANSPORT` interface (`begin()`, `loop()`, `publishPayload()`, `setPublishInterval()`).
+- [`NODES/Node/src/node.hpp`](./../NODES/Node/src/node.hpp) — Node role/transport constants (`NODE_MASTER`, `NODE_TRANSPORT_MODE_*`), `extern` declaration for `NODE_AES_SECRET_KEY`, and the `NODE` class declaration.
+- [`NODES/Node/src/node.cpp`](./../NODES/Node/src/node.cpp) — Core protocol message parsing (`processMessage`, `processInstruction`), payload compilation (`getResponse`), and callback delegation from `validate` / `processSensors`.
+- [`NODES/Node/src/transport.hpp`](./../NODES/Node/src/transport.hpp) — Common `NODE_TRANSPORT` interface (`begin()`, `loop()`, `publishPayload()`, `setPublishInterval()`), refreshing `processSensors()` and `validate()` before every outbound message.
 - [`NODES/Node/src/mqtt_transport.hpp`](./../NODES/Node/src/mqtt_transport.hpp) / [`mqtt_transport.cpp`](./../NODES/Node/src/mqtt_transport.cpp) — Direct TLS MQTT transport (`8883`) using `WiFiClientSecure` + `Adafruit_MQTT_Client`.
-- [`NODES/Node/src/api_bridge_transport.hpp`](./../NODES/Node/src/api_bridge_transport.hpp) / [`api_bridge_transport.cpp`](./../NODES/Node/src/api_bridge_transport.cpp) — HTTPS/HTTP transport targeting `fn-api-bridge` (`10444`), supporting both single-socket `POST /sync` (`NODE_API_BRIDGE_SSE_MODE = false`, recommended for ESP8266 RAM limits) and dual-socket SSE streaming (`NODE_API_BRIDGE_SSE_MODE = true`).
-- [`NODES/Node/src/main.cpp`](./../NODES/Node/src/main.cpp) — Hardware pin arrays, `WiFi.begin(...)`, `NODE` instantiation, transport creation, and `setup()` / `loop()`.
+- [`NODES/Node/src/api_bridge_transport.hpp`](./../NODES/Node/src/api_bridge_transport.hpp) / [`api_bridge_transport.cpp`](./../NODES/Node/src/api_bridge_transport.cpp) — HTTPS-only transport targeting `fn-api-bridge` (`10444`), supporting both single-socket `POST /sync` (`NODE_API_BRIDGE_SSE_MODE = false`, recommended for ESP8266 RAM limits) and dual-socket SSE streaming (`NODE_API_BRIDGE_SSE_MODE = true`). No fingerprint is needed on the node in this mode.
+- [`NODES/Node/src/main.cpp`](./../NODES/Node/src/main.cpp) — **Single file for node developers:** defines Wi-Fi, server, MQTT/Bridge credentials, AES key, fingerprint, hardware arrays, and the `handleTransmitters(NODE *)` / `sensorsAndSignals(NODE *)` user hook functions.
 
-### 3.2 Configuration Defines (`NODES/Node/src/node.hpp`)
-Before flashing a device, configure credentials and transport selection in `node.hpp` (or via PlatformIO `build_flags`):
+### 3.2 Configuration Defines (`NODES/Node/src/main.cpp`)
+Before flashing a device, configure credentials and transport selection directly at the top of `main.cpp` (or override `NODE_TRANSPORT_MODE` via PlatformIO `build_flags`):
 
 ```cpp
 // 1. Wi-Fi credentials
@@ -81,23 +81,28 @@ Before flashing a device, configure credentials and transport selection in `node
 #define NODE_MQTT_USERNAME       "1f"
 #define NODE_MQTT_PASSWORD       "00004444"
 
-// 4. Direct MQTTS TLS verification (empty = insecure on ESP32/ESP8266)
-// ESP8266 expects SHA-1 fingerprint; ESP32 expects PEM CA certificate.
+// 4. Direct MQTTS TLS verification (mandatory — unpinned/insecure MQTT connections are rejected)
+// Provide broker certificate SHA-1 fingerprint on both ESP8266 and ESP32 (ESP32 also accepts SHA-256).
+// CA chain validation is skipped so self-signed broker certificates work directly via fingerprint pinning.
 #define NODE_FINGERPRINT         ""
 
 // 5. FN-API-BRIDGE settings (used when NODE_TRANSPORT_MODE == NODE_TRANSPORT_MODE_API_BRIDGE)
+// Always uses encrypted HTTPS against fn-api-bridge's self-signed TLS cert (no fingerprint needed on the node).
+// fn-api-bridge then establishes verified MQTTS to the broker using ca.crt/broker.crt pushed from Forge Node.
 #define NODE_API_BRIDGE_HOST            NODE_SERVER_ADDRESS
 #define NODE_API_BRIDGE_PORT            10444
-#define NODE_API_BRIDGE_USE_HTTPS       true
-#define NODE_API_BRIDGE_FINGERPRINT     ""
-#define NODE_API_BRIDGE_INSECURE_TLS    true
-#define NODE_API_BRIDGE_SSE_MODE        false  // false = single-socket /sync (ESP8266 friendly)
+// Delivery mode over HTTPS (SSE = Server-Sent Events, NOT SSL):
+// false = single-socket POST /sync polling (ESP8266 friendly), true = persistent GET /stream SSE + POST /publish
+#define NODE_API_BRIDGE_SSE_MODE        false
+
+// 6. Optional AES key (when using BRIDGE/SHUNT/DELEGATE encryption)
+const char *NODE_AES_SECRET_KEY = "";
 ```
 
-> **ESP8266 vs ESP32 TLS note:** In `mqtt_transport.cpp` and `api_bridge_transport.cpp`, ESP32 calls `setCACert(...)` when a cert string is given, whereas ESP8266 calls `setFingerprint(...)`. Passing an empty string with `insecureTls = true` skips certificate verification during local lab testing; always configure a fingerprint or CA cert in production deployments.
+> **ESP8266 vs ESP32 TLS & Bridge note:** Direct MQTT (`mqtt_transport.cpp`) enforces TLS fingerprint pinning on both platforms and never allows unpinned fallback: configure the broker's SHA-1 fingerprint in `NODE_FINGERPRINT` (ESP8266 uses `BearSSL::WiFiClientSecure::setFingerprint(...)`; ESP32 skips CA validation for self-signed certs and hashes the server's peer certificate immediately on TLS connect via mbedTLS before any MQTT packet is sent). When using `FN_API_BRIDGE_TRANSPORT` (`api_bridge_transport.cpp`), the node always connects over HTTPS without needing any fingerprint/CA cert on the microcontroller, while `fn-api-bridge` refuses MQTT delegation until Forge Node connects over HTTPS and pushes `ca.crt`/`broker.crt` via `/api/admin/certs`.
 
-### 3.3 Editing Firmware for Custom Hardware (`main.cpp` & `node.cpp`)
-What microcontrollers can do inside Forge Node maps directly to four arrays passed to `new NODE(...)` in `main.cpp`:
+### 3.3 Editing Firmware for Custom Hardware (`main.cpp`)
+Everything a developer needs to customize lives directly in [`NODES/Node/src/main.cpp`](./../NODES/Node/src/main.cpp) — you do not need to edit `node.cpp` or `node.hpp`:
 
 1. **Declare hardware elements in [`main.cpp`](./../NODES/Node/src/main.cpp):**
    ```cpp
@@ -119,31 +124,28 @@ What microcontrollers can do inside Forge Node maps directly to four arrays pass
                    1,          // numOfTransmitters
                    signals,
                    1);         // numOfSignals
+   node->setHandlers(sensorsAndSignals, handleTransmitters);
    ```
-   Initialize any input pins, I2C/SPI sensors (e.g., DHT22, BME280, DS18B20, ADS1115), servos, or UART peripherals inside `setup()`.
+   Initialize any additional input pins, I2C/SPI sensors (e.g., DHT22, BME280, DS18B20, ADS1115), servos, or UART peripherals inside `setup()`.
 
-2. **Implement sensor reads in `NODE::processSensors()` (`node.cpp`):**
-   `processSensors()` runs automatically whenever AAU sends an `I_<nodeIndex>_S_<elementIndex>` instruction (before `validate()` and `getResponse()`). You can also poll hardware continuously in `loop()` and call `node->setSensorValue(idx, val)`:
+2. **Implement sensor reads and signals in `sensorsAndSignals(NODE *node)` (`main.cpp`):**
+   `NODE::processSensors()` delegates directly to `sensorsAndSignals(node)` whenever AAU sends an instruction **and** before every periodic outbound message (`NODE_TRANSPORT::nextOutboundMessage()`):
    ```cpp
-   boolean NODE::processSensors() {
-       sensors[0] = readTemperatureC(); // e.g. DHT/BME sensor read
-       sensors[1] = analogRead(A0) * (3.3f / 1024.0f);
-       return true;
+   void sensorsAndSignals(NODE *node) {
+       node->setSensorValue(0, readTemperatureC()); // e.g. DHT/BME sensor read
+       node->setSensorValue(1, analogRead(A0) * (3.3f / 1024.0f));
+       node->setSignalValue(0, digitalRead(D5) == LOW ? "BTN1" : "");
    }
    ```
 
-3. **Implement actuators & transmitters in `NODE::validate()` (`node.cpp`):**
-   `validate()` runs after every incoming instruction batch in `processMessage()`. Switches are already driven via `digitalWrite(switches[i], switchStates[i] ? HIGH : LOW)`. Add custom transmitter logic here (e.g., PWM brightness, servo angle, LCD text, or copying a transmitter to a dummy sensor for readback):
+3. **Implement actuators & transmitters in `handleTransmitters(NODE *node)` (`main.cpp`):**
+   `NODE::validate()` writes all `switches[]` GPIO pins and then calls `handleTransmitters(node)` on every incoming instruction batch and every outbound cycle:
    ```cpp
-   boolean NODE::validate() {
-       for (int i = 0; i < numOfSwitches; i++) {
-           digitalWrite(switches[i], switchStates[i] ? HIGH : LOW);
-       }
-       if (numOfTransmitters > 0 && transmitters[0].length() > 0) {
-           int pwm = transmitters[0].toInt();
+   void handleTransmitters(NODE *node) {
+       if (node->getNumOfTransmitters() > 0 && node->getTransmitterByIndex(0).length() > 0) {
+           int pwm = node->getTransmitterByIndex(0).toInt();
            analogWrite(D6, constrain(pwm, 0, 255));
        }
-       return true;
    }
    ```
 
@@ -218,17 +220,22 @@ transport = MQTT_TRANSPORT(
     publish_interval=1.0,
 )
 
-# Option B: HTTPS via fn-api-bridge (port 10444), mode="sse" or mode="sync"
+# Option B: Always-HTTPS via fn-api-bridge (port 10444), mode="sse" or mode="sync"
 # transport = FN_API_BRIDGE_TRANSPORT(
 #     node=node,
 #     bridge_url="https://192.168.0.24:10444",
 #     user="1f",
 #     password="00004444",
 #     topic="1f",
-#     verify_tls=False,
 #     publish_interval=1.0,
 #     mode="sse",
 # )
+
+# Optional hooks matching main.cpp (run on commands & before every outbound message):
+node.setHandlers(
+    sensors_and_signals_fn=lambda n: n.setSensorValue(0, 23.8),
+    handle_transmitters_fn=lambda n: print("tx0 =", n.getTransmitterValue(0)),
+)
 
 transport.start()
 try:
@@ -319,8 +326,13 @@ import com.forge_node.wrapper.Transport;
 boolean[] switches = {false, false};
 float[] sensors = {0f, 0f};
 String[] transmitters = {"", ""};
+String[] signals = {""};
 
-NODE node = new NODE(1, 2, 2, 2, switches, sensors, transmitters);
+NODE node = new NODE(1, 2, 2, 2, 1, switches, sensors, transmitters, signals);
+node.setHandlers(
+        n -> n.writeSensor(0, 2.5f),
+        n -> System.out.println("tx0 = " + n.getTransmitterValue(0))
+);
 
 boolean useApiBridge = false;
 Transport transport = useApiBridge
@@ -332,7 +344,7 @@ client.setControl(true);
 client.startListening();
 client.startPublishing();
 
-client.writeSensor(0, 2.5f);
+client.writeSignal(0, "READY");
 boolean sw0 = client.getSwitchValue(0);
 String tx0 = client.getTransmitterValue(0);
 ```

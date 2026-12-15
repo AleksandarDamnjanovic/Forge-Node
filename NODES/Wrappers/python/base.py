@@ -23,8 +23,6 @@ def buildTransport(mode: str = None, target_node=None):
             user=support.user,
             password=support.password,
             topic=support.topic,
-            certificate=support.bridge_certificate,
-            verify_tls=support.bridge_verify_tls,
             publish_interval=support.publish_interval,
             mode=support.bridge_mode,
         )

@@ -88,8 +88,11 @@ public class ApiBridgeAdminController {
 		if (body == null) {
 			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing request body"));
 		}
-		String caCrt = body.get("caCrt") == null ? "" : String.valueOf(body.get("caCrt"));
-		String brokerCrt = body.get("brokerCrt") == null ? "" : String.valueOf(body.get("brokerCrt"));
+		String caCrt = body.get("caCrt") == null ? "" : String.valueOf(body.get("caCrt")).trim();
+		String brokerCrt = body.get("brokerCrt") == null ? "" : String.valueOf(body.get("brokerCrt")).trim();
+		if (caCrt.isEmpty() && brokerCrt.isEmpty()) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "At least one certificate (caCrt or brokerCrt) is required"));
+		}
 		state.saveCerts(caCrt, brokerCrt);
 		return ResponseEntity.ok(Map.of("ok", true, "hasCerts", state.hasCerts()));
 	}

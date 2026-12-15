@@ -54,6 +54,8 @@ class NODE_TRANSPORT {
             if (this->node == NULL) {
                 return "";
             }
+            this->node->processSensors();
+            this->node->validate();
             String resp = this->node->getResponse();
             resp.trim();
             return resp;

@@ -1,3 +1,4 @@
+import base64
 import support
 import re
 from accessories.ks_logger import logit
@@ -768,6 +769,42 @@ def processAdmin(text):
                 message = script.removeList(ind, tokens[2])
             else:
                 message = "--no result--"
+
+        elif text.__contains__("applyScriptAndRestart("):
+            tokens = _extractAdminTokens(text, r"[A-Za-z0-9+/=_-]+")
+            if len(tokens) != 2 or not str(tokens[1]).strip():
+                message = "--message not properly formated--"
+                return message
+            try:
+                raw_bytes = base64.b64decode(str(tokens[1]).strip().encode("ascii"), validate=True)
+                script_text = raw_bytes.decode("utf-8")
+                if not script_text.strip():
+                    message = "ERROR"
+                else:
+                    if getattr(support, "backupScriptFile", "") and os.path.isfile(support.scriptFile):
+                        try:
+                            with open(support.scriptFile, "r", encoding="utf-8") as src_f:
+                                old_text = src_f.read()
+                            with open(support.backupScriptFile, "w", encoding="utf-8") as bkp_f:
+                                bkp_f.write(old_text)
+                        except Exception:
+                            pass
+                    target_dir = os.path.dirname(os.path.abspath(support.scriptFile))
+                    if target_dir:
+                        os.makedirs(target_dir, exist_ok=True)
+                    tmp_path = support.scriptFile + ".tmp"
+                    with open(tmp_path, "w", encoding="utf-8") as out_f:
+                        out_f.write(script_text)
+                    os.replace(tmp_path, support.scriptFile)
+                    logit("Script updated via admin channel; restarting AAU...", 0)
+                    message = "RESTARTING"
+            except Exception as e:
+                logit(f"applyScriptAndRestart failed: {e}", 2)
+                message = "ERROR"
+
+        elif text.__contains__("restartAAU("):
+            logit("Restart requested via admin channel; restarting AAU...", 0)
+            message = "RESTARTING"
 
         if message != "--no result--":
             message = f"--response--\n{message}\n--end response--"

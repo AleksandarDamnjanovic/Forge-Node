@@ -13,6 +13,8 @@ import support
 
 def run():
     while(support.control):
+        support.node.processSensors()
+        support.node.validate()
         message = support.node.generateMessage()
         support.client.publish(support.topic, message)
         time.sleep(1)

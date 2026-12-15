@@ -283,6 +283,28 @@
     </div>
   </div>
 
+  <!-- Remote AAU Restart Confirmation Modal -->
+  <div class="modal-backdrop hidden" id="remoteAauRestartModal">
+    <div class="modal" style="width:540px;max-width:95vw;">
+      <div class="modal-header">
+        <h3>⚠️ Restart Remote AAU to Apply Changes?</h3>
+        <button class="btn-icon" id="btnCloseRemoteAauRestart">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div style="background:rgba(210,153,34,0.12);border:1px solid rgba(210,153,34,0.45);border-radius:8px;padding:12px 14px;font-size:13px;color:var(--text-main);line-height:1.5;">
+          <strong>Remote AAU is active.</strong> Without restarting Remote AAU, your script/delegate changes will <strong>not</strong> take effect.
+        </div>
+        <div id="remoteAauRestartDetail" style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">
+          Approving will send the updated script over the MQTT <code>admin</code> topic and restart the Remote AAU process.
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <button class="btn btn-secondary" id="btnCancelRemoteAauRestart">Not Now</button>
+        <button class="btn btn-primary" id="btnApproveRemoteAauRestart">🔄 Approve &amp; Restart Remote AAU</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div class="toast-container" id="toastContainer"></div>
 

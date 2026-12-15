@@ -24,6 +24,28 @@ class NODE:
         else:
             this.numOfSignals = max(0, int(numOfSignals or 0))
             this.signals = [""] * this.numOfSignals
+        this._sensors_handler = None
+        this._transmitters_handler = None
+
+    def setSensorsHandler(this, handler):
+        this._sensors_handler = handler
+
+    def setTransmittersHandler(this, handler):
+        this._transmitters_handler = handler
+
+    def setHandlers(this, sensors_and_signals_fn=None, handle_transmitters_fn=None):
+        this._sensors_handler = sensors_and_signals_fn
+        this._transmitters_handler = handle_transmitters_fn
+
+    def processSensors(this) -> bool:
+        if this._sensors_handler is not None:
+            this._sensors_handler(this)
+        return True
+
+    def validate(this) -> bool:
+        if this._transmitters_handler is not None:
+            this._transmitters_handler(this)
+        return True
 
     @staticmethod
     def _sanitizeSignal(value) -> str:
@@ -82,6 +104,9 @@ class NODE:
             elif e[2] == 'T' and len(e) >= 5:
                 if 0 <= el_idx < this.numOfTransmitters:
                     this.transmitters[el_idx] = "_".join(e[4:])
+
+        this.processSensors()
+        this.validate()
 
     def getSwitchValue(this, elIndex):
         if 0 <= elIndex < this.numOfSwitches:

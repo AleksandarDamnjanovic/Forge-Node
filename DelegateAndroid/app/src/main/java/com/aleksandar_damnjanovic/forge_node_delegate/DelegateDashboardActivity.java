@@ -2183,10 +2183,10 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         inp.setLayoutParams(inpLp);
         layout.addView(inp);
 
-        new AlertDialog.Builder(this)
+        AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("fn-streamer Address")
                 .setView(layout)
-                .setPositiveButton("Save", (dlg, which) -> {
+                .setPositiveButton("Save", (d, which) -> {
                     String raw = inp.getText().toString().trim();
                     if (raw.isEmpty()) {
                         Toast.makeText(this, "Streamer URL is required", Toast.LENGTH_SHORT).show();
@@ -2198,7 +2198,9 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                     }
                 })
                 .setNegativeButton("Cancel", null)
-                .show();
+                .create();
+        dlg.show();
+        DelegateDialogs.applyDarkTheme(dlg, this);
     }
 
     private void triggerAndFetchOnceStream(
@@ -2715,6 +2717,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             }
         });
         dlg.show();
+        DelegateDialogs.applyDarkTheme(dlg, this);
 
         final Runnable[] connectFeedRunnable = new Runnable[1];
         connectFeedRunnable[0] = () -> {
@@ -3469,6 +3472,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             }
         });
         dlg.show();
+        DelegateDialogs.applyDarkTheme(dlg, this);
     }
 
     private Button makeEditItemButton(JSONObject item) {
@@ -3528,10 +3532,10 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             inpUnit.setEnabled(!checked);
         });
 
-        new AlertDialog.Builder(this)
+        AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("Customize Display")
                 .setView(layout)
-                .setPositiveButton("Save", (dlg, which) -> {
+                .setPositiveButton("Save", (d, which) -> {
                     session.saveItemOverride(
                             profile.serverUrl,
                             currentDelegateIndex,
@@ -3544,27 +3548,63 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                         renderDelegate(currentDelegateObj);
                     }
                 })
-                .setNeutralButton("Reset to Default", (dlg, which) -> {
+                .setNeutralButton("Reset to Default", (d, which) -> {
                     session.saveItemOverride(profile.serverUrl, currentDelegateIndex, ref, true, "", "");
                     if (currentDelegateObj != null) {
                         renderDelegate(currentDelegateObj);
                     }
                 })
                 .setNegativeButton("Cancel", null)
-                .show();
+                .create();
+        dlg.show();
+        DelegateDialogs.applyDarkTheme(dlg, this);
     }
 
     private void openPreferencesDialog() {
-        String[] options = new String[]{
-                "Change icon",
-                "Set Streamer Address (fn-streamer)",
-                "Change credentials",
-                "Reset all custom labels & units to script defaults",
-                "Clean up customizations for removed script items"
-        };
-        new AlertDialog.Builder(this)
-                .setTitle("Delegate Preferences")
-                .setItems(options, (dlg, which) -> {
+        List<DelegateDialogs.OptionItem> options = Arrays.asList(
+                new DelegateDialogs.OptionItem(
+                        R.drawable.ic_del_palette,
+                        "#D2A8FF",
+                        "#281E3B",
+                        "Change Icon",
+                        "Choose badge icon for this delegate"
+                ),
+                new DelegateDialogs.OptionItem(
+                        R.drawable.ic_del_wifi,
+                        "#39C5CF",
+                        "#132E35",
+                        "Set Streamer Address",
+                        "Configure fn-streamer URL for media & video"
+                ),
+                new DelegateDialogs.OptionItem(
+                        R.drawable.ic_del_key,
+                        "#F0883E",
+                        "#342014",
+                        "Change Credentials",
+                        "Update server address, topic, or login"
+                ),
+                new DelegateDialogs.OptionItem(
+                        R.drawable.ic_del_tune,
+                        "#79C0FF",
+                        "#172B40",
+                        "Reset Labels & Units",
+                        "Restore script defaults for all items"
+                ),
+                new DelegateDialogs.OptionItem(
+                        R.drawable.ic_link_off,
+                        "#F85149",
+                        "#331B1B",
+                        "Clean Up Removed Items",
+                        "Remove saved customizations no longer in script"
+                )
+        );
+        DelegateDialogs.showOptionListDialog(
+                this,
+                "Delegate Preferences",
+                profile != null ? profile.getDisplayTitle() : null,
+                options,
+                "Close",
+                which -> {
                     if (which == 0) {
                         DelegateIcons.showIconPickerDialog(this, profile.iconKey, chosenKey -> {
                             profile.iconKey = chosenKey;
@@ -3610,9 +3650,8 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                         session.pruneStaleOverrides(profile.serverUrl, currentDelegateIndex, activeRefs);
                         Toast.makeText(this, "Cleaned up removed items", Toast.LENGTH_SHORT).show();
                     }
-                })
-                .setNegativeButton("Close", null)
-                .show();
+                }
+        );
     }
 
     private void applyTelemetryValues(JSONObject values) {
@@ -3877,6 +3916,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                 .create();
 
         dlg.setOnShowListener(d -> {
+            DelegateDialogs.applyDarkTheme(dlg, this);
             Button btnPos = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
             Button btnNeg = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
             btnPos.setOnClickListener(v -> {

@@ -99,7 +99,11 @@ public class ApiBridgeController {
 		if (body == null) {
 			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing request body"));
 		}
-		String url = normalizeUrl(str(body.get("url")));
+		String rawUrl = str(body.get("url"));
+		if (rawUrl.toLowerCase().startsWith("http://")) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "fn-api-bridge requires HTTPS (https://...)"));
+		}
+		String url = normalizeUrl(rawUrl);
 		String user = str(body.get("username"));
 		String pass = body.get("password") == null ? "" : String.valueOf(body.get("password"));
 
@@ -134,12 +138,19 @@ public class ApiBridgeController {
 
 			String caCrt = readFirstExistingCert("ca.crt");
 			String brokerCrt = readFirstExistingCert("broker.crt");
-			boolean pushedCerts = false;
-			if (!caCrt.isEmpty() || !brokerCrt.isEmpty()) {
-				String certsJson = objectMapper.writeValueAsString(Map.of("caCrt", caCrt, "brokerCrt", brokerCrt));
-				HttpResponse<String> certResp = postToBridge(url + "/api/admin/certs", user, pass, certsJson);
-				pushedCerts = certResp.statusCode() >= 200 && certResp.statusCode() < 300;
+			if (caCrt.isEmpty() && brokerCrt.isEmpty()) {
+				return ResponseEntity.status(400).body(Map.of(
+						"ok", false,
+						"error", "Forge Node could not find ca.crt or broker.crt to secure fn-api-bridge -> MQTT communication"
+				));
 			}
+			String certsJson = objectMapper.writeValueAsString(Map.of("caCrt", caCrt, "brokerCrt", brokerCrt));
+			HttpResponse<String> certResp = postToBridge(url + "/api/admin/certs", user, pass, certsJson);
+			if (certResp.statusCode() < 200 || certResp.statusCode() >= 300) {
+				String err = extractError(certResp.body(), "fn-api-bridge rejected MQTT certificates (HTTP " + certResp.statusCode() + ")");
+				return ResponseEntity.status(certResp.statusCode()).body(Map.of("ok", false, "error", err));
+			}
+			boolean pushedCerts = true;
 
 			String syncErr = "";
 			if (!reqBrokerHost.isEmpty()) {

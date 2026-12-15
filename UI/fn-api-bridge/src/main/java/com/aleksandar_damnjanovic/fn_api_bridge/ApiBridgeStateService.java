@@ -14,11 +14,8 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
-import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
-import javax.net.ssl.X509ExtendedTrustManager;
 import java.io.ByteArrayInputStream;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,7 +25,6 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
-import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -159,6 +155,8 @@ public class ApiBridgeStateService {
 			}
 		} catch (Exception ignored) {
 		}
+		// Force active node sessions to reconnect using the newly pushed certificates.
+		closeAllSessions();
 	}
 
 	public synchronized void setBrokerConfig(String host, int port, boolean resetExistingSessions) {
@@ -228,6 +226,9 @@ public class ApiBridgeStateService {
 		}
 		if (!hasBrokerConfig()) {
 			throw new BridgeNotConfiguredException("MQTT broker host/port is not configured on fn-api-bridge");
+		}
+		if (!hasCerts()) {
+			throw new BridgeNotConfiguredException("MQTT broker certificates (ca.crt / broker.crt) have not been synced from Forge Node yet");
 		}
 
 		String key = cleanTopic + "|" + cleanUser;
@@ -419,20 +420,7 @@ public class ApiBridgeStateService {
 	private SSLSocketFactory buildMqttSslSocketFactory() throws Exception {
 		String pem = !caCrt.isEmpty() ? caCrt : brokerCrt;
 		if (pem.isEmpty()) {
-			SSLContext sc = SSLContext.getInstance("TLS");
-			TrustManager[] trustAll = new TrustManager[]{
-					new X509ExtendedTrustManager() {
-						public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-						public void checkClientTrusted(X509Certificate[] c, String a) {}
-						public void checkServerTrusted(X509Certificate[] c, String a) {}
-						public void checkClientTrusted(X509Certificate[] c, String a, Socket s) {}
-						public void checkServerTrusted(X509Certificate[] c, String a, Socket s) {}
-						public void checkClientTrusted(X509Certificate[] c, String a, javax.net.ssl.SSLEngine e) {}
-						public void checkServerTrusted(X509Certificate[] c, String a, javax.net.ssl.SSLEngine e) {}
-					}
-			};
-			sc.init(null, trustAll, new SecureRandom());
-			return sc.getSocketFactory();
+			throw new BridgeNotConfiguredException("MQTT broker certificates (ca.crt / broker.crt) are required for TLS verification");
 		}
 
 		KeyStore ks = KeyStore.getInstance(KeyStore.getDefaultType());

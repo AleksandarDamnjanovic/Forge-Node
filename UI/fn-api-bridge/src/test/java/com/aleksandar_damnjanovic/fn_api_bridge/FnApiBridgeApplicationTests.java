@@ -22,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(properties = "bridge.conf.dir=${java.io.tmpdir}/fn-api-bridge-test-conf")
+@SpringBootTest(properties = "bridge.conf.dir=${java.io.tmpdir}/fn-api-bridge-test-conf-${random.uuid}")
 @AutoConfigureMockMvc
 class FnApiBridgeApplicationTests {
 
@@ -94,6 +94,24 @@ class FnApiBridgeApplicationTests {
 					.andExpect(status().isOk())
 					.andExpect(jsonPath("$.status").value("connected"));
 
+			mockMvc.perform(post("/api/admin/broker")
+							.header("X-Bridge-User", "bridge_admin")
+							.header("X-Bridge-Pass", "bridge_pass")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"host\":\"192.168.0.35\",\"port\":8883}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.brokerConfigured").value(true))
+					.andExpect(jsonPath("$.brokerHost").value("192.168.0.35"))
+					.andExpect(jsonPath("$.brokerPort").value(8883));
+
+			// Must refuse MQTT delegation before Forge Node pushes ca.crt/broker.crt
+			mockMvc.perform(post("/api/node/publish/1f")
+							.header("X-Node-User", "1f")
+							.header("X-Node-Pass", "secret123")
+							.contentType(MediaType.TEXT_PLAIN)
+							.content("Cr_1_C_0_1"))
+					.andExpect(status().isServiceUnavailable());
+
 			String certsPayload = new tools.jackson.databind.ObjectMapper().writeValueAsString(
 					java.util.Map.of("caCrt", validCaPem, "brokerCrt", validCaPem)
 			);
@@ -104,16 +122,6 @@ class FnApiBridgeApplicationTests {
 							.content(certsPayload))
 					.andExpect(status().isOk())
 					.andExpect(jsonPath("$.hasCerts").value(true));
-
-			mockMvc.perform(post("/api/admin/broker")
-							.header("X-Bridge-User", "bridge_admin")
-							.header("X-Bridge-Pass", "bridge_pass")
-							.contentType(MediaType.APPLICATION_JSON)
-							.content("{\"host\":\"192.168.0.35\",\"port\":8883}"))
-					.andExpect(status().isOk())
-					.andExpect(jsonPath("$.brokerConfigured").value(true))
-					.andExpect(jsonPath("$.brokerHost").value("192.168.0.35"))
-					.andExpect(jsonPath("$.brokerPort").value(8883));
 
 			// Wrong node password returns 401
 			mockMvc.perform(post("/api/node/publish/1f")

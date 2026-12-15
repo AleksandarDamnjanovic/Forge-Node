@@ -51,8 +51,17 @@ public abstract class AbstractNodeTransport implements Transport {
             return "";
         }
         synchronized (this.lock) {
+            this.node.processSensors();
+            this.node.validate();
             String msg = this.node.getMessage();
             return msg == null ? "" : msg.trim();
+        }
+    }
+
+    protected void confirmAfterIncoming() {
+        String confirm = nextOutboundMessage();
+        if (!confirm.isEmpty()) {
+            publishPayload(confirm);
         }
     }
 
@@ -110,6 +119,13 @@ public abstract class AbstractNodeTransport implements Transport {
     }
 
     @Override
+    public void writeSignal(int index, String value) {
+        synchronized (this.lock) {
+            this.node.writeSignal(index, value);
+        }
+    }
+
+    @Override
     public boolean getSwitchValue(int index) {
         synchronized (this.lock) {
             return this.node.getSwitchValue(index);
@@ -127,6 +143,13 @@ public abstract class AbstractNodeTransport implements Transport {
     public String getTransmitterValue(int index) {
         synchronized (this.lock) {
             return this.node.getTransmitterValue(index);
+        }
+    }
+
+    @Override
+    public String getSignalValue(int index) {
+        synchronized (this.lock) {
+            return this.node.getSignalValue(index);
         }
     }
 }

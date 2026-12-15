@@ -1,7 +1,6 @@
 package com.forge_node.wrapper;
 
 import java.io.BufferedReader;
-import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.Socket;
@@ -11,22 +10,17 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyStore;
 import java.security.SecureRandom;
-import java.security.cert.Certificate;
-import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
-import java.util.Collection;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.TrustManager;
-import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509ExtendedTrustManager;
 
 /**
- * HTTPS (SSE + POST /publish or POST /sync) transport targeting FN-API-BRIDGE.
+ * Always-HTTPS (SSE + POST /publish or POST /sync) transport targeting FN-API-BRIDGE.
  */
 public class FnApiBridgeTransport extends AbstractNodeTransport {
 
@@ -36,18 +30,7 @@ public class FnApiBridgeTransport extends AbstractNodeTransport {
     private volatile InputStream activeSseStream;
 
     public FnApiBridgeTransport(NODE node, String bridgeUrl, String user, String password) {
-        this(node, bridgeUrl, user, password, user, "", "", false);
-    }
-
-    public FnApiBridgeTransport(
-            NODE node,
-            String bridgeUrl,
-            String user,
-            String password,
-            String certOrKeystorePath,
-            String keystorePassword,
-            boolean verifyTls) {
-        this(node, bridgeUrl, user, password, user, certOrKeystorePath, keystorePassword, verifyTls);
+        this(node, bridgeUrl, user, password, user, false);
     }
 
     public FnApiBridgeTransport(
@@ -56,19 +39,21 @@ public class FnApiBridgeTransport extends AbstractNodeTransport {
             String user,
             String password,
             String topic,
-            String certOrKeystorePath,
-            String keystorePassword,
-            boolean verifyTls) {
+            boolean syncMode) {
         super(node, topic, user, password);
         String cleanUrl = bridgeUrl == null ? "https://127.0.0.1:10444" : bridgeUrl.trim();
-        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+        if (cleanUrl.toLowerCase().startsWith("http://")) {
+            throw new IllegalArgumentException("FnApiBridgeTransport requires HTTPS (https://...)");
+        }
+        if (!cleanUrl.toLowerCase().startsWith("https://")) {
             cleanUrl = "https://" + cleanUrl;
         }
         while (cleanUrl.endsWith("/")) {
             cleanUrl = cleanUrl.substring(0, cleanUrl.length() - 1);
         }
         this.bridgeUrl = cleanUrl;
-        this.httpClient = buildHttpClient(certOrKeystorePath, keystorePassword, verifyTls);
+        this.syncMode = syncMode;
+        this.httpClient = buildHttpClient();
     }
 
     public void setSyncMode(boolean syncMode) {
@@ -79,47 +64,26 @@ public class FnApiBridgeTransport extends AbstractNodeTransport {
         return this.syncMode;
     }
 
-    private static HttpClient buildHttpClient(String certOrKeystorePath, String keystorePassword, boolean verifyTls) {
+    private static HttpClient buildHttpClient() {
         try {
-            HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10));
+            // Node <-> FN-API-BRIDGE uses encrypted HTTPS against the bridge's self-signed TLS cert
+            // without requiring certificate/fingerprint management on the node wrapper.
+            TrustManager[] trustAll = new TrustManager[]{new X509ExtendedTrustManager() {
+                @Override public void checkClientTrusted(X509Certificate[] c, String a, Socket s) {}
+                @Override public void checkServerTrusted(X509Certificate[] c, String a, Socket s) {}
+                @Override public void checkClientTrusted(X509Certificate[] c, String a, SSLEngine e) {}
+                @Override public void checkServerTrusted(X509Certificate[] c, String a, SSLEngine e) {}
+                @Override public void checkClientTrusted(X509Certificate[] c, String a) {}
+                @Override public void checkServerTrusted(X509Certificate[] c, String a) {}
+                @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+            }};
             SSLContext sslContext = SSLContext.getInstance("TLS");
-            if (!verifyTls) {
-                TrustManager[] trustAll = new TrustManager[]{new X509ExtendedTrustManager() {
-                    @Override public void checkClientTrusted(X509Certificate[] c, String a, Socket s) {}
-                    @Override public void checkServerTrusted(X509Certificate[] c, String a, Socket s) {}
-                    @Override public void checkClientTrusted(X509Certificate[] c, String a, SSLEngine e) {}
-                    @Override public void checkServerTrusted(X509Certificate[] c, String a, SSLEngine e) {}
-                    @Override public void checkClientTrusted(X509Certificate[] c, String a) {}
-                    @Override public void checkServerTrusted(X509Certificate[] c, String a) {}
-                    @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-                }};
-                sslContext.init(null, trustAll, new SecureRandom());
-                builder.sslContext(sslContext);
-            } else if (certOrKeystorePath != null && !certOrKeystorePath.isBlank()) {
-                TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-                KeyStore ks;
-                if (certOrKeystorePath.toLowerCase().endsWith(".jks") || certOrKeystorePath.toLowerCase().endsWith(".p12")) {
-                    ks = KeyStore.getInstance(certOrKeystorePath.toLowerCase().endsWith(".p12") ? "PKCS12" : "JKS");
-                    try (FileInputStream fis = new FileInputStream(certOrKeystorePath)) {
-                        ks.load(fis, (keystorePassword == null ? "" : keystorePassword).toCharArray());
-                    }
-                } else {
-                    ks = KeyStore.getInstance(KeyStore.getDefaultType());
-                    ks.load(null, null);
-                    CertificateFactory cf = CertificateFactory.getInstance("X.509");
-                    try (FileInputStream fis = new FileInputStream(certOrKeystorePath)) {
-                        Collection<? extends Certificate> certs = cf.generateCertificates(fis);
-                        int idx = 0;
-                        for (Certificate cert : certs) {
-                            ks.setCertificateEntry("fn-api-bridge-" + (idx++), cert);
-                        }
-                    }
-                }
-                tmf.init(ks);
-                sslContext.init(null, tmf.getTrustManagers(), new SecureRandom());
-                builder.sslContext(sslContext);
-            }
-            return builder.build();
+            sslContext.init(null, trustAll, new SecureRandom());
+            return HttpClient.newBuilder()
+                    .version(HttpClient.Version.HTTP_1_1)
+                    .sslContext(sslContext)
+                    .connectTimeout(Duration.ofSeconds(10))
+                    .build();
         } catch (Exception e) {
             throw new IllegalStateException("Failed to initialize HTTPS client for FN-API-BRIDGE", e);
         }
@@ -182,7 +146,10 @@ public class FnApiBridgeTransport extends AbstractNodeTransport {
                         String payload = dataBuf.toString().trim();
                         if ("instruction".equals(eventName)
                                 || (eventName.isEmpty() && !payload.isEmpty() && !payload.startsWith("CONNECTED "))) {
-                            handleIncoming(payload);
+                            if (!isEchoMessage(payload)) {
+                                handleIncoming(payload);
+                                confirmAfterIncoming();
+                            }
                         }
                     }
                     eventName = "";
@@ -257,8 +224,9 @@ public class FnApiBridgeTransport extends AbstractNodeTransport {
                 return false;
             }
             String body = resp.body() == null ? "" : resp.body().trim();
-            if (!body.isEmpty()) {
+            if (!body.isEmpty() && !isEchoMessage(body)) {
                 handleIncoming(body);
+                confirmAfterIncoming();
             }
             return true;
         } catch (Exception e) {

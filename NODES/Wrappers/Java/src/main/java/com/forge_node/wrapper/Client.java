@@ -42,9 +42,8 @@ public class Client {
     }
 
     public static Client apiBridge(NODE node, String bridgeUrl, String name, String password,
-            String certOrKeystorePath, String keystorePassword, boolean verifyTls) {
-        return new Client(new FnApiBridgeTransport(node, bridgeUrl, name, password,
-                certOrKeystorePath, keystorePassword, verifyTls));
+            String topic, boolean syncMode) {
+        return new Client(new FnApiBridgeTransport(node, bridgeUrl, name, password, topic, syncMode));
     }
 
     public Transport getTransport() {
@@ -87,6 +86,10 @@ public class Client {
         this.transport.writeTransmitter(index, value);
     }
 
+    public void writeSignal(int index, String value) {
+        this.transport.writeSignal(index, value);
+    }
+
     public boolean getSwitchValue(int index) {
         return this.transport.getSwitchValue(index);
     }
@@ -97,5 +100,9 @@ public class Client {
 
     public String getTransmitterValue(int index) {
         return this.transport.getTransmitterValue(index);
+    }
+
+    public String getSignalValue(int index) {
+        return this.transport.getSignalValue(index);
     }
 }

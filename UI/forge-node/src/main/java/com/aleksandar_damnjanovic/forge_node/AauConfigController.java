@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,10 @@ public class AauConfigController {
 	private Process localAauProcess;
 	private Path localAauStartupLog;
 	private volatile String lastAauError = "";
+
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	@org.springframework.context.annotation.Lazy
+	private FileTransferController fileTransferController;
 
 	public AauConfigController() {
 	}
@@ -352,6 +357,14 @@ public class AauConfigController {
 		this.lastAauError = "";
 		if (localAauProcess != null && localAauProcess.isAlive()) {
 			localAauProcess.destroy();
+			try {
+				if (!localAauProcess.waitFor(3, TimeUnit.SECONDS)) {
+					localAauProcess.destroyForcibly();
+					localAauProcess.waitFor(1, TimeUnit.SECONDS);
+				}
+			} catch (InterruptedException ignored) {
+				Thread.currentThread().interrupt();
+			}
 		}
 		localAauProcess = null;
 		readAndCleanupStartupLog(localAauStartupLog);
@@ -360,6 +373,116 @@ public class AauConfigController {
 				"ok", true,
 				"localAauRunning", false
 		));
+	}
+
+	public synchronized boolean restartLocalAauIfRunning() {
+		if (remoteAau || !isLocalAauRunning()) {
+			return false;
+		}
+		ResponseEntity<Map<String, Object>> res = restartLocalAauInternal();
+		Map<String, Object> body = res.getBody();
+		return res.getStatusCode().is2xxSuccessful() && body != null && Boolean.TRUE.equals(body.get("localAauRunning"));
+	}
+
+	synchronized ResponseEntity<Map<String, Object>> restartLocalAauInternal() {
+		stopLocalAau();
+		return startLocalAau();
+	}
+
+	boolean isOperationalScriptName(String rawFileName) {
+		if (rawFileName == null || rawFileName.isBlank()) {
+			return false;
+		}
+		String fileName = Paths.get(rawFileName.trim()).getFileName().toString().trim();
+		if ("working.fn".equalsIgnoreCase(fileName) || "script.fn".equalsIgnoreCase(fileName)) {
+			return true;
+		}
+		String configured = stringVal(readConfigurationConf(resolveConfigPath()).get("scriptFile"));
+		if (!configured.isEmpty()) {
+			String cfgName = Paths.get(configured).getFileName().toString().trim();
+			if (fileName.equalsIgnoreCase(cfgName)) {
+				return true;
+			}
+		}
+		Path defaultScriptConf = resolveAauDir().resolve("script").resolve("default-script.conf");
+		if (Files.isRegularFile(defaultScriptConf)) {
+			try {
+				for (String raw : Files.readAllLines(defaultScriptConf, StandardCharsets.UTF_8)) {
+					String line = raw.trim();
+					if (line.startsWith("default_script") && line.contains("=")) {
+						String defName = line.substring(line.indexOf('=') + 1).trim();
+						if (fileName.equalsIgnoreCase(defName)) {
+							return true;
+						}
+					}
+				}
+			} catch (Exception ignored) {
+			}
+		}
+		return false;
+	}
+
+	@PostMapping(value = "/restart", produces = MediaType.APPLICATION_JSON_VALUE)
+	public synchronized ResponseEntity<Map<String, Object>> restartAau(
+			@RequestBody(required = false) Map<String, Object> body) {
+		if (!remoteAau) {
+			ResponseEntity<Map<String, Object>> startResp = restartLocalAauInternal();
+			Map<String, Object> payload = new LinkedHashMap<>();
+			if (startResp.getBody() != null) {
+				payload.putAll(startResp.getBody());
+			}
+			payload.put("mode", "local");
+			payload.put("remoteAau", false);
+			payload.put("restarted", Boolean.TRUE.equals(payload.get("localAauRunning")));
+			return ResponseEntity.status(startResp.getStatusCode()).body(payload);
+		}
+
+		if (fileTransferController == null) {
+			return ResponseEntity.status(500).body(Map.of(
+					"ok", false,
+					"mode", "remote",
+					"remoteAau", true,
+					"error", "MQTT admin publisher is unavailable"
+			));
+		}
+
+		boolean syncScript = body != null && Boolean.parseBoolean(String.valueOf(body.getOrDefault("syncScript", "true")));
+		String scriptContent = body != null && body.get("scriptContent") != null
+				? String.valueOf(body.get("scriptContent"))
+				: "";
+
+		if (syncScript && scriptContent.trim().isEmpty()) {
+			Path workingFn = resolveAauDir().resolve("script").resolve("working.fn");
+			if (Files.isRegularFile(workingFn)) {
+				try {
+					scriptContent = Files.readString(workingFn, StandardCharsets.UTF_8);
+				} catch (Exception ignored) {
+				}
+			}
+		}
+
+		String command;
+		String commandType;
+		if (syncScript && !scriptContent.trim().isEmpty()) {
+			String b64 = Base64.getEncoder().encodeToString(scriptContent.getBytes(StandardCharsets.UTF_8));
+			command = "applyScriptAndRestart(" + b64 + ")";
+			commandType = "applyScriptAndRestart";
+		} else {
+			command = "restartAAU()";
+			commandType = "restartAAU";
+		}
+
+		Map<String, Object> pushResult = fileTransferController.publishAdminCommands(List.of(command), 3.5);
+		boolean ok = Boolean.TRUE.equals(pushResult.get("ok"));
+		boolean aauResponded = Boolean.TRUE.equals(pushResult.get("aauResponded"));
+		boolean restarted = Boolean.TRUE.equals(pushResult.get("restarted")) || aauResponded;
+
+		Map<String, Object> out = new LinkedHashMap<>(pushResult);
+		out.put("mode", "remote");
+		out.put("remoteAau", true);
+		out.put("commandType", commandType);
+		out.put("restarted", restarted);
+		return ResponseEntity.status(ok ? 200 : 502).body(out);
 	}
 
 	@GetMapping(value = "/files", produces = MediaType.APPLICATION_JSON_VALUE)

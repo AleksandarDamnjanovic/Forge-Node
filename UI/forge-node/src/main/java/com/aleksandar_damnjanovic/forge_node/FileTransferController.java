@@ -44,6 +44,10 @@ public class FileTransferController {
     @org.springframework.context.annotation.Lazy
     private StreamerController streamerController;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private AauConfigController aauConfigController;
+
     private static final Set<String> ALLOWED_CERT_EXTENSIONS = Set.of(
             ".crt", ".key", ".pem", ".cer", ".ca", ".csr"
     );
@@ -751,6 +755,8 @@ public class FileTransferController {
         if (validationError != null) {
             return ResponseEntity.badRequest().body(Map.of("ok", false, "error", validationError));
         }
+        boolean skipAauRestart = body.get("skipAauRestart") != null
+                && Boolean.parseBoolean(String.valueOf(body.get("skipAauRestart")));
         try {
             Path dir = getScriptsDir();
             Path target = dir.resolve(fileName).normalize();
@@ -758,10 +764,48 @@ public class FileTransferController {
                 return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Invalid file path"));
             }
             Files.writeString(target, content, StandardCharsets.UTF_8);
-            if ("working.fn".equalsIgnoreCase(fileName) && streamerController != null) {
+            if ("working.fn".equalsIgnoreCase(fileName)) {
+                Path scriptFn = dir.resolve("script.fn").normalize();
+                if (Files.isRegularFile(scriptFn)) {
+                    Files.writeString(scriptFn, content, StandardCharsets.UTF_8);
+                }
+            } else if ("script.fn".equalsIgnoreCase(fileName)) {
+                Path workingFn = dir.resolve("working.fn").normalize();
+                if (Files.isRegularFile(workingFn)) {
+                    Files.writeString(workingFn, content, StandardCharsets.UTF_8);
+                }
+            }
+            if (streamerController != null && ("working.fn".equalsIgnoreCase(fileName) || "script.fn".equalsIgnoreCase(fileName))) {
                 streamerController.syncAllStreamsIfConnected();
             }
-            return ResponseEntity.ok(Map.of("ok", true, "fileName", fileName, "path", "AAU/script/" + fileName));
+
+            boolean isRemoteAau = aauConfigController != null && aauConfigController.isRemoteAau();
+            boolean isLocalRunning = aauConfigController != null && aauConfigController.isLocalAauRunning();
+            boolean isOperational = aauConfigController != null
+                    ? aauConfigController.isOperationalScriptName(fileName)
+                    : ("working.fn".equalsIgnoreCase(fileName) || "script.fn".equalsIgnoreCase(fileName));
+
+            boolean localRestarted = false;
+            boolean remoteRestartRequired = false;
+            if (!skipAauRestart && isOperational) {
+                if (!isRemoteAau && isLocalRunning) {
+                    localRestarted = aauConfigController.restartLocalAauIfRunning();
+                    isLocalRunning = aauConfigController.isLocalAauRunning();
+                } else if (isRemoteAau) {
+                    remoteRestartRequired = true;
+                }
+            }
+
+            Map<String, Object> resp = new LinkedHashMap<>();
+            resp.put("ok", true);
+            resp.put("fileName", fileName);
+            resp.put("path", "AAU/script/" + fileName);
+            resp.put("operationalScript", isOperational);
+            resp.put("remoteAau", isRemoteAau);
+            resp.put("localAauRunning", isLocalRunning);
+            resp.put("localAauRestarted", localRestarted);
+            resp.put("remoteAauRestartRequired", remoteRestartRequired);
+            return ResponseEntity.ok(resp);
         } catch (IOException e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("ok", false, "error", e.getMessage()));
@@ -785,6 +829,7 @@ import paho.mqtt.client as mqttClient
 payload = json.loads(sys.stdin.read())
 root = Path(payload["projectRoot"])
 commands = payload.get("commands") or []
+reply_timeout = float(payload.get("timeoutSeconds") or 2.0)
 
 def parse_kv_file(path):
     out = {}
@@ -938,24 +983,29 @@ time.sleep(0.15)
 results = []
 applied_count = 0
 aau_responded = False
+restarted = False
 
 for cmd in commands:
     resp_event.clear()
     latest_response["text"] = ""
     connected_client.publish("admin", cmd)
-    got_reply = resp_event.wait(2.0)
+    got_reply = resp_event.wait(reply_timeout)
     raw_reply = latest_response["text"] if got_reply else ""
     clean_reply = raw_reply.replace("--response--", "").replace("--end response--", "").strip()
     if got_reply:
         aau_responded = True
     is_updated = ("UPDATED" in clean_reply)
+    is_restarted = ("RESTARTING" in clean_reply)
     if is_updated:
         applied_count += 1
+    if is_restarted:
+        restarted = True
     results.append({
         "command": cmd,
         "responded": got_reply,
-        "response": clean_reply if got_reply else "Published (no AAU reply within 2s)",
+        "response": clean_reply if got_reply else f"Published (no AAU reply within {reply_timeout:.1f}s)",
         "updated": is_updated,
+        "restarted": is_restarted,
     })
 
 connected_client.loop_stop()
@@ -966,6 +1016,7 @@ print(json.dumps({
     "totalCount": len(commands),
     "appliedCount": applied_count,
     "aauResponded": aau_responded,
+    "restarted": restarted,
     "results": results,
 }))
 """;
@@ -993,7 +1044,12 @@ print(json.dumps({
                     "results", List.of()
             ));
         }
+        Map<String, Object> parsed = publishAdminCommands(commands, 2.0);
+        int code = parsed.containsKey("_httpStatus") ? ((Number) parsed.remove("_httpStatus")).intValue() : 200;
+        return ResponseEntity.status(code).body(parsed);
+    }
 
+    Map<String, Object> publishAdminCommands(List<String> commands, double timeoutSeconds) {
         try {
             Path root = resolveProjectRoot();
             ProcessBuilder pb = new ProcessBuilder("python3", "-c", PYTHON_AAU_LIVE_PUSH_SCRIPT);
@@ -1002,7 +1058,9 @@ print(json.dumps({
             Process proc = pb.start();
 
             StringBuilder jsonIn = new StringBuilder();
-            jsonIn.append("{\"projectRoot\":\"").append(escapeJsonString(root.toString())).append("\",\"commands\":[");
+            jsonIn.append("{\"projectRoot\":\"").append(escapeJsonString(root.toString()))
+                    .append("\",\"timeoutSeconds\":").append(timeoutSeconds)
+                    .append(",\"commands\":[");
             for (int i = 0; i < commands.size(); i++) {
                 if (i > 0) jsonIn.append(",");
                 jsonIn.append("\"").append(escapeJsonString(commands.get(i))).append("\"");
@@ -1018,8 +1076,11 @@ print(json.dumps({
             boolean finished = proc.waitFor(20, TimeUnit.SECONDS);
             if (!finished) {
                 proc.destroyForcibly();
-                return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
-                        .body(Map.of("ok", false, "error", "Timed out while applying live changes to AAU"));
+                Map<String, Object> err = new LinkedHashMap<>();
+                err.put("ok", false);
+                err.put("error", "Timed out while contacting AAU over MQTT admin");
+                err.put("_httpStatus", 504);
+                return err;
             }
 
             String jsonLine = null;
@@ -1032,15 +1093,21 @@ print(json.dumps({
                 }
             }
             if (jsonLine == null) {
-                return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                        .body(Map.of("ok", false, "error", "Invalid response from AAU live sync helper: " + out));
+                Map<String, Object> err = new LinkedHashMap<>();
+                err.put("ok", false);
+                err.put("error", "Invalid response from AAU admin helper: " + out);
+                err.put("_httpStatus", 500);
+                return err;
             }
             @SuppressWarnings("unchecked")
             Map<String, Object> parsed = new tools.jackson.databind.ObjectMapper().readValue(jsonLine, LinkedHashMap.class);
-            return ResponseEntity.ok(parsed);
+            return parsed;
         } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("ok", false, "error", "Failed to dispatch changes to AAU: " + e.getMessage()));
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("ok", false);
+            err.put("error", "Failed to dispatch changes to AAU: " + e.getMessage());
+            err.put("_httpStatus", 500);
+            return err;
         }
     }
 

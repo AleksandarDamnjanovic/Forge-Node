@@ -1781,4 +1781,86 @@ class ForgeNodeApplicationTests {
 			java.nio.file.Files.deleteIfExists(tmpDir);
 		}
 	}
+
+	@Test
+	void saveScriptReportsRemoteAauRestartRequirementAndSkipsNonOperationalScripts() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize().getParent().getParent();
+		java.nio.file.Path scriptsDir = root.resolve("AAU/script");
+		java.nio.file.Path workingFn = scriptsDir.resolve("working.fn");
+		java.nio.file.Path scriptFn = scriptsDir.resolve("script.fn");
+		java.nio.file.Path aauModeFile = scriptsDir.resolve("localAAUconfigurations/aau-mode");
+		java.nio.file.Path scratchFn = scriptsDir.resolve("scratch_aau_test.fn");
+
+		String origWorking = java.nio.file.Files.exists(workingFn) ? java.nio.file.Files.readString(workingFn) : null;
+		String origScript = java.nio.file.Files.exists(scriptFn) ? java.nio.file.Files.readString(scriptFn) : null;
+		String origMode = java.nio.file.Files.exists(aauModeFile) ? java.nio.file.Files.readString(aauModeFile) : null;
+
+		MvcResult statusBefore = mockMvc.perform(get("/api/aau/status").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andReturn();
+		boolean origRemote = statusBefore.getResponse().getContentAsString().contains("\"remoteAau\":true");
+
+		String minimalScript = """
+				1("Lamp","lamp",[MASTER]) {
+				<variables>
+				int $s0 = 0
+				</variables>
+				<sensors>
+				</sensors>
+				<elements>
+				</elements>
+				<programs>
+				</programs>
+				}
+				""";
+
+		try {
+			mockMvc.perform(post("/api/aau/settings")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"remoteAau\":true}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.remoteAau").value(true));
+
+			// Operational script (working.fn) with remote AAU active must flag remoteAauRestartRequired=true
+			mockMvc.perform(post("/api/files/scripts/save")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(new tools.jackson.databind.ObjectMapper().writeValueAsString(
+									java.util.Map.of("fileName", "working.fn", "content", minimalScript))))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.operationalScript").value(true))
+					.andExpect(jsonPath("$.remoteAau").value(true))
+					.andExpect(jsonPath("$.localAauRestarted").value(false))
+					.andExpect(jsonPath("$.remoteAauRestartRequired").value(true));
+
+			// Non-operational scratch file must not require restarting remote AAU
+			mockMvc.perform(post("/api/files/scripts/save")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(new tools.jackson.databind.ObjectMapper().writeValueAsString(
+									java.util.Map.of("fileName", "scratch_aau_test.fn", "content", minimalScript))))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.operationalScript").value(false))
+					.andExpect(jsonPath("$.remoteAauRestartRequired").value(false));
+		} finally {
+			java.nio.file.Files.deleteIfExists(scratchFn);
+			if (origWorking != null) java.nio.file.Files.writeString(workingFn, origWorking);
+			if (origScript != null) java.nio.file.Files.writeString(scriptFn, origScript);
+			if (origMode != null) java.nio.file.Files.writeString(aauModeFile, origMode);
+			mockMvc.perform(post("/api/aau/settings")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"remoteAau\":" + origRemote + "}"));
+		}
+	}
 }

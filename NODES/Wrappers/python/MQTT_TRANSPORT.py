@@ -58,6 +58,9 @@ class MQTT_TRANSPORT(TRANSPORT):
             return
         self.handleIncoming(text)
         print(f"[MQTT <-] {text}")
+        confirm = self.nextOutboundMessage()
+        if confirm:
+            self.publishPayload(confirm)
 
     def connect(self):
         client = mqttClient.Client(client_id=self.client_id) if self.client_id else mqttClient.Client()

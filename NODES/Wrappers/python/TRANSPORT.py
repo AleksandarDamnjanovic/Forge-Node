@@ -52,6 +52,10 @@ class TRANSPORT:
 
     def nextOutboundMessage(self) -> str:
         with self.lock:
+            if hasattr(self.node, "processSensors"):
+                self.node.processSensors()
+            if hasattr(self.node, "validate"):
+                self.node.validate()
             if hasattr(self.node, "generateMessage"):
                 return str(self.node.generateMessage() or "")
             if hasattr(self.node, "getMessage"):
