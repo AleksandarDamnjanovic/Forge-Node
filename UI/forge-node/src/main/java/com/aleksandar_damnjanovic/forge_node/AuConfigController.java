@@ -48,6 +48,16 @@ public class AuConfigController {
 	private Path localAuStartupLog;
 	private volatile String lastAuError = "";
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	@org.springframework.context.annotation.Lazy
+	private InstanceConfigController instanceConfigController;
+
+	private void mirrorToFullConfiguration() {
+		if (instanceConfigController != null) {
+			instanceConfigController.mirrorIfPreconfiguredAndPresent();
+		}
+	}
+
 	public AuConfigController(
 			@Value("${expose-au:false}") String exposeAuValue,
 			@Value("${server.port:10001}") int serverPort
@@ -555,7 +565,15 @@ public class AuConfigController {
 	}
 
 	@PostMapping(value = "/settings", produces = MediaType.APPLICATION_JSON_VALUE)
-	public synchronized ResponseEntity<Map<String, Object>> updateAuSettings(@RequestBody Map<String, Object> body) {
+	public ResponseEntity<Map<String, Object>> updateAuSettings(@RequestBody Map<String, Object> body) {
+		ResponseEntity<Map<String, Object>> resp = updateAuSettingsInternal(body);
+		if (resp.getStatusCode().is2xxSuccessful()) {
+			mirrorToFullConfiguration();
+		}
+		return resp;
+	}
+
+	private synchronized ResponseEntity<Map<String, Object>> updateAuSettingsInternal(Map<String, Object> body) {
 		if (body != null && body.containsKey("exposeAu")) {
 			this.exposeAu = Boolean.parseBoolean(String.valueOf(body.get("exposeAu")));
 			persistExposeAuProperty(this.exposeAu);
@@ -602,7 +620,15 @@ public class AuConfigController {
 	}
 
 	@PostMapping(value = "/config", produces = MediaType.APPLICATION_JSON_VALUE)
-	public synchronized ResponseEntity<Map<String, Object>> saveAuConfig(@RequestBody Map<String, Object> body) {
+	public ResponseEntity<Map<String, Object>> saveAuConfig(@RequestBody Map<String, Object> body) {
+		ResponseEntity<Map<String, Object>> resp = saveAuConfigInternal(body);
+		if (resp.getStatusCode().is2xxSuccessful()) {
+			mirrorToFullConfiguration();
+		}
+		return resp;
+	}
+
+	private synchronized ResponseEntity<Map<String, Object>> saveAuConfigInternal(Map<String, Object> body) {
 		Map<String, Object> saved = new LinkedHashMap<>();
 		String validationError = validateAndBuildAuConfig(body, saved);
 		if (validationError != null) {
@@ -716,7 +742,15 @@ public class AuConfigController {
 	}
 
 	@PostMapping(value = "/start", produces = MediaType.APPLICATION_JSON_VALUE)
-	public synchronized ResponseEntity<Map<String, Object>> startAu(@RequestBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<Map<String, Object>> startAu(@RequestBody(required = false) Map<String, Object> body) {
+		ResponseEntity<Map<String, Object>> resp = startAuInternal(body);
+		if (resp.getStatusCode().is2xxSuccessful()) {
+			mirrorToFullConfiguration();
+		}
+		return resp;
+	}
+
+	private synchronized ResponseEntity<Map<String, Object>> startAuInternal(Map<String, Object> body) {
 		if (!this.exposeAu) {
 			return ResponseEntity.status(403).body(Map.of(
 					"ok", false,
@@ -839,7 +873,15 @@ public class AuConfigController {
 	}
 
 	@PostMapping(value = "/stop", produces = MediaType.APPLICATION_JSON_VALUE)
-	public synchronized ResponseEntity<Map<String, Object>> stopAu() {
+	public ResponseEntity<Map<String, Object>> stopAu() {
+		ResponseEntity<Map<String, Object>> resp = stopAuInternal();
+		if (resp.getStatusCode().is2xxSuccessful()) {
+			mirrorToFullConfiguration();
+		}
+		return resp;
+	}
+
+	private synchronized ResponseEntity<Map<String, Object>> stopAuInternal() {
 		this.lastAuError = "";
 		if (localAuProcess != null && localAuProcess.isAlive()) {
 			localAuProcess.destroy();
@@ -968,6 +1010,6 @@ public class AuConfigController {
 	}
 
 	ResponseEntity<Map<String, Object>> startAuForStartup(int port) {
-		return startAu(Map.of("port", port));
+		return startAuInternal(Map.of("port", port));
 	}
 }

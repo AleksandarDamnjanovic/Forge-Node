@@ -31,6 +31,8 @@ public class InstanceConfigController {
 	private final AauConfigController aauConfigController;
 	private final AuConfigController auConfigController;
 	private final boolean runOnPreconfigured;
+	private final Object fullConfigWriteLock = new Object();
+	private volatile boolean startupInProgress = false;
 
 	public InstanceConfigController(
 			MqttBridgeController mqttBridgeController,
@@ -124,8 +126,22 @@ public class InstanceConfigController {
 		return ResponseEntity.ok(resp);
 	}
 
+	/**
+	 * Mirrors active runtime configuration into full-configuration.conf only when
+	 * FN_RUN_ON_PRECONFIGURED=true and full-configuration.conf already exists.
+	 */
+	public void mirrorIfPreconfiguredAndPresent() {
+		if (!runOnPreconfigured || startupInProgress) {
+			return;
+		}
+		if (!Files.isRegularFile(resolveFullConfigFile())) {
+			return;
+		}
+		saveFullConfiguration(null);
+	}
+
 	@PostMapping(value = "/full-config/save", produces = MediaType.APPLICATION_JSON_VALUE)
-	public synchronized ResponseEntity<Map<String, Object>> saveFullConfiguration(
+	public ResponseEntity<Map<String, Object>> saveFullConfiguration(
 			@RequestBody(required = false) Map<String, Object> body
 	) {
 		try {
@@ -149,101 +165,103 @@ public class InstanceConfigController {
 					? parseInt(String.valueOf(body.get("bridgePort")), mqttBridgeController.getActiveBridgePort(), 1000, 65535)
 					: mqttBridgeController.getActiveBridgePort();
 
-			String savedAt = Instant.now().toString();
-			String defaultScript = mqttBridgeController.getDefaultScriptName();
-			Map<String, String> theme = mqttBridgeController.getThemeConfigSnapshot();
-			Map<String, Object> monitorCfg = mqttBridgeController.getMonitorConfigSnapshot();
-			String monitorDefault = mqttBridgeController.getDefaultMonitorConfigName();
-			String localMqttDefault = mqttBridgeController.getDefaultLocalMqttConfigName();
-			Map<String, String> localMqttDetails = mqttBridgeController.getLocalMqttDetailsSnapshot();
-			String aauDefault = aauConfigController.getDefaultAauConfigName();
-			Map<String, Object> aauCfg = aauConfigController.getAauConfigSnapshot();
-			Map<String, Object> auCfg = auConfigController.getAuConfigSnapshot();
+			synchronized (fullConfigWriteLock) {
+				String savedAt = Instant.now().toString();
+				String defaultScript = mqttBridgeController.getDefaultScriptName();
+				Map<String, String> theme = mqttBridgeController.getThemeConfigSnapshot();
+				Map<String, Object> monitorCfg = mqttBridgeController.getMonitorConfigSnapshot();
+				String monitorDefault = mqttBridgeController.getDefaultMonitorConfigName();
+				String localMqttDefault = mqttBridgeController.getDefaultLocalMqttConfigName();
+				Map<String, String> localMqttDetails = mqttBridgeController.getLocalMqttDetailsSnapshot();
+				String aauDefault = aauConfigController.getDefaultAauConfigName();
+				Map<String, Object> aauCfg = aauConfigController.getAauConfigSnapshot();
+				Map<String, Object> auCfg = auConfigController.getAuConfigSnapshot();
 
-			StringBuilder sb = new StringBuilder();
-			sb.append("# Forge Node — Full Instance Configuration\n");
-			sb.append("# Saved from Main Dashboard -> Save Present Forge Node Instance Configuration\n\n");
-			sb.append("saved_at=").append(savedAt).append("\n");
-			sb.append("default_script=").append(sanitizeSingleLine(defaultScript)).append("\n\n");
+				StringBuilder sb = new StringBuilder();
+				sb.append("# Forge Node — Full Instance Configuration\n");
+				sb.append("# Saved from Main Dashboard -> Save Present Forge Node Instance Configuration\n\n");
+				sb.append("saved_at=").append(savedAt).append("\n");
+				sb.append("default_script=").append(sanitizeSingleLine(defaultScript)).append("\n\n");
 
-			sb.append("# Appearance\n");
-			sb.append("theme.colorTheme=").append(sanitizeSingleLine(theme.get("colorTheme"))).append("\n");
-			sb.append("theme.uiStyle=").append(sanitizeSingleLine(theme.get("uiStyle"))).append("\n");
-			sb.append("theme.iconPack=").append(sanitizeSingleLine(theme.get("iconPack"))).append("\n\n");
+				sb.append("# Appearance\n");
+				sb.append("theme.colorTheme=").append(sanitizeSingleLine(theme.get("colorTheme"))).append("\n");
+				sb.append("theme.uiStyle=").append(sanitizeSingleLine(theme.get("uiStyle"))).append("\n");
+				sb.append("theme.iconPack=").append(sanitizeSingleLine(theme.get("iconPack"))).append("\n\n");
 
-			sb.append("# MQTT Monitor Settings\n");
-			sb.append("monitor.defaultConfig=").append(sanitizeSingleLine(monitorDefault)).append("\n");
-			sb.append("monitor.configured=").append(Boolean.TRUE.equals(monitorCfg.get("configured"))).append("\n");
-			sb.append("monitor.ip=").append(sanitizeSingleLine(monitorCfg.get("ip"))).append("\n");
-			sb.append("monitor.port=").append(sanitizeSingleLine(monitorCfg.get("port"))).append("\n");
-			sb.append("monitor.username=").append(sanitizeSingleLine(monitorCfg.get("username"))).append("\n");
-			sb.append("monitor.password=").append(sanitizeSingleLine(monitorCfg.get("password"))).append("\n");
-			sb.append("monitor.caCertPath=").append(sanitizeSingleLine(monitorCfg.get("ca_cert_path"))).append("\n");
-			sb.append("monitor.brokerCertPath=").append(sanitizeSingleLine(monitorCfg.get("broker_cert_path"))).append("\n");
-			sb.append("monitor.subscribeAdmin=").append(!Boolean.FALSE.equals(monitorCfg.get("subscribe_admin"))).append("\n\n");
+				sb.append("# MQTT Monitor Settings\n");
+				sb.append("monitor.defaultConfig=").append(sanitizeSingleLine(monitorDefault)).append("\n");
+				sb.append("monitor.configured=").append(Boolean.TRUE.equals(monitorCfg.get("configured"))).append("\n");
+				sb.append("monitor.ip=").append(sanitizeSingleLine(monitorCfg.get("ip"))).append("\n");
+				sb.append("monitor.port=").append(sanitizeSingleLine(monitorCfg.get("port"))).append("\n");
+				sb.append("monitor.username=").append(sanitizeSingleLine(monitorCfg.get("username"))).append("\n");
+				sb.append("monitor.password=").append(sanitizeSingleLine(monitorCfg.get("password"))).append("\n");
+				sb.append("monitor.caCertPath=").append(sanitizeSingleLine(monitorCfg.get("ca_cert_path"))).append("\n");
+				sb.append("monitor.brokerCertPath=").append(sanitizeSingleLine(monitorCfg.get("broker_cert_path"))).append("\n");
+				sb.append("monitor.subscribeAdmin=").append(!Boolean.FALSE.equals(monitorCfg.get("subscribe_admin"))).append("\n\n");
 
-			sb.append("# MQTT Server & Bridge Settings\n");
-			sb.append("mqtt.remoteMqtt=").append(mqttBridgeController.isRemoteMqtt()).append("\n");
-			sb.append("mqtt.exposeMqtt=").append(mqttBridgeController.isExposeMqtt()).append("\n");
-			sb.append("mqtt.localDefaultConfig=").append(sanitizeSingleLine(localMqttDefault)).append("\n");
-			sb.append("mqtt.localConfigExists=").append(mqttBridgeController.isLocalMqttConfigPresent()).append("\n");
-			sb.append("mqtt.localConfigApplied=").append(mqttBridgeController.isLocalMqttConfigApplied()).append("\n");
-			sb.append("mqtt.localServerRunning=").append(mqttBridgeController.isLocalMqttServerRunning()).append("\n");
-			sb.append("mqtt.local.address=").append(sanitizeSingleLine(localMqttDetails.get("address"))).append("\n");
-			sb.append("mqtt.local.port=").append(sanitizeSingleLine(localMqttDetails.get("port"))).append("\n");
-			sb.append("mqtt.local.users=").append(sanitizeSingleLine(localMqttDetails.get("users"))).append("\n");
-			sb.append("mqtt.local.caCert=").append(sanitizeSingleLine(localMqttDetails.get("ca.crt"))).append("\n");
-			sb.append("mqtt.local.brokerCert=").append(sanitizeSingleLine(localMqttDetails.get("broker.crt"))).append("\n");
-			sb.append("mqtt.local.brokerKey=").append(sanitizeSingleLine(localMqttDetails.get("broker.key"))).append("\n");
-			sb.append("bridge.running=").append(mqttBridgeController.isBridgeRunning()).append("\n");
-			sb.append("bridge.port=").append(bridgePort).append("\n\n");
+				sb.append("# MQTT Server & Bridge Settings\n");
+				sb.append("mqtt.remoteMqtt=").append(mqttBridgeController.isRemoteMqtt()).append("\n");
+				sb.append("mqtt.exposeMqtt=").append(mqttBridgeController.isExposeMqtt()).append("\n");
+				sb.append("mqtt.localDefaultConfig=").append(sanitizeSingleLine(localMqttDefault)).append("\n");
+				sb.append("mqtt.localConfigExists=").append(mqttBridgeController.isLocalMqttConfigPresent()).append("\n");
+				sb.append("mqtt.localConfigApplied=").append(mqttBridgeController.isLocalMqttConfigApplied()).append("\n");
+				sb.append("mqtt.localServerRunning=").append(mqttBridgeController.isLocalMqttServerRunning()).append("\n");
+				sb.append("mqtt.local.address=").append(sanitizeSingleLine(localMqttDetails.get("address"))).append("\n");
+				sb.append("mqtt.local.port=").append(sanitizeSingleLine(localMqttDetails.get("port"))).append("\n");
+				sb.append("mqtt.local.users=").append(sanitizeSingleLine(localMqttDetails.get("users"))).append("\n");
+				sb.append("mqtt.local.caCert=").append(sanitizeSingleLine(localMqttDetails.get("ca.crt"))).append("\n");
+				sb.append("mqtt.local.brokerCert=").append(sanitizeSingleLine(localMqttDetails.get("broker.crt"))).append("\n");
+				sb.append("mqtt.local.brokerKey=").append(sanitizeSingleLine(localMqttDetails.get("broker.key"))).append("\n");
+				sb.append("bridge.running=").append(mqttBridgeController.isBridgeRunning()).append("\n");
+				sb.append("bridge.port=").append(bridgePort).append("\n\n");
 
-			sb.append("# AAU Settings\n");
-			sb.append("aau.remoteAau=").append(aauConfigController.isRemoteAau()).append("\n");
-			sb.append("aau.localDefaultConfig=").append(sanitizeSingleLine(aauDefault)).append("\n");
-			sb.append("aau.localAauRunning=").append(aauConfigController.isLocalAauRunning()).append("\n");
-			sb.append("aau.config.scriptFile=").append(sanitizeSingleLine(aauCfg.get("scriptFile"))).append("\n");
-			sb.append("aau.config.backupScriptFile=").append(sanitizeSingleLine(aauCfg.get("backupScriptFile"))).append("\n");
-			sb.append("aau.config.logFile=").append(sanitizeSingleLine(aauCfg.get("logFile"))).append("\n");
-			sb.append("aau.config.certificate=").append(sanitizeSingleLine(aauCfg.get("certificate"))).append("\n");
-			sb.append("aau.config.serverKey=").append(sanitizeSingleLine(aauCfg.get("serverKey"))).append("\n");
-			sb.append("aau.config.serverCertificate=").append(sanitizeSingleLine(aauCfg.get("serverCertificate"))).append("\n");
-			sb.append("aau.config.address=").append(sanitizeSingleLine(aauCfg.get("address"))).append("\n");
-			sb.append("aau.config.port=").append(sanitizeSingleLine(aauCfg.get("port"))).append("\n");
-			sb.append("aau.config.user=").append(sanitizeSingleLine(aauCfg.get("user"))).append("\n");
-			sb.append("aau.config.password=").append(sanitizeSingleLine(aauCfg.get("password"))).append("\n\n");
+				sb.append("# AAU Settings\n");
+				sb.append("aau.remoteAau=").append(aauConfigController.isRemoteAau()).append("\n");
+				sb.append("aau.localDefaultConfig=").append(sanitizeSingleLine(aauDefault)).append("\n");
+				sb.append("aau.localAauRunning=").append(aauConfigController.isLocalAauRunning()).append("\n");
+				sb.append("aau.config.scriptFile=").append(sanitizeSingleLine(aauCfg.get("scriptFile"))).append("\n");
+				sb.append("aau.config.backupScriptFile=").append(sanitizeSingleLine(aauCfg.get("backupScriptFile"))).append("\n");
+				sb.append("aau.config.logFile=").append(sanitizeSingleLine(aauCfg.get("logFile"))).append("\n");
+				sb.append("aau.config.certificate=").append(sanitizeSingleLine(aauCfg.get("certificate"))).append("\n");
+				sb.append("aau.config.serverKey=").append(sanitizeSingleLine(aauCfg.get("serverKey"))).append("\n");
+				sb.append("aau.config.serverCertificate=").append(sanitizeSingleLine(aauCfg.get("serverCertificate"))).append("\n");
+				sb.append("aau.config.address=").append(sanitizeSingleLine(aauCfg.get("address"))).append("\n");
+				sb.append("aau.config.port=").append(sanitizeSingleLine(aauCfg.get("port"))).append("\n");
+				sb.append("aau.config.user=").append(sanitizeSingleLine(aauCfg.get("user"))).append("\n");
+				sb.append("aau.config.password=").append(sanitizeSingleLine(aauCfg.get("password"))).append("\n\n");
 
-			sb.append("# AU Settings\n");
-			sb.append("au.exposed=").append(auConfigController.isExposeAu()).append("\n");
-			sb.append("au.port=").append(auConfigController.getAuPort()).append("\n");
-			sb.append("au.running=").append(auConfigController.isLocalAuRunning()).append("\n");
-			sb.append("au.configured=").append(auConfigController.isAuConfigReady()).append("\n");
-			sb.append("au.config.ca=").append(sanitizeSingleLine(auCfg.get("ca"))).append("\n");
-			sb.append("au.config.serverKey=").append(sanitizeSingleLine(auCfg.get("serverKey"))).append("\n");
-			sb.append("au.config.serverCertificate=").append(sanitizeSingleLine(auCfg.get("serverCertificate"))).append("\n");
-			sb.append("au.config.address=").append(sanitizeSingleLine(auCfg.get("address"))).append("\n");
-			sb.append("au.config.port=").append(sanitizeSingleLine(auCfg.get("port"))).append("\n");
-			sb.append("au.config.user=").append(sanitizeSingleLine(auCfg.get("user"))).append("\n");
-			sb.append("au.config.password=").append(sanitizeSingleLine(auCfg.get("password"))).append("\n\n");
+				sb.append("# AU Settings\n");
+				sb.append("au.exposed=").append(auConfigController.isExposeAu()).append("\n");
+				sb.append("au.port=").append(auConfigController.getAuPort()).append("\n");
+				sb.append("au.running=").append(auConfigController.isLocalAuRunning()).append("\n");
+				sb.append("au.configured=").append(auConfigController.isAuConfigReady()).append("\n");
+				sb.append("au.config.ca=").append(sanitizeSingleLine(auCfg.get("ca"))).append("\n");
+				sb.append("au.config.serverKey=").append(sanitizeSingleLine(auCfg.get("serverKey"))).append("\n");
+				sb.append("au.config.serverCertificate=").append(sanitizeSingleLine(auCfg.get("serverCertificate"))).append("\n");
+				sb.append("au.config.address=").append(sanitizeSingleLine(auCfg.get("address"))).append("\n");
+				sb.append("au.config.port=").append(sanitizeSingleLine(auCfg.get("port"))).append("\n");
+				sb.append("au.config.user=").append(sanitizeSingleLine(auCfg.get("user"))).append("\n");
+				sb.append("au.config.password=").append(sanitizeSingleLine(auCfg.get("password"))).append("\n\n");
 
-			sb.append("# General\n");
-			sb.append("general.runOnPreconfigured=").append(runOnPreconfigured).append("\n");
+				sb.append("# General\n");
+				sb.append("general.runOnPreconfigured=").append(runOnPreconfigured).append("\n");
 
-			Path targetDir = mqttBridgeController.resolveFullConfigDir();
-			Files.createDirectories(targetDir);
-			Files.writeString(resolveFullConfigFile(), sb.toString(), StandardCharsets.UTF_8);
+				Path targetDir = mqttBridgeController.resolveFullConfigDir();
+				Files.createDirectories(targetDir);
+				Files.writeString(resolveFullConfigFile(), sb.toString(), StandardCharsets.UTF_8);
 
-			Map<String, Object> resp = new LinkedHashMap<>();
-			resp.put("ok", true);
-			resp.put("path", FULL_CONFIG_REL_PATH);
-			resp.put("savedAt", savedAt);
-			resp.put("defaultScript", defaultScript);
-			resp.put("remoteMqtt", mqttBridgeController.isRemoteMqtt());
-			resp.put("remoteAau", aauConfigController.isRemoteAau());
-			resp.put("bridgePort", bridgePort);
-			resp.put("auExposed", auConfigController.isExposeAu());
-			resp.put("auPort", auConfigController.getAuPort());
-			return ResponseEntity.ok(resp);
+				Map<String, Object> resp = new LinkedHashMap<>();
+				resp.put("ok", true);
+				resp.put("path", FULL_CONFIG_REL_PATH);
+				resp.put("savedAt", savedAt);
+				resp.put("defaultScript", defaultScript);
+				resp.put("remoteMqtt", mqttBridgeController.isRemoteMqtt());
+				resp.put("remoteAau", aauConfigController.isRemoteAau());
+				resp.put("bridgePort", bridgePort);
+				resp.put("auExposed", auConfigController.isExposeAu());
+				resp.put("auPort", auConfigController.getAuPort());
+				return ResponseEntity.ok(resp);
+			}
 		} catch (Exception e) {
 			return ResponseEntity.status(500).body(Map.of(
 					"ok", false,
@@ -254,6 +272,15 @@ public class InstanceConfigController {
 
 	@EventListener(ApplicationReadyEvent.class)
 	public void onApplicationReady() {
+		startupInProgress = true;
+		try {
+			onApplicationReadyInternal();
+		} finally {
+			startupInProgress = false;
+		}
+	}
+
+	private void onApplicationReadyInternal() {
 		Map<String, String> saved = readFullConfigFile();
 		boolean hasFullConfig = !saved.isEmpty();
 

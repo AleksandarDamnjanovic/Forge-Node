@@ -48,6 +48,16 @@ public class FileTransferController {
     @org.springframework.context.annotation.Lazy
     private AauConfigController aauConfigController;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private InstanceConfigController instanceConfigController;
+
+    private void mirrorToFullConfiguration() {
+        if (instanceConfigController != null) {
+            instanceConfigController.mirrorIfPreconfiguredAndPresent();
+        }
+    }
+
     private static final Set<String> ALLOWED_CERT_EXTENSIONS = Set.of(
             ".crt", ".key", ".pem", ".cer", ".ca", ".csr"
     );
@@ -235,7 +245,11 @@ public class FileTransferController {
     @PostMapping("/scripts/upload")
     public ResponseEntity<Map<String, Object>> uploadScripts(@RequestParam("files") MultipartFile[] files)
             throws IOException {
-        return uploadFiles(getScriptsDir(), files, ALLOWED_SCRIPT_EXTENSIONS);
+        ResponseEntity<Map<String, Object>> resp = uploadFiles(getScriptsDir(), files, ALLOWED_SCRIPT_EXTENSIONS);
+        if (resp.getStatusCode().is2xxSuccessful()) {
+            mirrorToFullConfiguration();
+        }
+        return resp;
     }
 
     private static final Pattern FN_HEADER_PATTERN = Pattern.compile(
@@ -796,6 +810,7 @@ public class FileTransferController {
                 }
             }
 
+            mirrorToFullConfiguration();
             Map<String, Object> resp = new LinkedHashMap<>();
             resp.put("ok", true);
             resp.put("fileName", fileName);

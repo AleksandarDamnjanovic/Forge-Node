@@ -96,9 +96,23 @@ public class MqttBridgeController {
 		if (instanceConfigController == null) {
 			return;
 		}
+		instanceConfigController.mirrorIfPreconfiguredAndPresent();
+	}
+
+	private void mirrorToDefaultLocalMqttPresetIfPresent(String updatedConf) {
+		if (updatedConf == null || updatedConf.isBlank()) {
+			return;
+		}
 		try {
-			if (Files.exists(resolveFullConfigDir().resolve("full-configuration.conf"))) {
-				instanceConfigController.saveFullConfiguration(null);
+			String defaultLocalCfg = readDefaultLocalMqttConfigName();
+			if (!defaultLocalCfg.isEmpty()) {
+				Path defaultLocalPath = resolveLocalMqttConfigsDir().resolve(defaultLocalCfg);
+				if (Files.isRegularFile(defaultLocalPath)) {
+					String mirroredContent = updatedConf.contains("config_type=")
+							? updatedConf
+							: "# Forge Node Local MQTT Configuration\nconfig_type=local\n" + updatedConf;
+					Files.writeString(defaultLocalPath, mirroredContent, StandardCharsets.UTF_8);
+				}
 			}
 		} catch (Exception ignored) {
 		}
@@ -352,6 +366,7 @@ public class MqttBridgeController {
 
 			Files.deleteIfExists(logFile);
 			activeBridgePort = requestedPort;
+			mirrorToFullConfiguration();
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
 					"running", true,
@@ -370,6 +385,7 @@ public class MqttBridgeController {
 	@PostMapping(value = "/bridge/stop", produces = MediaType.APPLICATION_JSON_VALUE)
 	public synchronized ResponseEntity<Map<String, Object>> stopBridgeEndpoint() {
 		stopBridgeGently();
+		mirrorToFullConfiguration();
 		return ResponseEntity.ok(Map.of(
 				"ok", true,
 				"running", isBridgeListening(),
@@ -478,6 +494,7 @@ public class MqttBridgeController {
 				localRestarted = aauConfigController.restartLocalAauIfRunning();
 				localRunning = aauConfigController.isLocalAauRunning();
 			}
+			mirrorToFullConfiguration();
 			Map<String, Object> resp = new LinkedHashMap<>();
 			resp.put("ok", true);
 			resp.put("defaultScript", fileName);
@@ -1003,6 +1020,7 @@ public class MqttBridgeController {
 					+ "uiStyle=" + uiStyle + "\n"
 					+ "iconPack=" + iconPack + "\n";
 			Files.writeString(themesDir.resolve("theme-config.conf"), content, StandardCharsets.UTF_8);
+			mirrorToFullConfiguration();
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
 					"theme", colorTheme,
@@ -1213,6 +1231,7 @@ public class MqttBridgeController {
 			}
 
 			this.remoteMqtt = false;
+			mirrorToDefaultLocalMqttPresetIfPresent(confContent);
 			persistRemoteMqttToMqttConf(false);
 
 			Map<String, Object> resp = new LinkedHashMap<>();
@@ -1422,7 +1441,11 @@ public class MqttBridgeController {
 			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Uploaded file is empty"));
 		}
 		try {
-			return applyRemoteConfigFromContent(new String(file.getBytes(), StandardCharsets.UTF_8));
+			ResponseEntity<Map<String, Object>> result = applyRemoteConfigFromContent(new String(file.getBytes(), StandardCharsets.UTF_8));
+			if (result.getStatusCode().is2xxSuccessful()) {
+				mirrorToFullConfiguration();
+			}
+			return result;
 		} catch (Exception e) {
 			return ResponseEntity.status(500).body(Map.of(
 					"ok", false,
@@ -1456,6 +1479,10 @@ public class MqttBridgeController {
 			ResponseEntity<Map<String, Object>> result = applyLocalConfigFromContent(new String(file.getBytes(), StandardCharsets.UTF_8));
 			if (result.getStatusCode().is2xxSuccessful()) {
 				this.remoteMqtt = false;
+				Object contentObj = result.getBody() != null ? result.getBody().get("content") : null;
+				if (contentObj != null) {
+					mirrorToDefaultLocalMqttPresetIfPresent(String.valueOf(contentObj));
+				}
 				persistRemoteMqttToMqttConf(false);
 			}
 			return result;
@@ -1593,6 +1620,9 @@ public class MqttBridgeController {
 			String relPath = "local".equals(type)
 					? "AAU/script/local-mqtt-server/" + fileName
 					: "AAU/script/" + fileName;
+			if (setAsDefault || ("local".equals(type) && fileName.equals(activeDefault))) {
+				mirrorToFullConfiguration();
+			}
 
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
@@ -1643,13 +1673,13 @@ public class MqttBridgeController {
 				return result;
 			}
 			if ("local".equals(type)) {
-				this.remoteMqtt = false;
-				persistRemoteMqttToMqttConf(false);
 				boolean setAsDefault = Boolean.parseBoolean(String.valueOf(body.getOrDefault("setAsDefault", false)));
 				if (setAsDefault) {
 					Files.createDirectories(sourceDir);
 					Files.writeString(sourceDir.resolve("default-configuration"), fileName, StandardCharsets.UTF_8);
 				}
+				this.remoteMqtt = false;
+				persistRemoteMqttToMqttConf(false);
 				String activeDefault = readDefaultLocalMqttConfigName();
 				Map<String, Object> resp = new LinkedHashMap<>(result.getBody());
 				resp.put("fileName", fileName);
@@ -1657,6 +1687,7 @@ public class MqttBridgeController {
 				resp.put("defaultConfig", activeDefault);
 				return ResponseEntity.ok(resp);
 			}
+			mirrorToFullConfiguration();
 			return result;
 		} catch (Exception e) {
 			return ResponseEntity.status(500).body(Map.of(
@@ -1760,6 +1791,7 @@ public class MqttBridgeController {
 			if (setAsDefault) {
 				Files.writeString(dir.resolve("default-configuration"), fileName, StandardCharsets.UTF_8);
 				writeMqttConfFile(resolveMonitorDir().resolve("mqtt.conf"), cfg);
+				mirrorToFullConfiguration();
 			}
 
 			String activeDefault = readDefaultMonitorConfigName();
@@ -1809,6 +1841,7 @@ public class MqttBridgeController {
 				Files.writeString(dir.resolve("default-configuration"), fileName, StandardCharsets.UTF_8);
 			}
 			String activeDefault = readDefaultMonitorConfigName();
+			mirrorToFullConfiguration();
 			Map<String, Object> resp = new LinkedHashMap<>();
 			resp.put("ok", true);
 			resp.put("fileName", fileName);
@@ -2093,14 +2126,7 @@ public class MqttBridgeController {
 			Files.writeString(localConfPath, updatedConf, StandardCharsets.UTF_8);
 
 			// Mirror to default local MQTT config in AAU/script/local-mqtt-server/ if configured
-			String defaultLocalCfg = readDefaultLocalMqttConfigName();
-			if (!defaultLocalCfg.isEmpty()) {
-				Path defaultLocalPath = resolveLocalMqttConfigsDir().resolve(defaultLocalCfg);
-				if (Files.isRegularFile(defaultLocalPath)) {
-					String mirroredContent = "# Forge Node Local MQTT Configuration\nconfig_type=local\n" + updatedConf;
-					Files.writeString(defaultLocalPath, mirroredContent, StandardCharsets.UTF_8);
-				}
-			}
+			mirrorToDefaultLocalMqttPresetIfPresent(updatedConf);
 
 			Path usersScript = resolveHelperScript("setupMosquitto_users.sh");
 			Files.deleteIfExists(usersScript);
@@ -2672,6 +2698,7 @@ public class MqttBridgeController {
 			cfg.put("subscribe_admin", subscribeAdmin);
 
 			writeMqttConfFile(confPath, cfg);
+			mirrorToFullConfiguration();
 
 			Map<String, Object> resp = new LinkedHashMap<>();
 			resp.put("ok", true);

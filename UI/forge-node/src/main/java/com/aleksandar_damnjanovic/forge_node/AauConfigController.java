@@ -43,7 +43,34 @@ public class AauConfigController {
 	@org.springframework.context.annotation.Lazy
 	private FileTransferController fileTransferController;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	@org.springframework.context.annotation.Lazy
+	private InstanceConfigController instanceConfigController;
+
 	public AauConfigController() {
+	}
+
+	private void mirrorToFullConfiguration() {
+		if (instanceConfigController != null) {
+			instanceConfigController.mirrorIfPreconfiguredAndPresent();
+		}
+	}
+
+	private void mirrorToDefaultAauPresetIfPresent(String confContent) {
+		if (confContent == null || confContent.isBlank()) {
+			return;
+		}
+		try {
+			String defaultName = sanitizeAauConfFileName(readDefaultAauConfigName());
+			if (defaultName != null) {
+				Path dir = resolveLocalAauConfigsDir();
+				Path target = dir.resolve(defaultName).normalize();
+				if (target.startsWith(dir.normalize()) && Files.isRegularFile(target)) {
+					Files.writeString(target, confContent, StandardCharsets.UTF_8);
+				}
+			}
+		} catch (Exception ignored) {
+		}
 	}
 
 	private Path resolveProjectRoot() {
@@ -233,7 +260,15 @@ public class AauConfigController {
 	}
 
 	@PostMapping(value = "/settings", produces = MediaType.APPLICATION_JSON_VALUE)
-	public synchronized ResponseEntity<Map<String, Object>> updateAauSettings(@RequestBody Map<String, Object> body) {
+	public ResponseEntity<Map<String, Object>> updateAauSettings(@RequestBody Map<String, Object> body) {
+		ResponseEntity<Map<String, Object>> resp = updateAauSettingsInternal(body);
+		if (resp.getStatusCode().is2xxSuccessful()) {
+			mirrorToFullConfiguration();
+		}
+		return resp;
+	}
+
+	private synchronized ResponseEntity<Map<String, Object>> updateAauSettingsInternal(Map<String, Object> body) {
 		if (body != null && body.containsKey("remoteAau")) {
 			this.remoteAau = Boolean.parseBoolean(String.valueOf(body.get("remoteAau")));
 			persistRemoteAauToConfig(this.remoteAau);
@@ -279,7 +314,15 @@ public class AauConfigController {
 	}
 
 	@PostMapping(value = "/start", produces = MediaType.APPLICATION_JSON_VALUE)
-	public synchronized ResponseEntity<Map<String, Object>> startLocalAau() {
+	public ResponseEntity<Map<String, Object>> startLocalAau() {
+		ResponseEntity<Map<String, Object>> resp = startLocalAauInternal();
+		if (resp.getStatusCode().is2xxSuccessful()) {
+			mirrorToFullConfiguration();
+		}
+		return resp;
+	}
+
+	private synchronized ResponseEntity<Map<String, Object>> startLocalAauInternal() {
 		if (isLocalAauRunning()) {
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
@@ -353,7 +396,15 @@ public class AauConfigController {
 	}
 
 	@PostMapping(value = "/stop", produces = MediaType.APPLICATION_JSON_VALUE)
-	public synchronized ResponseEntity<Map<String, Object>> stopLocalAau() {
+	public ResponseEntity<Map<String, Object>> stopLocalAau() {
+		ResponseEntity<Map<String, Object>> resp = stopLocalAauInternal();
+		if (resp.getStatusCode().is2xxSuccessful()) {
+			mirrorToFullConfiguration();
+		}
+		return resp;
+	}
+
+	private synchronized ResponseEntity<Map<String, Object>> stopLocalAauInternal() {
 		this.lastAauError = "";
 		if (localAauProcess != null && localAauProcess.isAlive()) {
 			localAauProcess.destroy();
@@ -385,8 +436,8 @@ public class AauConfigController {
 	}
 
 	synchronized ResponseEntity<Map<String, Object>> restartLocalAauInternal() {
-		stopLocalAau();
-		return startLocalAau();
+		stopLocalAauInternal();
+		return startLocalAauInternal();
 	}
 
 	boolean isOperationalScriptName(String rawFileName) {
@@ -423,8 +474,16 @@ public class AauConfigController {
 	}
 
 	@PostMapping(value = "/restart", produces = MediaType.APPLICATION_JSON_VALUE)
-	public synchronized ResponseEntity<Map<String, Object>> restartAau(
+	public ResponseEntity<Map<String, Object>> restartAau(
 			@RequestBody(required = false) Map<String, Object> body) {
+		ResponseEntity<Map<String, Object>> resp = restartAauInternal(body);
+		if (resp.getStatusCode().is2xxSuccessful()) {
+			mirrorToFullConfiguration();
+		}
+		return resp;
+	}
+
+	private synchronized ResponseEntity<Map<String, Object>> restartAauInternal(Map<String, Object> body) {
 		if (!remoteAau) {
 			ResponseEntity<Map<String, Object>> startResp = restartLocalAauInternal();
 			Map<String, Object> payload = new LinkedHashMap<>();
@@ -557,6 +616,7 @@ public class AauConfigController {
 			));
 		}
 		Map<String, Object> cfg = syncConfigFromLocalMqttInternal(true);
+		mirrorToFullConfiguration();
 		return ResponseEntity.ok(Map.of(
 				"ok", true,
 				"path", "AAU/configuration.conf",
@@ -626,8 +686,10 @@ public class AauConfigController {
 			}
 
 			if (writeToDisk) {
+				String formatted = formatConfigurationConf(cfg);
 				Files.createDirectories(confPath.getParent());
-				Files.writeString(confPath, formatConfigurationConf(cfg), StandardCharsets.UTF_8);
+				Files.writeString(confPath, formatted, StandardCharsets.UTF_8);
+				mirrorToDefaultAauPresetIfPresent(formatted);
 			}
 		} catch (Exception ignored) {
 		}
@@ -813,8 +875,11 @@ public class AauConfigController {
 
 		try {
 			Path confPath = resolveConfigPath();
+			String formatted = formatConfigurationConf(saved);
 			Files.createDirectories(confPath.getParent());
-			Files.writeString(confPath, formatConfigurationConf(saved), StandardCharsets.UTF_8);
+			Files.writeString(confPath, formatted, StandardCharsets.UTF_8);
+			mirrorToDefaultAauPresetIfPresent(formatted);
+			mirrorToFullConfiguration();
 
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
@@ -855,7 +920,15 @@ public class AauConfigController {
 	}
 
 	@PostMapping(value = "/configs/save", produces = MediaType.APPLICATION_JSON_VALUE)
-	public synchronized ResponseEntity<Map<String, Object>> saveNamedAauConfig(@RequestBody Map<String, Object> body) {
+	public ResponseEntity<Map<String, Object>> saveNamedAauConfig(@RequestBody Map<String, Object> body) {
+		ResponseEntity<Map<String, Object>> resp = saveNamedAauConfigInternal(body);
+		if (resp.getStatusCode().is2xxSuccessful() && resp.getBody() != null && Boolean.TRUE.equals(resp.getBody().get("isDefault"))) {
+			mirrorToFullConfiguration();
+		}
+		return resp;
+	}
+
+	private synchronized ResponseEntity<Map<String, Object>> saveNamedAauConfigInternal(Map<String, Object> body) {
 		if (body == null) {
 			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing request body"));
 		}
@@ -906,7 +979,15 @@ public class AauConfigController {
 	}
 
 	@PostMapping(value = "/configs/load", produces = MediaType.APPLICATION_JSON_VALUE)
-	public synchronized ResponseEntity<Map<String, Object>> loadNamedAauConfig(@RequestBody Map<String, Object> body) {
+	public ResponseEntity<Map<String, Object>> loadNamedAauConfig(@RequestBody Map<String, Object> body) {
+		ResponseEntity<Map<String, Object>> resp = loadNamedAauConfigInternal(body);
+		if (resp.getStatusCode().is2xxSuccessful()) {
+			mirrorToFullConfiguration();
+		}
+		return resp;
+	}
+
+	private synchronized ResponseEntity<Map<String, Object>> loadNamedAauConfigInternal(Map<String, Object> body) {
 		if (body == null) {
 			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing request body"));
 		}
@@ -1113,6 +1194,6 @@ public class AauConfigController {
 	}
 
 	ResponseEntity<Map<String, Object>> startLocalAauForStartup() {
-		return startLocalAau();
+		return startLocalAauInternal();
 	}
 }
