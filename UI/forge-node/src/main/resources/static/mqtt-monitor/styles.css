@@ -199,7 +199,7 @@ body {
 
 .btn-secondary:hover {
   border-color: var(--text-muted);
-  background-color: #292e36;
+  background-color: var(--bg-hover);
 }
 
 .btn-danger {
@@ -307,7 +307,7 @@ body {
 
 .stream-toggle-pill:hover {
   border-color: var(--primary);
-  background-color: #292e36;
+  background-color: var(--bg-hover);
 }
 
 .stream-toggle-pill input[type="checkbox"] {
@@ -348,9 +348,9 @@ body {
   text-align: left;
   font-family: var(--font-sans);
   color: var(--text-main);
-  background: linear-gradient(165deg, #1f2631 0%, #161b22 100%);
+  background: var(--bg-card);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--fn-radius-md, 14px);
   padding: 18px;
   cursor: pointer;
   display: flex;
@@ -358,15 +358,14 @@ body {
   justify-content: space-between;
   gap: 14px;
   min-height: 185px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
-  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+  box-shadow: var(--fn-shadow-subcard, var(--fn-shadow-card, 0 4px 14px rgba(0, 0, 0, 0.12)));
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
 }
 
 .node-dashboard-btn:hover {
   transform: translateY(-2px);
   border-color: var(--primary);
-  background: linear-gradient(165deg, #252e3d 0%, #19202a 100%);
-  box-shadow: 0 8px 22px rgba(47, 129, 247, 0.18);
+  box-shadow: var(--fn-shadow-card, 0 8px 22px rgba(47, 129, 247, 0.18));
 }
 
 .node-dashboard-btn:active {
@@ -394,14 +393,14 @@ body {
 }
 
 .node-btn-idx {
-  background: rgba(47, 129, 247, 0.18);
-  border: 1px solid rgba(47, 129, 247, 0.45);
-  color: #79c0ff;
+  background: rgba(47, 129, 247, 0.12);
+  border: 1px solid rgba(47, 129, 247, 0.30);
+  color: var(--primary);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: var(--fn-radius-pill, 999px);
 }
 
 .node-btn-name {
@@ -424,9 +423,9 @@ body {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
-  background: rgba(13, 17, 23, 0.65);
-  border: 1px solid rgba(48, 54, 61, 0.75);
-  border-radius: 8px;
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: var(--fn-radius-sm, 8px);
   padding: 10px;
 }
 
@@ -480,7 +479,7 @@ body {
   justify-content: space-between;
   gap: 8px;
   padding-top: 8px;
-  border-top: 1px solid rgba(48, 54, 61, 0.6);
+  border-top: 1px dashed var(--border-strong, var(--border));
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-muted);
@@ -685,9 +684,9 @@ body {
   font-size: 11px;
   padding: 1px 7px;
   border-radius: 4px;
-  background: rgba(47, 129, 247, 0.14);
-  border: 1px solid rgba(47, 129, 247, 0.32);
-  color: #79c0ff;
+  background: rgba(47, 129, 247, 0.12);
+  border: 1px solid rgba(47, 129, 247, 0.30);
+  color: var(--primary);
 }
 
 .msg-count-pill {
@@ -739,7 +738,7 @@ body {
   border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  background-color: #11151c;
+  background-color: var(--bg-app);
 }
 
 .topology-header {
@@ -870,7 +869,7 @@ body {
 
 .items-table td {
   padding: 9px 8px;
-  border-bottom: 1px solid rgba(48, 54, 61, 0.5);
+  border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
 
@@ -1014,7 +1013,7 @@ body {
 .stream-filter-bar {
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
-  background: rgba(0, 0, 0, 0.15);
+  background: var(--bg-panel);
 }
 
 .mqtt-stream-list {
@@ -1024,7 +1023,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  background: #090d13;
+  background: var(--bg-app);
 }
 
 .stream-msg {
@@ -1061,7 +1060,7 @@ body {
   background: var(--bg-app);
   padding: 5px 8px;
   border-radius: 4px;
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
   word-break: break-all;
 }
 

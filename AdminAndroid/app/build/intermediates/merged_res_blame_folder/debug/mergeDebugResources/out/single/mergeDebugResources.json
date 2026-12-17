@@ -1,42 +1,358 @@
 [
     {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_youtube.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_youtube.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_streamer_on.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_streamer_on.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_config_none.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_config_none.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_mqtt_monitor.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_mqtt_monitor.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_add_node.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_add_node.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_clock.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_clock.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_send.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_send.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_snow.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_snow.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_signal.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_signal.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_sensor_preset.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_sensor_preset.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_map.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_map.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_api_bridge.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_api_bridge.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_play.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_play.xml"
+    },
+    {
         "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_delete.xml.flat",
         "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_delete.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_switch.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_switch.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_pause.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_pause.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_desktop.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_desktop.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_light.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_light.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_ok.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_ok.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_server.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_server.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_forge_node.png.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_forge_node.png"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_assistant.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_assistant.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_open_studio.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_open_studio.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_variable.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_variable.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_bridge_stopped.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_bridge_stopped.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_script_studio.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_script_studio.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_sensor.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_sensor.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_mqtt_conn.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_mqtt_conn.xml"
     },
     {
         "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_volume_up.xml.flat",
         "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_volume_up.xml"
     },
     {
-        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_tab_ai.xml.flat",
-        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_tab_ai.xml"
-    },
-    {
-        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_stop.xml.flat",
-        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_stop.xml"
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_save.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_save.xml"
     },
     {
         "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_volume_off.xml.flat",
         "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_volume_off.xml"
     },
     {
-        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_send.xml.flat",
-        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_send.xml"
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_stop.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_stop.xml"
     },
     {
-        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_settings.xml.flat",
-        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_settings.xml"
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_serial.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_serial.xml"
     },
     {
-        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_mic.xml.flat",
-        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_mic.xml"
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_bolt.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_bolt.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_camera.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_camera.xml"
     },
     {
         "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_tab_admin.xml.flat",
         "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_tab_admin.xml"
     },
     {
-        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_forge_node.png.flat",
-        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_forge_node.png"
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_copy.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_copy.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_minus.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_minus.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_tab_ai.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_tab_ai.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_lock.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_lock.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_solar.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_solar.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_send.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_send.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_counter.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_counter.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_backup.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_backup.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_battery.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_battery.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_github.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_github.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_shield.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_shield.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_moon.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_moon.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_streamer_off.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_streamer_off.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_file.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_file.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_logs.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_logs.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_certificates.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_certificates.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_restore.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_restore.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_search.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_search.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_template.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_template.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_upload.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_upload.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_robot.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_robot.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_folder_open.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_folder_open.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_harddisk.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_harddisk.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_notes.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_notes.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_back.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_back.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_volume_on.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_volume_on.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_volume_off.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_volume_off.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_star.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_star.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_timer.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_timer.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_cloud.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_cloud.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_new_file.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_new_file.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_refresh.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_refresh.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_condition.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_condition.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_forge_node.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_forge_node.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_wifi.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_wifi.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_setup_guide.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_setup_guide.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_array_var.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_array_var.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_settings.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_settings.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_streamer_disconnected.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_streamer_disconnected.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_download.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_download.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_warning.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_warning.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_mic.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_mic.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_home.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_home.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_stop.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_stop.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_file_manager.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_file_manager.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_disconnect.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_disconnect.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_aau_cpu.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_aau_cpu.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_trash.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_trash.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_plus.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_plus.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_mic.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_mic.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_logout.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_logout.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_list.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_list.xml"
+    },
+    {
+        "merged": "com.aleksandar_damnjanovic.forge_node.app-debug-23:/drawable_ic_papirus_cpu.xml.flat",
+        "source": "com.aleksandar_damnjanovic.forge_node.app-main-25:/drawable/ic_papirus_cpu.xml"
     }
 ]

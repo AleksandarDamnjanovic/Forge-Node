@@ -52,3 +52,6 @@ Optional companion containers:
 
 ## DISCLAIMER
 The motto “no restraints, no limitations” reflects the design philosophy of Forge Node — specifically, that the system is built not to harvest user data and not to impose artificial restrictions on feature access. It is not a guarantee of unrestricted functionality, reliability, or fitness for any particular purpose. Use of this software is at your own risk.
+
+## Third-Party Assets
+- **Papirus Icon Theme** ([PapirusDevelopmentTeam/papirus-icon-theme](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme)) — Bundled offline SVG icons in `UI/forge-node/src/main/resources/static/icons/papirus/` are licensed under the **GNU General Public License v3.0** (see [`UI/forge-node/src/main/resources/static/icons/papirus/LICENSE`](./UI/forge-node/src/main/resources/static/icons/papirus/LICENSE) and [`LICENSES.txt`](./UI/forge-node/src/main/resources/static/icons/LICENSES.txt)).

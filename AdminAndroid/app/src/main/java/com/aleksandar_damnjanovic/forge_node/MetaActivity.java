@@ -5,9 +5,12 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+
+import androidx.appcompat.widget.TooltipCompat;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -23,12 +26,12 @@ public class MetaActivity extends BaseForgeActivity {
 
     private ScrollView scrollView;
     private LinearLayout contentList;
-    private TextView btnRefresh;
+    private ImageView btnRefresh;
     private String lastMetaSignature = "";
     private String lastLogText = "";
     private boolean autoScrollLogs = true;
     private android.webkit.WebView logWebView;
-    private TextView btnToggleLogAutoScroll;
+    private ImageView btnToggleLogAutoScroll;
     private final android.os.Handler metaPollHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable metaPollRunnable = new Runnable() {
         @Override
@@ -40,7 +43,7 @@ public class MetaActivity extends BaseForgeActivity {
 
     @Override
     protected String getScreenTitle() {
-        return "🔐 Meta & Diagnostics";
+        return "Meta & Diagnostics";
     }
 
     @Override
@@ -71,20 +74,27 @@ public class MetaActivity extends BaseForgeActivity {
         actionRow.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         actionRow.setPadding((int) (12 * d), (int) (8 * d), (int) (12 * d), (int) (8 * d));
 
+        LinearLayout roBadge = new LinearLayout(this);
+        roBadge.setOrientation(LinearLayout.HORIZONTAL);
+        roBadge.setGravity(Gravity.CENTER_VERTICAL);
+        roBadge.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ImageView roIcon = new ImageView(this);
+        roIcon.setImageResource(R.drawable.ic_papirus_lock);
+        LinearLayout.LayoutParams roiLp = new LinearLayout.LayoutParams((int) (18 * d), (int) (18 * d));
+        roiLp.rightMargin = (int) (6 * d);
+        roIcon.setLayoutParams(roiLp);
+        roBadge.addView(roIcon);
+
         TextView tvReadOnlyBadge = new TextView(this);
-        tvReadOnlyBadge.setText("🔒 Read-Only View");
+        tvReadOnlyBadge.setText("Read-Only View");
         tvReadOnlyBadge.setTextSize(11.5f);
         tvReadOnlyBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        tvReadOnlyBadge.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         tvReadOnlyBadge.setTag("readonly_badge");
-        actionRow.addView(tvReadOnlyBadge);
+        roBadge.addView(tvReadOnlyBadge);
+        actionRow.addView(roBadge);
 
-        btnRefresh = new TextView(this);
-        btnRefresh.setText("🔄 Refresh Meta");
-        btnRefresh.setTextSize(11.5f);
-        btnRefresh.setTypeface(Typeface.DEFAULT_BOLD);
-        btnRefresh.setPadding((int) (12 * d), (int) (6 * d), (int) (12 * d), (int) (6 * d));
+        btnRefresh = ThemeEngine.makePapirusIconView(this, R.drawable.ic_papirus_refresh, "Refresh Meta", 36, 7);
         btnRefresh.setOnClickListener(v -> loadAllMetaAsync(false));
         actionRow.addView(btnRefresh);
 
@@ -124,7 +134,6 @@ public class MetaActivity extends BaseForgeActivity {
         scrollView.setBackgroundColor(p.bgApp);
         if (btnRefresh != null) {
             ThemeEngine.styleRoundedBox(btnRefresh, p.bgHover, p.border, btnRadius, 2);
-            btnRefresh.setTextColor(p.textMain);
         }
         View badge = getContentContainer().findViewWithTag("readonly_badge");
         if (badge instanceof TextView tv) {
@@ -136,8 +145,9 @@ public class MetaActivity extends BaseForgeActivity {
         final String baseUrl = session.getBaseUrl();
         final String token = session.getToken();
         if (!silentAutoRefresh && btnRefresh != null) {
-            btnRefresh.setText("Loading…");
             btnRefresh.setEnabled(false);
+            btnRefresh.setAlpha(0.55f);
+            TooltipCompat.setTooltipText(btnRefresh, "Refreshing…");
         }
 
         bgExecutor.submit(() -> {
@@ -173,8 +183,9 @@ public class MetaActivity extends BaseForgeActivity {
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (!silentAutoRefresh && btnRefresh != null) {
-                    btnRefresh.setText("🔄 Refresh Meta");
+                    btnRefresh.setAlpha(1f);
                     btnRefresh.setEnabled(true);
+                    TooltipCompat.setTooltipText(btnRefresh, "Refresh Meta");
                 }
                 if (!nonLogSignature.equals(lastMetaSignature) || contentList.getChildCount() == 0) {
                     lastMetaSignature = nonLogSignature;
@@ -232,13 +243,15 @@ public class MetaActivity extends BaseForgeActivity {
         if (btnToggleLogAutoScroll == null) return;
         float btnRadius = ThemeEngine.getCornerRadiusDp(uiStyle, true);
         if (autoScrollLogs) {
-            btnToggleLogAutoScroll.setText("⏸ Stop Auto-Scroll");
+            btnToggleLogAutoScroll.setImageResource(R.drawable.ic_papirus_pause);
+            TooltipCompat.setTooltipText(btnToggleLogAutoScroll, "Pause Auto-Scroll");
+            btnToggleLogAutoScroll.setContentDescription("Pause Auto-Scroll");
             ThemeEngine.styleRoundedBox(btnToggleLogAutoScroll, p.primary, p.primary, btnRadius, 0);
-            btnToggleLogAutoScroll.setTextColor(0xFFFFFFFF);
         } else {
-            btnToggleLogAutoScroll.setText("▶ Resume Auto-Scroll");
+            btnToggleLogAutoScroll.setImageResource(R.drawable.ic_papirus_play);
+            TooltipCompat.setTooltipText(btnToggleLogAutoScroll, "Resume Auto-Scroll");
+            btnToggleLogAutoScroll.setContentDescription("Resume Auto-Scroll");
             ThemeEngine.styleRoundedBox(btnToggleLogAutoScroll, p.bgHover, p.warning, btnRadius, 2);
-            btnToggleLogAutoScroll.setTextColor(p.warning);
         }
     }
 
@@ -257,7 +270,7 @@ public class MetaActivity extends BaseForgeActivity {
         float cardRadius = ThemeEngine.getCornerRadiusDp(uiStyle, false);
 
         // 1. MQTT Server Settings Card
-        LinearLayout mqttCard = makeCard("🔌 MQTT Server Settings", p, cardRadius);
+        LinearLayout mqttCard = makeCard(R.drawable.ic_papirus_mqtt_conn, "MQTT Server Settings", p, cardRadius, uiStyle);
         try {
             JSONObject mObj = new JSONObject(mqttRes.body);
             boolean remoteMqtt = mObj.optBoolean("remoteMqtt", true);
@@ -298,7 +311,7 @@ public class MetaActivity extends BaseForgeActivity {
         contentList.addView(mqttCard);
 
         // 2. TLS Certificates Metadata Card
-        LinearLayout certsCard = makeCard("🔐 TLS Certificates Metadata", p, cardRadius);
+        LinearLayout certsCard = makeCard(R.drawable.ic_papirus_certificates, "TLS Certificates Metadata", p, cardRadius, uiStyle);
         try {
             JSONObject cObj = new JSONObject(certsRes.body);
             JSONArray certsArr = cObj.optJSONArray("certificates");
@@ -340,7 +353,7 @@ public class MetaActivity extends BaseForgeActivity {
 
         // 3. AAU Status & Conditional Local AAU Logs Card
         if (isLocalAau) {
-            LinearLayout aauCard = makeCard("📜 Local AAU Configuration & Logs", p, cardRadius);
+            LinearLayout aauCard = makeCard(R.drawable.ic_papirus_logs, "Local AAU Configuration & Logs", p, cardRadius, uiStyle);
             addKeyValueRow(aauCard, "AAU Mode", "Local AAU (" + (localAauRunning ? "Running" : "Stopped") + ")", p);
             if (aauConfigRes != null && aauConfigRes.isOk()) {
                 try {
@@ -372,10 +385,7 @@ public class MetaActivity extends BaseForgeActivity {
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             logHeaderRow.addView(tvLogHeader);
 
-            btnToggleLogAutoScroll = new TextView(this);
-            btnToggleLogAutoScroll.setTextSize(11f);
-            btnToggleLogAutoScroll.setTypeface(Typeface.DEFAULT_BOLD);
-            btnToggleLogAutoScroll.setPadding((int) (10 * d), (int) (5 * d), (int) (10 * d), (int) (5 * d));
+            btnToggleLogAutoScroll = ThemeEngine.makePapirusIconView(this, R.drawable.ic_papirus_pause, "Pause Auto-Scroll", 32, 6);
             styleAutoScrollButton(p, uiStyle);
             btnToggleLogAutoScroll.setOnClickListener(v -> {
                 autoScrollLogs = !autoScrollLogs;
@@ -442,7 +452,7 @@ public class MetaActivity extends BaseForgeActivity {
         }
     }
 
-    private LinearLayout makeCard(String title, ThemeEngine.Palette p, float radiusDp) {
+    private LinearLayout makeCard(int iconRes, String title, ThemeEngine.Palette p, float radiusDp, String uiStyle) {
         float d = getResources().getDisplayMetrics().density;
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -452,14 +462,27 @@ public class MetaActivity extends BaseForgeActivity {
         lp.setMargins(0, 0, 0, (int) (14 * d));
         card.setLayoutParams(lp);
         ThemeEngine.styleRoundedBox(card, p.bgCard, p.border, radiusDp, 2);
+        ThemeEngine.styleCardElevation(card, uiStyle);
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.setPadding(0, 0, 0, (int) (10 * d));
+
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(iconRes);
+        LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams((int) (22 * d), (int) (22 * d));
+        ivLp.rightMargin = (int) (8 * d);
+        iv.setLayoutParams(ivLp);
+        titleRow.addView(iv);
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText(title);
         tvTitle.setTextSize(15f);
         tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
         tvTitle.setTextColor(p.textMain);
-        tvTitle.setPadding(0, 0, 0, (int) (10 * d));
-        card.addView(tvTitle);
+        titleRow.addView(tvTitle);
+        card.addView(titleRow);
 
         return card;
     }

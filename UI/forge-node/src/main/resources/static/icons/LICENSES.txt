@@ -31,3 +31,7 @@ Each icon pack is bundled strictly with the ~29 SVG icons used by Forge Node UI:
    Package: heroicons v2.2.0
    Source: https://github.com/tailwindlabs/heroicons
    License: MIT License
+
+7. Papirus Icons (Default) — Papirus Icon Theme
+   Source: https://github.com/PapirusDevelopmentTeam/papirus-icon-theme
+   License: GNU General Public License v3.0 (see icons/papirus/LICENSE)

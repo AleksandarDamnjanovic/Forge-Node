@@ -813,7 +813,10 @@ function updateBridgeUI() {
     btn.disabled = running || starting || !springHosted;
     btn.style.opacity = btn.disabled ? "0.5" : "1";
     btn.style.cursor = btn.disabled ? "not-allowed" : "pointer";
-    btn.textContent = starting ? "Starting…" : "▶ Start Bridge";
+    const bridgeBtnLabel = starting ? "Starting MQTT Bridge…" : "Start MQTT Bridge";
+    btn.innerHTML = `<span data-fn-icon="${starting ? "refresh" : "play"}">${starting ? "🔄" : "▶"}</span>`;
+    btn.setAttribute("data-tooltip", bridgeBtnLabel);
+    btn.setAttribute("aria-label", bridgeBtnLabel);
   });
 
   document.querySelectorAll(".bridge-port-label").forEach((lbl) => {
@@ -1018,8 +1021,15 @@ function loadScriptIntoState(scriptText, sourceLabel) {
   if (!state.topicStats["admin"]) {
     state.topicStats["admin"] = { count: 0, lastPayload: "—", lastTimestamp: "—" };
   }
+  const activeShortName = getScriptShortName();
   const activeBtnLbl = document.getElementById("activeScriptBtnLabel");
-  if (activeBtnLbl) activeBtnLbl.textContent = getScriptShortName();
+  if (activeBtnLbl) activeBtnLbl.textContent = activeShortName;
+  const btnReload = document.getElementById("btnReloadWorkingFn");
+  if (btnReload) {
+    const reloadTip = `Reload active script (${activeShortName}) from AAU/script/`;
+    btnReload.setAttribute("data-tooltip", reloadTip);
+    btnReload.setAttribute("aria-label", reloadTip);
+  }
   updateDefaultScriptButton();
 }
 
@@ -1031,9 +1041,15 @@ function updateDefaultScriptButton() {
   const isContainerScript = String(state.scriptSource || "").startsWith("AAU/script/");
   const isDefault = isContainerScript && state.defaultScript && state.defaultScript === activeName;
   lbl.textContent = isDefault ? "Default Script" : "Set Default";
-  btn.title = state.defaultScript
-    ? `Default script: ${state.defaultScript} (AAU/script/default-script.conf)`
-    : "Set the active container .fn script as default in AAU/script/default-script.conf";
+  btn.classList.toggle("btn-default-active", isDefault);
+  const tip = isDefault
+    ? `Default Script: ${state.defaultScript} (AAU/script/default-script.conf)`
+    : (state.defaultScript
+      ? `Set "${activeName}" as Default Script (current default: ${state.defaultScript})`
+      : "Set active container .fn script as default (AAU/script/default-script.conf)");
+  btn.setAttribute("data-tooltip", tip);
+  btn.setAttribute("aria-label", tip);
+  btn.removeAttribute("title");
 }
 
 async function applyLoadedScript(scriptText, sourceLabel) {
@@ -1704,15 +1720,19 @@ function renderAllTopicsOverview(ws, pulseTopic = null) {
           <span class="card-subtitle">User: <code>${escapeHtml(state.conn.username || "none")}</code> · CA: <code>${escapeHtml(caCertShort)}</code> · Broker Cert: <code>${escapeHtml(brokerCertShort)}</code></span>
         </div>
         <div style="display:flex;gap:8px;">
-          <button class="btn btn-sm btn-secondary" onclick="openConnectionModal()">⚙ Edit Broker Credentials (mqtt.conf)</button>
+          <button type="button" class="btn btn-sm btn-secondary btn-icon-action" onclick="openConnectionModal()" data-tooltip="Edit Broker Credentials (mqtt.conf)" aria-label="Edit Broker Credentials (mqtt.conf)"><span data-fn-icon="settings">⚙</span></button>
           ${
             state.conn.status === "connected" || state.conn.status === "connecting"
-              ? `<button class="btn btn-sm btn-danger" onclick="disconnectBroker()">Cancel / Disconnect</button>`
-              : `<button class="btn btn-sm btn-primary" onclick="connectToBroker(false)" ${
+              ? `<button type="button" class="btn btn-sm btn-danger btn-icon-action" onclick="disconnectBroker()" data-tooltip="Cancel / Disconnect Broker" aria-label="Cancel / Disconnect Broker"><span data-fn-icon="disconnect">⏹</span></button>`
+              : `<button type="button" class="btn btn-sm btn-primary btn-icon-action" onclick="connectToBroker(false)" data-tooltip="${
                   isSpringBootHosted() && !state.bridgeRunning
-                    ? 'disabled style="opacity:0.5;cursor:not-allowed;" title="Start the MQTT Bridge first"'
+                    ? "Start the MQTT Bridge first"
+                    : "Connect to MQTT Broker Now"
+                }" aria-label="Connect to MQTT Broker Now" ${
+                  isSpringBootHosted() && !state.bridgeRunning
+                    ? 'disabled style="opacity:0.5;cursor:not-allowed;"'
                     : ""
-                }>🔌 Connect Now</button>`
+                }><span data-fn-icon="plug">🔌</span></button>`
           }
         </div>
       </div>
@@ -1857,7 +1877,7 @@ function renderSingleNodeMonitor(ws, node, pulseTopic = null) {
       <div class="card">
         <div class="card-header">
           <div class="card-title-group">
-            <button class="btn btn-xs btn-secondary" onclick="selectAllTopicsView()">← All Nodes Dashboard</button>
+            <button type="button" class="btn btn-xs btn-secondary btn-icon-action" onclick="selectAllTopicsView()" data-tooltip="Back to All Nodes Dashboard" aria-label="Back to All Nodes Dashboard"><span data-fn-icon="back">←</span><span data-fn-icon="home">🏠</span></button>
             <span class="card-tag">Node #${escapeHtml(node.index)}</span>
             <span class="card-title">${escapeHtml(node.name)}</span>
             <span class="topic-pill">📡 Topic: ${escapeHtml(node.topic)}</span>
@@ -1867,8 +1887,8 @@ function renderSingleNodeMonitor(ws, node, pulseTopic = null) {
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span class="msg-count-pill ${st.count > 0 ? "has-msgs" : ""} ${isPulse ? "pulse-update" : ""}">${st.count} MQTT packets</span>
             <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">Updated: ${escapeHtml(st.lastTimestamp)}</span>
-            <button class="btn btn-xs btn-primary" onclick="pollDelegateNode(${node.index})" ${dVars.length === 0 ? "disabled" : ""}>
-              📡 Poll Delegate Readings Now (TL_)
+            <button type="button" class="btn btn-xs btn-primary btn-icon-action" onclick="pollDelegateNode(${node.index})" data-tooltip="Poll Delegate Readings Now (TL_)" aria-label="Poll Delegate Readings Now (TL_)" ${dVars.length === 0 ? "disabled" : ""}>
+              <span data-fn-icon="signal">📡</span>
             </button>
           </div>
         </div>
@@ -1937,8 +1957,8 @@ function renderSingleNodeMonitor(ws, node, pulseTopic = null) {
                         </div>
                         <div style="display:flex;gap:6px;align-items:center;">
                           <input type="text" class="input input-sm input-mono" id="delegateWriteInput_${node.index}_${wIdx}" value="${escapeHtml((window._delegateWriteDrafts || {})[`${node.index}_${wIdx}`] ?? "")}" oninput="window._delegateWriteDrafts = window._delegateWriteDrafts || {}; window._delegateWriteDrafts['${node.index}_${wIdx}'] = this.value;" placeholder="New ${escapeHtml(wv.declaredType || wv.type)} value" style="padding:3px 6px;font-size:11px;" />
-                          <button class="btn btn-xs btn-primary" onclick="sendDelegateWrite(${node.index}, ${wIdx})">
-                            Write
+                          <button type="button" class="btn btn-xs btn-primary btn-icon-action" onclick="sendDelegateWrite(${node.index}, ${wIdx})" data-tooltip="Write Delegate Variable (RI_)" aria-label="Write Delegate Variable (RI_)">
+                            <span data-fn-icon="send">⬆</span>
                           </button>
                         </div>
                       </div>
@@ -2003,7 +2023,7 @@ function renderSingleNodeMonitor(ws, node, pulseTopic = null) {
     <div class="card">
       <div class="card-header">
         <div class="card-title-group">
-          <button class="btn btn-xs btn-secondary" onclick="selectAllTopicsView()">← All Nodes Dashboard</button>
+          <button type="button" class="btn btn-xs btn-secondary btn-icon-action" onclick="selectAllTopicsView()" data-tooltip="Back to All Nodes Dashboard" aria-label="Back to All Nodes Dashboard"><span data-fn-icon="back">←</span><span data-fn-icon="home">🏠</span></button>
           <span class="card-tag">Node #${escapeHtml(node.index)}</span>
           <span class="card-title">${escapeHtml(node.name)}</span>
           <span class="topic-pill">📡 Topic: ${escapeHtml(node.topic)}</span>
@@ -2012,8 +2032,8 @@ function renderSingleNodeMonitor(ws, node, pulseTopic = null) {
         <div style="display:flex;align-items:center;gap:8px;">
           <span class="msg-count-pill ${st.count > 0 ? "has-msgs" : ""} ${isPulse ? "pulse-update" : ""}">${st.count} MQTT packets</span>
           <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">Updated: ${escapeHtml(st.lastTimestamp)}</span>
-          <button class="btn btn-xs btn-primary" onclick="requestNodeSensors(${node.index})">
-            🔄 Read Node Variables via Admin
+          <button type="button" class="btn btn-xs btn-primary btn-icon-action" onclick="requestNodeSensors(${node.index})" data-tooltip="Read Node Variables via Admin" aria-label="Read Node Variables via Admin">
+            <span data-fn-icon="refresh">🔄</span>
           </button>
         </div>
       </div>
@@ -2075,8 +2095,8 @@ function renderSingleNodeMonitor(ws, node, pulseTopic = null) {
                     </div>
                     <div style="display:flex;gap:6px;align-items:center;">
                       <input type="text" maxlength="10" class="input input-sm input-mono" id="sigInput_${node.index}_${sig.index}" value="${escapeHtml(sig.liveValue)}" placeholder="≤10 chars, no spaces" style="padding:3px 6px;font-size:11px;" />
-                      <button class="btn btn-xs btn-primary" onclick="sendNodeSignal(${node.index}, ${sig.index})">
-                        📡 Send Signal (Ci_)
+                      <button type="button" class="btn btn-xs btn-primary btn-icon-action" onclick="sendNodeSignal(${node.index}, ${sig.index})" data-tooltip="Send Signal (Ci_)" aria-label="Send Signal (Ci_)">
+                        <span data-fn-icon="signal">📡</span>
                       </button>
                     </div>
                   </div>
@@ -2132,21 +2152,21 @@ function renderSingleNodeMonitor(ws, node, pulseTopic = null) {
                             ? `<div style="display:flex;gap:6px;justify-content:space-between;align-items:center;flex-wrap:wrap;">
                                 <span style="font-size:10px;color:var(--text-dim);">→ admin: <code>${escapeHtml(adminCmd)}</code></span>
                                 <div style="display:flex;gap:4px;">
-                                  <button class="btn btn-xs btn-primary" onclick="toggleSwitchForce(${node.index}, '${escapeHtml(el.forceVar)}', '${escapeHtml(nextSwitchVal)}')">
-                                    Force ${nextSwitchVal === "1" ? "ON (1)" : "OFF (0)"}
+                                  <button type="button" class="btn btn-xs btn-primary btn-icon-action" onclick="toggleSwitchForce(${node.index}, '${escapeHtml(el.forceVar)}', '${escapeHtml(nextSwitchVal)}')" data-tooltip="Force ${nextSwitchVal === "1" ? "ON (1)" : "OFF (0)"} via admin" aria-label="Force ${nextSwitchVal === "1" ? "ON (1)" : "OFF (0)"}">
+                                    <span data-fn-icon="bolt">⚡</span>
                                   </button>
-                                  <button class="btn btn-xs btn-secondary" title="Release force override: writeVar(${node.index}, ${escapeHtml(el.forceVar)}, null)" onclick="toggleSwitchForce(${node.index}, '${escapeHtml(el.forceVar)}', 'null')">
-                                    Auto (null)
+                                  <button type="button" class="btn btn-xs btn-secondary btn-icon-action" data-tooltip="Auto / Release force override: writeVar(${node.index}, ${escapeHtml(el.forceVar)}, null)" aria-label="Release force override" onclick="toggleSwitchForce(${node.index}, '${escapeHtml(el.forceVar)}', 'null')">
+                                    <span data-fn-icon="restore">♻️</span>
                                   </button>
                                 </div>
                               </div>`
                             : `<div style="display:flex;gap:6px;align-items:center;">
                                 <input type="text" class="input input-sm input-mono" id="forceInput_${node.index}_${el.elType}_${el.index}" value="${escapeHtml(effectiveVal)}" placeholder="Force value" style="padding:3px 6px;font-size:11px;" />
-                                <button class="btn btn-xs btn-primary" onclick="sendElementForce(${node.index}, '${escapeHtml(el.forceVar)}', 'forceInput_${node.index}_${el.elType}_${el.index}')">
-                                  Force
+                                <button type="button" class="btn btn-xs btn-primary btn-icon-action" onclick="sendElementForce(${node.index}, '${escapeHtml(el.forceVar)}', 'forceInput_${node.index}_${el.elType}_${el.index}')" data-tooltip="Apply Force Value via admin" aria-label="Apply Force Value">
+                                  <span data-fn-icon="bolt">⚡</span>
                                 </button>
-                                <button class="btn btn-xs btn-secondary" title="Release force override: writeVar(${node.index}, ${escapeHtml(el.forceVar)}, null)" onclick="toggleSwitchForce(${node.index}, '${escapeHtml(el.forceVar)}', 'null')">
-                                  Auto (null)
+                                <button type="button" class="btn btn-xs btn-secondary btn-icon-action" data-tooltip="Auto / Release force override: writeVar(${node.index}, ${escapeHtml(el.forceVar)}, null)" aria-label="Release force override" onclick="toggleSwitchForce(${node.index}, '${escapeHtml(el.forceVar)}', 'null')">
+                                  <span data-fn-icon="restore">♻️</span>
                                 </button>
                               </div>`
                         }
@@ -2994,7 +3014,12 @@ function bindEvents() {
 
   document.getElementById("btnPauseStream").addEventListener("click", (e) => {
     state.streamPaused = !state.streamPaused;
-    e.currentTarget.textContent = state.streamPaused ? "▶ Resume" : "⏸ Pause";
+    const pauseTip = state.streamPaused ? "Resume live message auto-scroll" : "Pause live message auto-scroll";
+    e.currentTarget.innerHTML = state.streamPaused
+      ? '<span data-fn-icon="play">▶</span>'
+      : '<span data-fn-icon="pause">⏸</span>';
+    e.currentTarget.setAttribute("data-tooltip", pauseTip);
+    e.currentTarget.setAttribute("aria-label", pauseTip);
     if (!state.streamPaused) renderStreamList();
   });
 
@@ -3044,7 +3069,7 @@ async function refreshMonitorStreamerStatus() {
       dot.className = "status-dot disconnected";
       pill.style.borderColor = "rgba(248, 81, 73, 0.45)";
       pill.style.background = "rgba(248, 81, 73, 0.08)";
-      lbl.style.color = "#ff7b72";
+      lbl.style.color = "var(--danger)";
       lbl.textContent = total > 0 ? `🎥 Streamer: Disconnected (${total} offline)` : "🎥 Streamer: Disconnected";
       badge.className = "validation-pill error";
       badge.textContent = "OFFLINE";

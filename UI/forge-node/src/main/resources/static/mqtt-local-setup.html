@@ -6,7 +6,7 @@
   <title>Forge Node — Local MQTT Server Configuration</title>
   <link rel="icon" type="image/png" href="/Forge Node Studio Icon.png" />
   <link rel="stylesheet" href="/script-editor/styles.css" />
-  <script src="/theme.js"></script>
+  <script src="/theme.js?v=2"></script>
   <style>
     body {
       overflow-y: auto;
@@ -80,11 +80,11 @@
       </div>
     </div>
     <div class="topbar-actions">
-      <a href="/index.html" class="btn btn-secondary" style="text-decoration:none;">
-        ← Main Hub
+      <a href="/index.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Return to Main Hub" aria-label="Return to Main Hub">
+        <span data-fn-icon="back">←</span><span data-fn-icon="home">🏠</span>
       </a>
-      <button type="button" class="btn btn-secondary" onclick="fetch('/api/auth/logout',{method:'POST'}).finally(()=>location.href='/login.html')" title="Sign out">
-        Sign Out
+      <button type="button" class="btn btn-secondary btn-icon-action" onclick="fetch('/api/auth/logout',{method:'POST'}).finally(()=>location.href='/login.html')" data-tooltip="Sign Out" aria-label="Sign Out">
+        <span data-fn-icon="logout">🚪</span>
       </button>
     </div>
   </header>
@@ -113,8 +113,8 @@
             </div>
             <div style="display:flex;gap:8px;align-items:center;">
               <input type="file" id="fileFnScript" accept=".fn,.kst,.txt" hidden />
-              <button type="button" class="btn btn-secondary btn-sm" id="btnLoadFnScript">
-                📂 Load .fn Script
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action" id="btnLoadFnScript" data-tooltip="Load .fn Script from Computer" aria-label="Load .fn Script from Computer">
+                <span data-fn-icon="open_computer">📂</span>
               </button>
             </div>
           </div>
@@ -137,7 +137,7 @@
             <div class="picker-row">
               <input type="text" id="inpCaCert" class="input input-mono" placeholder="/path/to/SHARED/ca.crt" required />
               <input type="file" id="fileCaCert" accept=".crt,.pem,.cer,.ca,.txt" hidden />
-              <button type="button" class="btn btn-secondary btn-sm" id="btnPickCaCert" style="white-space:nowrap;">📂 Browse</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action" id="btnPickCaCert" data-tooltip="Browse ca.crt from Computer" aria-label="Browse ca.crt"><span data-fn-icon="open_computer">📂</span></button>
             </div>
           </div>
 
@@ -148,7 +148,7 @@
             <div class="picker-row">
               <input type="text" id="inpBrokerCert" class="input input-mono" placeholder="/path/to/SHARED/broker.crt" required />
               <input type="file" id="fileBrokerCert" accept=".crt,.pem,.cer,.ca,.txt" hidden />
-              <button type="button" class="btn btn-secondary btn-sm" id="btnPickBrokerCert" style="white-space:nowrap;">📂 Browse</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action" id="btnPickBrokerCert" data-tooltip="Browse broker.crt from Computer" aria-label="Browse broker.crt"><span data-fn-icon="open_computer">📂</span></button>
             </div>
           </div>
 
@@ -159,7 +159,7 @@
             <div class="picker-row">
               <input type="text" id="inpBrokerKey" class="input input-mono" placeholder="/path/to/SHARED/broker.key" required />
               <input type="file" id="fileBrokerKey" accept=".key,.pem,.txt" hidden />
-              <button type="button" class="btn btn-secondary btn-sm" id="btnPickBrokerKey" style="white-space:nowrap;">📂 Browse</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action" id="btnPickBrokerKey" data-tooltip="Browse broker.key from Computer" aria-label="Browse broker.key"><span data-fn-icon="open_computer">📂</span></button>
             </div>
           </div>
         </div>
@@ -173,8 +173,8 @@
                 First user is always <code>admin</code>. Pre-populated from the active <code>.fn</code> script topic names. Every user must have a username and password.
               </p>
             </div>
-            <button type="button" class="btn btn-secondary btn-sm" id="btnAddUser">
-              ➕ Add User
+            <button type="button" class="btn btn-secondary btn-sm btn-icon-action" id="btnAddUser" data-tooltip="Add Mosquitto User" aria-label="Add Mosquitto User">
+              <span data-fn-icon="plus">＋</span>
             </button>
           </div>
 
@@ -182,9 +182,9 @@
         </div>
 
         <div style="display:flex;justify-content:flex-end;gap:10px;padding-top:12px;border-top:1px solid var(--border);">
-          <a href="/index.html" class="btn btn-secondary" style="text-decoration:none;">Cancel</a>
-          <button type="submit" class="btn btn-primary" id="btnCreateConfig">
-            💾 Create Configuration
+          <a href="/index.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Cancel &amp; Return to Main Hub" aria-label="Cancel"><span data-fn-icon="close">✕</span></a>
+          <button type="submit" class="btn btn-primary btn-icon-action" id="btnCreateConfig" data-tooltip="Create Local MQTT Configuration" aria-label="Create Configuration">
+            <span data-fn-icon="save">💾</span>
           </button>
         </div>
       </form>
@@ -320,8 +320,10 @@
       } else {
         const btnRemove = document.createElement("button");
         btnRemove.type = "button";
-        btnRemove.className = "btn btn-danger btn-sm";
-        btnRemove.textContent = "✕ Remove";
+        btnRemove.className = "btn btn-danger btn-sm btn-icon-action";
+        btnRemove.innerHTML = '<span data-fn-icon="trash">🗑</span>';
+        btnRemove.setAttribute("data-tooltip", "Remove User");
+        btnRemove.setAttribute("aria-label", "Remove User");
         btnRemove.addEventListener("click", () => row.remove());
         actionWrap.appendChild(btnRemove);
       }
@@ -465,7 +467,8 @@
       }
 
       btnCreateConfig.disabled = true;
-      btnCreateConfig.textContent = "Creating…";
+      btnCreateConfig.innerHTML = '<span data-fn-icon="refresh">🔄</span>';
+      btnCreateConfig.setAttribute("data-tooltip", "Creating Local MQTT Configuration…");
 
       try {
         // If user loaded a .fn script on this page, also save it into Script Studio's localStorage
@@ -503,7 +506,8 @@
         showToast(err.message);
       } finally {
         btnCreateConfig.disabled = false;
-        btnCreateConfig.textContent = "💾 Create Configuration";
+        btnCreateConfig.innerHTML = '<span data-fn-icon="save">💾</span>';
+        btnCreateConfig.setAttribute("data-tooltip", "Create Local MQTT Configuration");
       }
     });
 

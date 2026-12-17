@@ -6,7 +6,7 @@
   <title>Forge Node — Administrative Unit (AU) Setup</title>
   <link rel="icon" type="image/png" href="/Forge Node Studio Icon.png" />
   <link rel="stylesheet" href="/script-editor/styles.css" />
-  <script src="/theme.js"></script>
+  <script src="/theme.js?v=2"></script>
   <style>
     body {
       overflow-y: auto;
@@ -100,11 +100,11 @@
       </div>
     </div>
     <div class="topbar-actions">
-      <a href="/index.html" class="btn btn-secondary" style="text-decoration:none;">
-        ← Main Hub
+      <a href="/index.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Return to Main Hub" aria-label="Return to Main Hub">
+        <span data-fn-icon="back">←</span><span data-fn-icon="home">🏠</span>
       </a>
-      <button type="button" class="btn btn-secondary" onclick="fetch('/api/auth/logout',{method:'POST'}).finally(()=>location.href='/login.html')" title="Sign out">
-        Sign Out
+      <button type="button" class="btn btn-secondary btn-icon-action" onclick="fetch('/api/auth/logout',{method:'POST'}).finally(()=>location.href='/login.html')" data-tooltip="Sign Out" aria-label="Sign Out">
+        <span data-fn-icon="logout">🚪</span>
       </button>
     </div>
   </header>
@@ -127,7 +127,7 @@
             <label class="field-label" for="ca"><span>CA Certificate (ca)<span class="req-star">*</span></span></label>
             <div class="picker-row">
               <input type="text" id="ca" class="input input-mono" placeholder="/home/FORGE-NODE/SHARED/ca.crt" required />
-              <button type="button" class="btn btn-secondary btn-sm file-pick-btn" data-target="ca" style="white-space:nowrap;">📂 Browse</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action file-pick-btn" data-target="ca" data-tooltip="Browse Container Files" aria-label="Browse Container Files"><span data-fn-icon="open_storage">🗄</span></button>
             </div>
           </div>
 
@@ -135,7 +135,7 @@
             <label class="field-label" for="serverKey"><span>Server Key (serverKey)<span class="req-star">*</span></span></label>
             <div class="picker-row">
               <input type="text" id="serverKey" class="input input-mono" placeholder="/home/FORGE-NODE/SHARED/broker.key" required />
-              <button type="button" class="btn btn-secondary btn-sm file-pick-btn" data-target="serverKey" style="white-space:nowrap;">📂 Browse</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action file-pick-btn" data-target="serverKey" data-tooltip="Browse Container Files" aria-label="Browse Container Files"><span data-fn-icon="open_storage">🗄</span></button>
             </div>
           </div>
 
@@ -143,7 +143,7 @@
             <label class="field-label" for="serverCertificate"><span>Server Certificate (serverCertificate)<span class="req-star">*</span></span></label>
             <div class="picker-row">
               <input type="text" id="serverCertificate" class="input input-mono" placeholder="/home/FORGE-NODE/SHARED/broker.crt" required />
-              <button type="button" class="btn btn-secondary btn-sm file-pick-btn" data-target="serverCertificate" style="white-space:nowrap;">📂 Browse</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action file-pick-btn" data-target="serverCertificate" data-tooltip="Browse Container Files" aria-label="Browse Container Files"><span data-fn-icon="open_storage">🗄</span></button>
             </div>
           </div>
 
@@ -165,7 +165,7 @@
           <div class="field-group">
             <label class="field-label" for="password">
               <span>MQTT Password (password)<span class="req-star">*</span></span>
-              <button type="button" id="btnTogglePwd" class="btn btn-xs btn-secondary" style="padding:1px 6px;">Show</button>
+              <button type="button" id="btnTogglePwd" class="btn btn-xs btn-secondary btn-icon-action" data-tooltip="Show Password" aria-label="Show Password"><span data-fn-icon="eye">👁</span></button>
             </label>
             <input type="password" id="password" class="input input-mono" placeholder="••••••••" required />
           </div>
@@ -173,14 +173,14 @@
 
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding-top:10px;border-top:1px solid var(--border);flex-wrap:wrap;">
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-secondary" id="btnSyncLocalMqtt">
-              🔄 Sync from Local MQTT
+            <button type="button" class="btn btn-secondary btn-icon-action" id="btnSyncLocalMqtt" data-tooltip="Sync from Local MQTT Configuration" aria-label="Sync from Local MQTT Configuration">
+              <span data-fn-icon="sync">⇄</span>
             </button>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <a href="/index.html" class="btn btn-secondary" style="text-decoration:none;">Cancel</a>
-            <button type="submit" class="btn btn-primary" id="btnSaveAuConfig">
-              ✓ Save AU Configuration
+            <a href="/index.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Cancel &amp; Return to Main Hub" aria-label="Cancel"><span data-fn-icon="close">✕</span></a>
+            <button type="submit" class="btn btn-primary btn-icon-action" id="btnSaveAuConfig" data-tooltip="Save AU Configuration" aria-label="Save AU Configuration">
+              <span data-fn-icon="save">💾</span>
             </button>
           </div>
         </div>
@@ -243,12 +243,15 @@
 
     document.getElementById("btnTogglePwd").addEventListener("click", (e) => {
       const inp = document.getElementById("password");
+      const btn = e.currentTarget;
       if (inp.type === "password") {
         inp.type = "text";
-        e.target.textContent = "Hide";
+        btn.setAttribute("data-tooltip", "Hide Password");
+        btn.setAttribute("aria-label", "Hide Password");
       } else {
         inp.type = "password";
-        e.target.textContent = "Show";
+        btn.setAttribute("data-tooltip", "Show Password");
+        btn.setAttribute("aria-label", "Show Password");
       }
     });
 
@@ -353,7 +356,8 @@
       e.preventDefault();
       elBanner.classList.add("hidden");
       elBtnSave.disabled = true;
-      elBtnSave.textContent = "Saving…";
+      elBtnSave.innerHTML = '<span data-fn-icon="refresh">🔄</span>';
+      elBtnSave.setAttribute("data-tooltip", "Saving AU configuration…");
 
       const payload = collectFormPayload();
 
@@ -374,7 +378,8 @@
         showToast("Save failed: " + err.message);
       } finally {
         elBtnSave.disabled = false;
-        elBtnSave.textContent = "✓ Save AU Configuration";
+        elBtnSave.innerHTML = '<span data-fn-icon="save">💾</span>';
+        elBtnSave.setAttribute("data-tooltip", "Save AU Configuration");
       }
     });
 

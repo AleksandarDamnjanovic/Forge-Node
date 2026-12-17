@@ -33,12 +33,14 @@ public class MqttTransport extends AbstractNodeTransport {
     private final String ip;
     private final int port;
     private final String address;
+    private final Object mqttLock = new Object();
     private final ExecutorService confirmExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "fn-mqtt-confirm");
         t.setDaemon(true);
         return t;
     });
     private MqttClient client;
+    private MqttConnectOptions connectOptions;
 
     public MqttTransport(
             NODE node,
@@ -76,11 +78,14 @@ public class MqttTransport extends AbstractNodeTransport {
             options.setPassword(this.password.toCharArray());
             options.setCleanSession(true);
             options.setAutomaticReconnect(true);
-            options.setHttpsHostnameVerificationEnabled(false);
+            this.connectOptions = options;
 
             this.client.setCallback(new MqttCallbackExtended() {
                 @Override
                 public void connectComplete(boolean reconnect, String serverURI) {
+                    if (topic == null || topic.isBlank()) {
+                        return;
+                    }
                     try {
                         client.subscribe(topic, 1);
                     } catch (MqttException e) {
@@ -100,7 +105,7 @@ public class MqttTransport extends AbstractNodeTransport {
                 public void messageArrived(String incomingTopic, MqttMessage mqttMessage) {
                     String message = new String(mqttMessage.getPayload(), StandardCharsets.UTF_8);
                     handleIncoming(message);
-                    if (!isEchoMessage(message) && getControl()) {
+                    if (!isEchoMessage(message) && getControl() && !confirmExecutor.isShutdown()) {
                         confirmExecutor.submit(() -> confirmAfterIncoming());
                     }
                 }
@@ -112,28 +117,53 @@ public class MqttTransport extends AbstractNodeTransport {
         }
     }
 
+    private boolean ensureConnected() {
+        if (this.client == null) {
+            return false;
+        }
+        synchronized (this.mqttLock) {
+            if (this.client.isConnected()) {
+                return true;
+            }
+            if (this.connectOptions == null || !getControl()) {
+                return false;
+            }
+            try {
+                this.client.connect(this.connectOptions);
+                return this.client.isConnected();
+            } catch (MqttException e) {
+                return false;
+            }
+        }
+    }
+
     @Override
     public void startListening() {
         Thread listener = new Thread(() -> {
             if (this.client == null) {
                 return;
             }
-            try {
-                synchronized (this.lock) {
-                    if (this.client.isConnected()) {
-                        this.client.subscribe(this.topic, 1);
+            if (ensureConnected() && this.topic != null && !this.topic.isBlank()) {
+                synchronized (this.mqttLock) {
+                    try {
+                        if (this.client.isConnected()) {
+                            this.client.subscribe(this.topic, 1);
+                        }
+                    } catch (MqttException e) {
+                        e.printStackTrace();
                     }
                 }
-            } catch (MqttException e) {
-                e.printStackTrace();
             }
 
             while (getControl()) {
+                if (!this.client.isConnected()) {
+                    ensureConnected();
+                }
                 sleepSafely(500L);
             }
 
-            synchronized (this.lock) {
-                if (this.client != null && this.client.isConnected()) {
+            synchronized (this.mqttLock) {
+                if (this.client != null && this.client.isConnected() && this.topic != null && !this.topic.isBlank()) {
                     try {
                         this.client.unsubscribe(this.topic);
                     } catch (MqttException e) {
@@ -150,9 +180,11 @@ public class MqttTransport extends AbstractNodeTransport {
     public void startPublishing() {
         Thread publisher = new Thread(() -> {
             while (getControl()) {
-                String text = nextOutboundMessage();
-                if (!text.isEmpty()) {
-                    publishPayload(text);
+                if (ensureConnected()) {
+                    String text = nextOutboundMessage();
+                    if (!text.isEmpty()) {
+                        publishPayload(text);
+                    }
                 }
                 sleepSafely(getPublishIntervalMillis());
             }
@@ -163,12 +195,18 @@ public class MqttTransport extends AbstractNodeTransport {
 
     @Override
     public boolean publishPayload(String payload) {
-        if (this.client == null || !this.client.isConnected() || payload == null || payload.isBlank()) {
+        if (this.client == null || payload == null || payload.isBlank() || this.topic == null || this.topic.isBlank()) {
+            return false;
+        }
+        if (!this.client.isConnected()) {
             return false;
         }
         MqttMessage message = new MqttMessage(payload.getBytes(StandardCharsets.UTF_8));
         message.setQos(1);
-        synchronized (this.lock) {
+        synchronized (this.mqttLock) {
+            if (!this.client.isConnected()) {
+                return false;
+            }
             try {
                 this.client.publish(this.topic, message);
                 return true;
@@ -183,7 +221,7 @@ public class MqttTransport extends AbstractNodeTransport {
     public void stop() {
         setControl(false);
         this.confirmExecutor.shutdownNow();
-        synchronized (this.lock) {
+        synchronized (this.mqttLock) {
             if (this.client != null) {
                 try {
                     if (this.client.isConnected()) {

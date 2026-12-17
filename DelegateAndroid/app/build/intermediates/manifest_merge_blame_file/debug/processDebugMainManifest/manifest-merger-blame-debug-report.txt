@@ -42,8 +42,8 @@
 27-->/home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:11:9-50
 28        android:supportsRtl="true"
 28-->/home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:12:9-35
-29        android:theme="@style/Theme.AppCompat.NoActionBar"
-29-->/home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:13:9-59
+29        android:theme="@style/Theme.AppCompat.Light.NoActionBar"
+29-->/home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:13:9-65
 30        android:usesCleartextTraffic="true" >
 30-->/home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:14:9-44
 31        <activity

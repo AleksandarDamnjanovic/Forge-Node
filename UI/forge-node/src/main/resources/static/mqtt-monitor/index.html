@@ -6,7 +6,7 @@
   <title>Forge Node — MQTT Real-Time Monitor</title>
   <link rel="icon" type="image/png" href="Forge Node Studio Icon.png" />
   <link rel="stylesheet" href="styles.css?v=6" />
-  <script src="/theme.js"></script>
+  <script src="/theme.js?v=2"></script>
 </head>
 <body>
   <!-- Top Navigation Bar -->
@@ -28,40 +28,40 @@
 
     <a href="/index.html#streamerSegment" class="file-status" id="monitorStreamerPill" style="text-decoration:none;border-color:rgba(248,81,73,0.45);background:rgba(248,81,73,0.08);" title="Live fn-streamer status (click to configure on Main Hub)">
       <span class="status-dot disconnected" id="monitorStreamerDot"></span>
-      <span id="monitorStreamerLabel" style="color:#ff7b72;">🎥 Streamer: Disconnected</span>
+      <span id="monitorStreamerLabel" style="color:var(--danger);">🎥 Streamer: Disconnected</span>
       <span class="validation-pill error" id="monitorStreamerBadge">OFFLINE</span>
     </a>
 
     <div class="topbar-actions">
-      <label class="stream-toggle-pill" title="Toggle Live MQTT Stream panel (25% width)">
+      <label class="stream-toggle-pill" data-tooltip="Toggle Live MQTT Stream panel (25% width)" aria-label="Toggle Live MQTT Stream panel (25% width)">
         <input type="checkbox" id="chkToggleStream" />
-        <span>📡 Live MQTT Stream</span>
+        <span data-fn-icon="signal">📡</span>
         <span class="diag-count" id="topbarMsgCountBadge">0</span>
       </label>
-      <a href="/index.html" class="btn btn-secondary" style="text-decoration:none;" title="Return to Main Hub">
-        <span>🏠</span> Main Hub
+      <a href="/index.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Return to Main Hub" aria-label="Return to Main Hub">
+        <span data-fn-icon="back">←</span><span data-fn-icon="home">🏠</span>
       </a>
-      <a href="../script-editor/index.html" class="btn btn-secondary" style="text-decoration:none;" title="Switch to .fn Script Visual Editor">
-        <span>📝</span> Script Editor
+      <a href="../script-editor/index.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Forge Node Visual Studio" aria-label="Forge Node Visual Studio">
+        <span data-fn-icon="desktop">🖥</span>
       </a>
       <input type="file" id="fnFileInput" accept=".fn,.kst,.txt" hidden />
-      <button class="btn btn-secondary" id="btnReloadWorkingFn" title="Reload active script from AAU/script/">
-        <span>↺</span> <span id="activeScriptBtnLabel">working.fn</span>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnReloadWorkingFn" data-tooltip="Reload active script (working.fn) from AAU/script/" aria-label="Reload active script from AAU/script/">
+        <span data-fn-icon="refresh">🔄</span><span id="activeScriptBtnLabel" hidden>working.fn</span>
       </button>
-      <button class="btn btn-secondary" id="btnLoadFromContainer" title="Browse and load a .fn script directly from container AAU/script/">
-        <span>🗄</span> Container .fn
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnLoadFromContainer" data-tooltip="Browse Container .fn Scripts (AAU/script/)" aria-label="Browse Container .fn Scripts (AAU/script/)">
+        <span data-fn-icon="open_storage">🗄</span>
       </button>
-      <button class="btn btn-secondary" id="btnSetDefaultScript" title="Set the active container .fn script as default in AAU/script/default-script.conf">
-        <span>✓</span> <span id="setDefaultScriptBtnLabel">Set Default</span>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnSetDefaultScript" data-tooltip="Set active container .fn script as default (AAU/script/default-script.conf)" aria-label="Set as Default Script">
+        <span data-fn-icon="star">★</span><span id="setDefaultScriptBtnLabel" hidden>Set Default</span>
       </button>
-      <button class="btn btn-secondary" id="btnOpenFnFile" title="Load a .fn script from your computer">
-        <span>📂</span> Load .fn
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnOpenFnFile" data-tooltip="Load .fn Script from Computer" aria-label="Load .fn Script from Computer">
+        <span data-fn-icon="open_computer">📂</span>
       </button>
-      <button class="btn btn-primary" id="btnOpenConnModal" title="Open MQTT Broker Connection Dialog (mqtt.conf)">
-        <span>🔌</span> Broker Settings
+      <button type="button" class="btn btn-primary btn-icon-action" id="btnOpenConnModal" data-tooltip="MQTT Broker Connection Settings (mqtt.conf)" aria-label="MQTT Broker Connection Settings (mqtt.conf)">
+        <span data-fn-icon="plug">🔌</span>
       </button>
-      <button type="button" class="btn btn-secondary" onclick="fetch('/api/auth/logout',{method:'POST'}).finally(()=>location.href='/login.html')" title="Sign out">
-        Sign Out
+      <button type="button" class="btn btn-secondary btn-icon-action" onclick="fetch('/api/auth/logout',{method:'POST'}).finally(()=>location.href='/login.html')" data-tooltip="Sign Out" aria-label="Sign Out">
+        <span data-fn-icon="logout">🚪</span>
       </button>
     </div>
   </header>
@@ -86,8 +86,8 @@
         maxlength="5"
         title="Bridge Port (1000 - 65535)"
       />
-      <button type="button" class="btn btn-primary btn-sm" id="btnPageStartBridge">
-        ▶ Start Bridge
+      <button type="button" class="btn btn-primary btn-sm btn-icon-action" id="btnPageStartBridge" data-tooltip="Start MQTT Bridge" aria-label="Start MQTT Bridge">
+        <span data-fn-icon="play">▶</span>
       </button>
     </div>
   </div>
@@ -111,11 +111,11 @@
           </button>
         </div>
         <div class="code-actions">
-          <button class="btn btn-xs btn-secondary" id="btnPauseStream" title="Pause/Resume live message auto-scroll">
-            ⏸ Pause
+          <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnPauseStream" data-tooltip="Pause live message auto-scroll" aria-label="Pause live message auto-scroll">
+            <span data-fn-icon="pause">⏸</span>
           </button>
-          <button class="btn btn-xs btn-secondary" id="btnClearStream" title="Clear message log">
-            🗑 Clear
+          <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnClearStream" data-tooltip="Clear message log" aria-label="Clear message log">
+            <span data-fn-icon="trash">🗑</span>
           </button>
         </div>
       </div>
@@ -139,7 +139,9 @@
           <div class="publish-row">
             <select id="pubTopicSelect" class="select select-sm input-mono" style="width: 135px; flex-shrink: 0;"></select>
             <input type="text" id="pubPayloadInput" class="input input-sm input-mono" placeholder="e.g. writeVar(1, $f2, 1) or readVariables(1)" />
-            <button class="btn btn-sm btn-primary" id="btnPublishMsg">Send</button>
+            <button type="button" class="btn btn-sm btn-primary btn-icon-action" id="btnPublishMsg" data-tooltip="Publish message to MQTT topic" aria-label="Publish message to MQTT topic">
+              <span data-fn-icon="send">⬆</span>
+            </button>
           </div>
         </div>
       </div>
@@ -186,8 +188,8 @@
               maxlength="5"
               title="Bridge Port (1000 - 65535)"
             />
-            <button type="button" class="btn btn-primary btn-sm" id="btnModalStartBridge">
-              ▶ Start Bridge
+            <button type="button" class="btn btn-primary btn-sm btn-icon-action" id="btnModalStartBridge" data-tooltip="Start MQTT Bridge" aria-label="Start MQTT Bridge">
+              <span data-fn-icon="play">▶</span>
             </button>
           </div>
         </div>
@@ -435,6 +437,6 @@
   <!-- Toast Notification -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="app.js?v=13"></script>
+  <script src="app.js?v=14"></script>
 </body>
 </html>

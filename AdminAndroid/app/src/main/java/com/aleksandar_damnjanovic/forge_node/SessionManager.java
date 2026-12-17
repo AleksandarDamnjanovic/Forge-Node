@@ -167,15 +167,15 @@ public class SessionManager {
     }
 
     public String getColorTheme() {
-        return prefs.getString(KEY_COLOR_THEME, "github-dark");
+        return prefs.getString(KEY_COLOR_THEME, "frosted-light");
     }
 
     public String getUiStyle() {
-        return prefs.getString(KEY_UI_STYLE, "forge-classic");
+        return prefs.getString(KEY_UI_STYLE, "frosted-bento");
     }
 
     public String getIconPack() {
-        return prefs.getString(KEY_ICON_PACK, "emoji");
+        return prefs.getString(KEY_ICON_PACK, "papirus");
     }
 
     public int getLastAdminSubTab() {

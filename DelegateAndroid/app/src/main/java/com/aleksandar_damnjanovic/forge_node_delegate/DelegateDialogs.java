@@ -58,14 +58,14 @@ public final class DelegateDialogs {
         outerCard.setOrientation(LinearLayout.VERTICAL);
         outerCard.setPadding(dp(d, 18), dp(d, 18), dp(d, 18), dp(d, 16));
         GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(Color.parseColor("#161B22"));
-        cardBg.setCornerRadius(dp(d, 16));
-        cardBg.setStroke(dp(d, 1), Color.parseColor("#30363D"));
+        cardBg.setColor(Color.parseColor(DelegateTheme.BG_PANEL));
+        cardBg.setCornerRadius(dp(d, 18));
+        cardBg.setStroke(dp(d, 1), Color.parseColor(DelegateTheme.BORDER));
         outerCard.setBackground(cardBg);
 
         TextView tvTitle = new TextView(ctx);
         tvTitle.setText(title);
-        tvTitle.setTextColor(Color.parseColor("#F0F6FC"));
+        tvTitle.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
         tvTitle.setTextSize(17.5f);
         tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
         outerCard.addView(tvTitle);
@@ -73,7 +73,7 @@ public final class DelegateDialogs {
         if (subtitle != null && !subtitle.trim().isEmpty()) {
             TextView tvSub = new TextView(ctx);
             tvSub.setText(subtitle);
-            tvSub.setTextColor(Color.parseColor("#8B949E"));
+            tvSub.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
             tvSub.setTextSize(12.5f);
             LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -83,7 +83,7 @@ public final class DelegateDialogs {
         }
 
         View divider = new View(ctx);
-        divider.setBackgroundColor(Color.parseColor("#30363D"));
+        divider.setBackgroundColor(Color.parseColor(DelegateTheme.BORDER));
         LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(d, 1));
         divLp.topMargin = dp(d, 12);
@@ -109,11 +109,11 @@ public final class DelegateDialogs {
             rowCard.setFocusable(true);
 
             GradientDrawable rowBg = new GradientDrawable();
-            rowBg.setColor(Color.parseColor("#0D1117"));
-            rowBg.setCornerRadius(dp(d, 12));
-            rowBg.setStroke(dp(d, 1), Color.parseColor("#30363D"));
+            rowBg.setColor(Color.parseColor(DelegateTheme.BG_CARD_ALT));
+            rowBg.setCornerRadius(dp(d, 14));
+            rowBg.setStroke(dp(d, 1), Color.parseColor(DelegateTheme.BORDER));
             RippleDrawable ripple = new RippleDrawable(
-                    ColorStateList.valueOf(Color.parseColor("#2A3A4E")),
+                    ColorStateList.valueOf(Color.parseColor(DelegateTheme.BG_HOVER)),
                     rowBg,
                     null
             );
@@ -128,13 +128,12 @@ public final class DelegateDialogs {
 
             ImageView iv = new ImageView(ctx);
             iv.setImageResource(item.iconRes);
-            iv.setColorFilter(Color.parseColor(item.tintHex));
-            int pad = dp(d, 9);
+            int pad = dp(d, 7);
             iv.setPadding(pad, pad, pad, pad);
             GradientDrawable iconBg = new GradientDrawable();
             iconBg.setColor(Color.parseColor(item.iconBgHex));
             iconBg.setCornerRadius(dp(d, 10));
-            iconBg.setStroke(dp(d, 1), Color.parseColor("#30363D"));
+            iconBg.setStroke(dp(d, 1), Color.parseColor(DelegateTheme.BORDER));
             iv.setBackground(iconBg);
             LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(dp(d, 40), dp(d, 40));
             ivLp.rightMargin = dp(d, 12);
@@ -147,7 +146,7 @@ public final class DelegateDialogs {
 
             TextView tvRowTitle = new TextView(ctx);
             tvRowTitle.setText(item.title);
-            tvRowTitle.setTextColor(Color.parseColor("#F0F6FC"));
+            tvRowTitle.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
             tvRowTitle.setTextSize(14.5f);
             tvRowTitle.setTypeface(Typeface.DEFAULT_BOLD);
             textCol.addView(tvRowTitle);
@@ -155,7 +154,7 @@ public final class DelegateDialogs {
             if (!item.subtitle.isEmpty()) {
                 TextView tvRowSub = new TextView(ctx);
                 tvRowSub.setText(item.subtitle);
-                tvRowSub.setTextColor(Color.parseColor("#8B949E"));
+                tvRowSub.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
                 tvRowSub.setTextSize(12f);
                 LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -167,7 +166,7 @@ public final class DelegateDialogs {
 
             TextView chevron = new TextView(ctx);
             chevron.setText("›");
-            chevron.setTextColor(Color.parseColor("#6E7681"));
+            chevron.setTextColor(Color.parseColor(DelegateTheme.TEXT_DIM));
             chevron.setTextSize(20f);
             chevron.setPadding(dp(d, 8), 0, dp(d, 2), 0);
             rowCard.addView(chevron);
@@ -193,13 +192,13 @@ public final class DelegateDialogs {
         Button btnClose = new Button(ctx);
         btnClose.setText(cancelLabel != null && !cancelLabel.isEmpty() ? cancelLabel : "Cancel");
         btnClose.setAllCaps(false);
-        btnClose.setTextColor(Color.parseColor("#C9D1D9"));
+        btnClose.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
         btnClose.setTextSize(13.5f);
         btnClose.setTypeface(Typeface.DEFAULT_BOLD);
         GradientDrawable btnBg = new GradientDrawable();
-        btnBg.setColor(Color.parseColor("#21262D"));
+        btnBg.setColor(Color.parseColor(DelegateTheme.BG_HOVER));
         btnBg.setCornerRadius(dp(d, 10));
-        btnBg.setStroke(dp(d, 1), Color.parseColor("#30363D"));
+        btnBg.setStroke(dp(d, 1), Color.parseColor(DelegateTheme.BORDER));
         btnClose.setBackground(btnBg);
         LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(d, 42));
@@ -240,9 +239,9 @@ public final class DelegateDialogs {
         outerCard.setOrientation(LinearLayout.VERTICAL);
         outerCard.setPadding(dp(d, 18), dp(d, 18), dp(d, 18), dp(d, 16));
         GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(Color.parseColor("#161B22"));
-        cardBg.setCornerRadius(dp(d, 16));
-        cardBg.setStroke(dp(d, 1), Color.parseColor("#30363D"));
+        cardBg.setColor(Color.parseColor(DelegateTheme.BG_PANEL));
+        cardBg.setCornerRadius(dp(d, 18));
+        cardBg.setStroke(dp(d, 1), Color.parseColor(DelegateTheme.BORDER));
         outerCard.setBackground(cardBg);
 
         LinearLayout headerRow = new LinearLayout(ctx);
@@ -251,13 +250,12 @@ public final class DelegateDialogs {
 
         ImageView iv = new ImageView(ctx);
         iv.setImageResource(iconRes);
-        iv.setColorFilter(Color.parseColor(tintHex));
-        int pad = dp(d, 8);
+        int pad = dp(d, 7);
         iv.setPadding(pad, pad, pad, pad);
         GradientDrawable iconBg = new GradientDrawable();
         iconBg.setColor(Color.parseColor(iconBgHex));
         iconBg.setCornerRadius(dp(d, 10));
-        iconBg.setStroke(dp(d, 1), Color.parseColor("#30363D"));
+        iconBg.setStroke(dp(d, 1), Color.parseColor(DelegateTheme.BORDER));
         iv.setBackground(iconBg);
         LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(dp(d, 38), dp(d, 38));
         ivLp.rightMargin = dp(d, 12);
@@ -266,7 +264,7 @@ public final class DelegateDialogs {
 
         TextView tvTitle = new TextView(ctx);
         tvTitle.setText(title);
-        tvTitle.setTextColor(Color.parseColor("#F0F6FC"));
+        tvTitle.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
         tvTitle.setTextSize(17f);
         tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
         tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -275,7 +273,7 @@ public final class DelegateDialogs {
 
         TextView tvMsg = new TextView(ctx);
         tvMsg.setText(message);
-        tvMsg.setTextColor(Color.parseColor("#8B949E"));
+        tvMsg.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
         tvMsg.setTextSize(13.5f);
         LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -292,13 +290,13 @@ public final class DelegateDialogs {
         Button btnCancel = new Button(ctx);
         btnCancel.setText("Cancel");
         btnCancel.setAllCaps(false);
-        btnCancel.setTextColor(Color.parseColor("#C9D1D9"));
+        btnCancel.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
         btnCancel.setTextSize(13.5f);
         btnCancel.setTypeface(Typeface.DEFAULT_BOLD);
         GradientDrawable cancelBg = new GradientDrawable();
-        cancelBg.setColor(Color.parseColor("#21262D"));
+        cancelBg.setColor(Color.parseColor(DelegateTheme.BG_HOVER));
         cancelBg.setCornerRadius(dp(d, 10));
-        cancelBg.setStroke(dp(d, 1), Color.parseColor("#30363D"));
+        cancelBg.setStroke(dp(d, 1), Color.parseColor(DelegateTheme.BORDER));
         btnCancel.setBackground(cancelBg);
         LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(d, 42), 1f);
         cLp.rightMargin = dp(d, 8);
@@ -339,41 +337,45 @@ public final class DelegateDialogs {
     }
 
     public static void applyDarkTheme(AlertDialog dlg, Context ctx) {
+        applyLightTheme(dlg, ctx);
+    }
+
+    public static void applyLightTheme(AlertDialog dlg, Context ctx) {
         if (dlg == null || ctx == null) return;
         float d = ctx.getResources().getDisplayMetrics().density;
         Window w = dlg.getWindow();
         if (w != null) {
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#161B22"));
-            bg.setCornerRadius(dp(d, 16));
-            bg.setStroke(dp(d, 1), Color.parseColor("#30363D"));
+            bg.setColor(Color.parseColor(DelegateTheme.BG_PANEL));
+            bg.setCornerRadius(dp(d, 18));
+            bg.setStroke(dp(d, 1), Color.parseColor(DelegateTheme.BORDER));
             w.setBackgroundDrawable(bg);
         }
         int titleId = ctx.getResources().getIdentifier("alertTitle", "id", "android");
         if (titleId != 0) {
             View titleView = dlg.findViewById(titleId);
             if (titleView instanceof TextView tv) {
-                tv.setTextColor(Color.parseColor("#F0F6FC"));
+                tv.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
             }
         }
         View msgView = dlg.findViewById(android.R.id.message);
         if (msgView instanceof TextView tv) {
-            tv.setTextColor(Color.parseColor("#8B949E"));
+            tv.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
         }
         Button pos = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
         if (pos != null) {
-            pos.setTextColor(Color.parseColor("#58A6FF"));
+            pos.setTextColor(Color.parseColor(DelegateTheme.PRIMARY));
             pos.setTypeface(Typeface.DEFAULT_BOLD);
             pos.setAllCaps(false);
         }
         Button neg = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
         if (neg != null) {
-            neg.setTextColor(Color.parseColor("#8B949E"));
+            neg.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
             neg.setAllCaps(false);
         }
         Button neu = dlg.getButton(AlertDialog.BUTTON_NEUTRAL);
         if (neu != null) {
-            neu.setTextColor(Color.parseColor("#C9D1D9"));
+            neu.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
             neu.setAllCaps(false);
         }
     }

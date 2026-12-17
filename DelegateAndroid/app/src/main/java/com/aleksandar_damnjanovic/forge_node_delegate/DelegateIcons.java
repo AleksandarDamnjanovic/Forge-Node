@@ -19,7 +19,7 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Built-in free Material-style vector icon set for delegate profiles.
+ * Built-in Papirus multi-color icon set for delegate & stream profiles.
  */
 public final class DelegateIcons {
 
@@ -46,46 +46,46 @@ public final class DelegateIcons {
     }
 
     public static final List<IconOption> ALL = Collections.unmodifiableList(Arrays.asList(
-            new IconOption("home", "Home", R.drawable.ic_del_home, "#58A6FF", "#1B2E4B"),
-            new IconOption("light", "Lighting", R.drawable.ic_del_light, "#F2CC60", "#332914"),
-            new IconOption("thermostat", "Climate", R.drawable.ic_del_thermostat, "#F97316", "#362015"),
-            new IconOption("bolt", "Power", R.drawable.ic_del_bolt, "#E3B341", "#302612"),
-            new IconOption("water", "Water", R.drawable.ic_del_water, "#38BDF8", "#142E3D"),
-            new IconOption("fan", "Air / Fan", R.drawable.ic_del_fan, "#56D4DD", "#132E33"),
-            new IconOption("garage", "Garage", R.drawable.ic_del_garage, "#A371F7", "#2B1E40"),
-            new IconOption("garden", "Garden", R.drawable.ic_del_garden, "#3FB950", "#173024"),
-            new IconOption("security", "Security", R.drawable.ic_del_security, "#F85149", "#38181A"),
-            new IconOption("lock", "Access", R.drawable.ic_del_lock, "#FF7B72", "#361C1B"),
-            new IconOption("factory", "Workshop", R.drawable.ic_del_factory, "#C9D1D9", "#21262D"),
-            new IconOption("server", "System", R.drawable.ic_del_server, "#79C0FF", "#172A40"),
-            new IconOption("room", "Room", R.drawable.ic_del_room, "#D2A8FF", "#281E3B"),
-            new IconOption("kitchen", "Kitchen", R.drawable.ic_del_kitchen, "#FFA657", "#362314"),
-            new IconOption("solar", "Solar", R.drawable.ic_del_solar, "#FACC15", "#332B12"),
-            new IconOption("tune", "Controls", R.drawable.ic_del_tune, "#A371F7", "#2B1E40"),
-            new IconOption("camera", "Camera", R.drawable.ic_del_camera, "#39C5CF", "#122D33"),
-            new IconOption("speaker", "Audio", R.drawable.ic_del_speaker, "#A371F7", "#281E3B"),
-            new IconOption("wifi", "Network", R.drawable.ic_del_wifi, "#58A6FF", "#1B2E4B"),
-            new IconOption("battery", "Battery", R.drawable.ic_del_battery, "#3FB950", "#173024"),
-            new IconOption("bell", "Alarm", R.drawable.ic_del_bell, "#F85149", "#38181A"),
-            new IconOption("fire", "Heating", R.drawable.ic_del_fire, "#F97316", "#362015"),
-            new IconOption("snow", "Cooling", R.drawable.ic_del_snow, "#38BDF8", "#142E3D"),
-            new IconOption("cloud", "Weather", R.drawable.ic_del_cloud, "#79C0FF", "#172A40"),
-            new IconOption("car", "Vehicle", R.drawable.ic_del_car, "#58A6FF", "#1B2E4B"),
-            new IconOption("tv", "Display", R.drawable.ic_del_tv, "#D2A8FF", "#281E3B"),
-            new IconOption("clock", "Timer", R.drawable.ic_del_clock, "#E3B341", "#302612"),
-            new IconOption("gauge", "Meter", R.drawable.ic_del_gauge, "#56D4DD", "#132E33"),
-            new IconOption("cpu", "MCU / Chip", R.drawable.ic_del_cpu, "#79C0FF", "#172A40"),
-            new IconOption("robot", "Automation", R.drawable.ic_del_robot, "#A371F7", "#2B1E40"),
-            new IconOption("bed", "Bedroom", R.drawable.ic_del_bed, "#D2A8FF", "#281E3B"),
-            new IconOption("office", "Office", R.drawable.ic_del_office, "#C9D1D9", "#21262D"),
-            new IconOption("warehouse", "Storage", R.drawable.ic_del_warehouse, "#FFA657", "#362314"),
-            new IconOption("window", "Blinds", R.drawable.ic_del_window, "#38BDF8", "#142E3D"),
-            new IconOption("plug", "Outlet", R.drawable.ic_del_plug, "#FACC15", "#332B12"),
-            new IconOption("palette", "RGB Color", R.drawable.ic_del_palette, "#FF7B72", "#361C1B"),
-            new IconOption("moon", "Night Mode", R.drawable.ic_del_moon, "#A371F7", "#2B1E40"),
-            new IconOption("key", "Key / Gate", R.drawable.ic_del_key, "#F2CC60", "#332914"),
-            new IconOption("pump", "Valve / Pump", R.drawable.ic_del_pump, "#56D4DD", "#132E33"),
-            new IconOption("antenna", "Telemetry", R.drawable.ic_del_antenna, "#3FB950", "#173024")
+            new IconOption("home", "Home", R.drawable.ic_papirus_home, DelegateTheme.PRIMARY, DelegateTheme.BADGE_BLUE_BG),
+            new IconOption("light", "Lighting", R.drawable.ic_papirus_light, DelegateTheme.WARNING, DelegateTheme.BADGE_AMBER_BG),
+            new IconOption("thermostat", "Climate", R.drawable.ic_papirus_sensor, DelegateTheme.ORANGE, DelegateTheme.BADGE_AMBER_BG),
+            new IconOption("bolt", "Power", R.drawable.ic_papirus_bolt, DelegateTheme.WARNING, DelegateTheme.BADGE_AMBER_BG),
+            new IconOption("water", "Water", R.drawable.ic_papirus_cloud, DelegateTheme.CYAN, DelegateTheme.BADGE_CYAN_BG),
+            new IconOption("fan", "Air / Fan", R.drawable.ic_papirus_refresh, DelegateTheme.CYAN, DelegateTheme.BADGE_CYAN_BG),
+            new IconOption("garage", "Garage", R.drawable.ic_papirus_open_studio, DelegateTheme.PURPLE, DelegateTheme.BADGE_PURPLE_BG),
+            new IconOption("garden", "Garden", R.drawable.ic_papirus_ok, DelegateTheme.SUCCESS, DelegateTheme.BADGE_GREEN_BG),
+            new IconOption("security", "Security", R.drawable.ic_papirus_shield, DelegateTheme.DANGER, DelegateTheme.BADGE_RED_BG),
+            new IconOption("lock", "Access", R.drawable.ic_papirus_lock, DelegateTheme.DANGER, DelegateTheme.BADGE_RED_BG),
+            new IconOption("factory", "Workshop", R.drawable.ic_papirus_aau_cpu, DelegateTheme.TEXT_MUTED, DelegateTheme.BADGE_SLATE_BG),
+            new IconOption("server", "System", R.drawable.ic_papirus_server, DelegateTheme.PRIMARY, DelegateTheme.BADGE_BLUE_BG),
+            new IconOption("room", "Room", R.drawable.ic_papirus_desktop, DelegateTheme.PURPLE, DelegateTheme.BADGE_PURPLE_BG),
+            new IconOption("kitchen", "Kitchen", R.drawable.ic_papirus_timer, DelegateTheme.ORANGE, DelegateTheme.BADGE_AMBER_BG),
+            new IconOption("solar", "Solar", R.drawable.ic_papirus_solar, DelegateTheme.WARNING, DelegateTheme.BADGE_AMBER_BG),
+            new IconOption("tune", "Controls", R.drawable.ic_papirus_config_none, DelegateTheme.PURPLE, DelegateTheme.BADGE_PURPLE_BG),
+            new IconOption("camera", "Camera", R.drawable.ic_papirus_camera, DelegateTheme.CYAN, DelegateTheme.BADGE_CYAN_BG),
+            new IconOption("speaker", "Audio", R.drawable.ic_papirus_volume_on, DelegateTheme.PURPLE, DelegateTheme.BADGE_PURPLE_BG),
+            new IconOption("wifi", "Network", R.drawable.ic_papirus_wifi, DelegateTheme.PRIMARY, DelegateTheme.BADGE_BLUE_BG),
+            new IconOption("battery", "Battery", R.drawable.ic_papirus_battery, DelegateTheme.SUCCESS, DelegateTheme.BADGE_GREEN_BG),
+            new IconOption("bell", "Alarm", R.drawable.ic_papirus_warning, DelegateTheme.DANGER, DelegateTheme.BADGE_RED_BG),
+            new IconOption("fire", "Heating", R.drawable.ic_papirus_bolt, DelegateTheme.ORANGE, DelegateTheme.BADGE_AMBER_BG),
+            new IconOption("snow", "Cooling", R.drawable.ic_papirus_snow, DelegateTheme.CYAN, DelegateTheme.BADGE_CYAN_BG),
+            new IconOption("cloud", "Weather", R.drawable.ic_papirus_cloud, DelegateTheme.PRIMARY, DelegateTheme.BADGE_BLUE_BG),
+            new IconOption("car", "Vehicle", R.drawable.ic_papirus_play, DelegateTheme.PRIMARY, DelegateTheme.BADGE_BLUE_BG),
+            new IconOption("tv", "Display", R.drawable.ic_papirus_desktop, DelegateTheme.PURPLE, DelegateTheme.BADGE_PURPLE_BG),
+            new IconOption("clock", "Timer", R.drawable.ic_papirus_clock, DelegateTheme.WARNING, DelegateTheme.BADGE_AMBER_BG),
+            new IconOption("gauge", "Meter", R.drawable.ic_papirus_counter, DelegateTheme.CYAN, DelegateTheme.BADGE_CYAN_BG),
+            new IconOption("cpu", "MCU / Chip", R.drawable.ic_papirus_cpu, DelegateTheme.PRIMARY, DelegateTheme.BADGE_BLUE_BG),
+            new IconOption("robot", "Automation", R.drawable.ic_papirus_robot, DelegateTheme.PURPLE, DelegateTheme.BADGE_PURPLE_BG),
+            new IconOption("bed", "Bedroom", R.drawable.ic_papirus_moon, DelegateTheme.PURPLE, DelegateTheme.BADGE_PURPLE_BG),
+            new IconOption("office", "Office", R.drawable.ic_papirus_notes, DelegateTheme.TEXT_MUTED, DelegateTheme.BADGE_SLATE_BG),
+            new IconOption("warehouse", "Storage", R.drawable.ic_papirus_harddisk, DelegateTheme.ORANGE, DelegateTheme.BADGE_AMBER_BG),
+            new IconOption("window", "Blinds", R.drawable.ic_papirus_switch, DelegateTheme.CYAN, DelegateTheme.BADGE_CYAN_BG),
+            new IconOption("plug", "Outlet", R.drawable.ic_papirus_mqtt_conn, DelegateTheme.WARNING, DelegateTheme.BADGE_AMBER_BG),
+            new IconOption("palette", "RGB Color", R.drawable.ic_papirus_assistant, DelegateTheme.DANGER, DelegateTheme.BADGE_RED_BG),
+            new IconOption("moon", "Night Mode", R.drawable.ic_papirus_moon, DelegateTheme.PURPLE, DelegateTheme.BADGE_PURPLE_BG),
+            new IconOption("key", "Key / Gate", R.drawable.ic_papirus_certificates, DelegateTheme.WARNING, DelegateTheme.BADGE_AMBER_BG),
+            new IconOption("pump", "Valve / Pump", R.drawable.ic_papirus_serial, DelegateTheme.CYAN, DelegateTheme.BADGE_CYAN_BG),
+            new IconOption("antenna", "Telemetry", R.drawable.ic_papirus_signal, DelegateTheme.SUCCESS, DelegateTheme.BADGE_GREEN_BG)
     ));
 
     private DelegateIcons() {
@@ -111,14 +111,14 @@ public final class DelegateIcons {
 
     public static void applyIcon(ImageView iv, String iconKey, int sizeDp) {
         IconOption opt = resolve(iconKey);
-        int pad = dp(ctxDensity(iv.getContext()), Math.max(6, sizeDp / 4));
+        int pad = dp(ctxDensity(iv.getContext()), Math.max(5, sizeDp / 5));
         iv.setImageResource(opt.drawableRes);
-        iv.setColorFilter(Color.parseColor(opt.tintHex));
+        iv.clearColorFilter();
         iv.setPadding(pad, pad, pad, pad);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor(opt.bgHex));
-        bg.setCornerRadius(dp(ctxDensity(iv.getContext()), Math.max(8, sizeDp / 4)));
-        bg.setStroke(dp(ctxDensity(iv.getContext()), 1), Color.parseColor("#30363D"));
+        bg.setCornerRadius(dp(ctxDensity(iv.getContext()), Math.max(10, sizeDp / 4)));
+        bg.setStroke(dp(ctxDensity(iv.getContext()), 1), Color.parseColor(DelegateTheme.BORDER));
         iv.setBackground(bg);
     }
 
@@ -172,9 +172,9 @@ public final class DelegateIcons {
         LinearLayout frame = new LinearLayout(ctx);
         frame.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable boxBg = new GradientDrawable();
-        boxBg.setColor(Color.parseColor("#161B22"));
-        boxBg.setCornerRadius(dp(density, 10));
-        boxBg.setStroke(dp(density, 1), Color.parseColor("#30363D"));
+        boxBg.setColor(Color.parseColor(DelegateTheme.BG_CARD_ALT));
+        boxBg.setCornerRadius(dp(density, 14));
+        boxBg.setStroke(dp(density, 1), Color.parseColor(DelegateTheme.BORDER));
         frame.setBackground(boxBg);
         frame.setPadding(dp(density, 6), dp(density, 6), dp(density, 6), dp(density, 6));
 
@@ -206,9 +206,9 @@ public final class DelegateIcons {
                 if (cell == null) continue;
                 boolean isSel = opt.key.equals(selected[0]);
                 GradientDrawable bg = new GradientDrawable();
-                bg.setColor(Color.parseColor(isSel ? "#1C2D42" : "#0D1117"));
-                bg.setCornerRadius(dp(density, 10));
-                bg.setStroke(dp(density, isSel ? 2 : 1), Color.parseColor(isSel ? "#2F81F7" : "#30363D"));
+                bg.setColor(Color.parseColor(isSel ? DelegateTheme.BG_SELECTED : DelegateTheme.BG_PANEL));
+                bg.setCornerRadius(dp(density, 12));
+                bg.setStroke(dp(density, isSel ? 2 : 1), Color.parseColor(isSel ? DelegateTheme.PRIMARY : DelegateTheme.BORDER));
                 cell.setBackground(bg);
             }
         };
@@ -252,7 +252,7 @@ public final class DelegateIcons {
 
                 TextView tv = new TextView(ctx);
                 tv.setText(opt.label);
-                tv.setTextColor(Color.parseColor("#C9D1D9"));
+                tv.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
                 tv.setTextSize(10.5f);
                 tv.setTypeface(Typeface.DEFAULT_BOLD);
                 tv.setGravity(Gravity.CENTER);

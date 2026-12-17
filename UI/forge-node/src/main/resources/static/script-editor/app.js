@@ -4,10 +4,12 @@
 
 const STORAGE_KEY = "forge_node_studio_script_v1";
 const STORAGE_FILENAME_KEY = "forge_node_studio_filename_v1";
+const STORAGE_DIRTY_KEY = "forge_node_studio_dirty_v1";
 
 let appState = {
   model: { nodes: [] },
   baselineModel: null,
+  currentCode: "",
   pendingLiveChanges: [],
   selectedNodeIdx: 0, // array index in model.nodes
   activeSectionTab: "all", // 'all' | 'variables' | 'sensors' | 'elements' | 'programs'
@@ -55,18 +57,25 @@ function updateDefaultScriptButton() {
   if (!btn || !lbl) return;
   const isDefault = Boolean(appState.defaultScript && appState.fileName === appState.defaultScript && !appState.isDirty);
   lbl.textContent = isDefault ? "Default Script" : "Set Default";
-  btn.title = appState.defaultScript
-    ? `Default script: ${appState.defaultScript} (AAU/script/default-script.conf)`
-    : "Set the active .fn script as default in AAU/script/default-script.conf";
+  btn.classList.toggle("btn-default-active", isDefault);
+  const tip = isDefault
+    ? `Default Script: ${appState.defaultScript} (AAU/script/default-script.conf)`
+    : (appState.defaultScript
+      ? `Set as Default Script (current default: ${appState.defaultScript})`
+      : "Set as Default Script (AAU/script/default-script.conf)");
+  btn.setAttribute("data-tooltip", tip);
+  btn.setAttribute("aria-label", tip);
 }
 
 // Initialize Studio
 async function initApp() {
   const savedScript = localStorage.getItem(STORAGE_KEY);
   const savedFileName = localStorage.getItem(STORAGE_FILENAME_KEY);
+  const hasUnsavedDraft = localStorage.getItem(STORAGE_DIRTY_KEY) === "1";
 
   let initialScript = savedScript && savedScript.trim().length > 0 ? savedScript : SAMPLE_FN_SCRIPT;
   let initialFileName = isFnFileName(savedFileName) ? savedFileName.trim() : "script.fn";
+  let initialDirty = hasUnsavedDraft && Boolean(savedScript && savedScript.trim().length > 0);
 
   try {
     const res = await fetch("/api/working-fn", { cache: "no-store" });
@@ -74,7 +83,7 @@ async function initApp() {
       const data = await res.json();
       if (data.defaultScript) {
         appState.defaultScript = String(data.defaultScript).trim();
-        if (data.content && data.content.trim().length > 0) {
+        if (!initialDirty && data.content && data.content.trim().length > 0) {
           initialScript = data.content;
           initialFileName = appState.defaultScript;
         }
@@ -84,9 +93,10 @@ async function initApp() {
 
   appState.fileName = initialFileName;
   appState.model = parseFnScript(initialScript);
+  appState.currentCode = initialScript;
   appState.baselineModel = JSON.parse(JSON.stringify(appState.model));
   appState.selectedNodeIdx = 0;
-  appState.isDirty = false;
+  appState.isDirty = initialDirty;
 
   bindTopbarEvents();
   bindCodePanelEvents();
@@ -213,10 +223,14 @@ function renderAll(updateCodeFromModel = true) {
 
   if (updateCodeFromModel) {
     const code = serializeFnScript(appState.model);
-    elCodeTextarea.value = code;
-    updateCodeLineNumbers();
+    appState.currentCode = code;
+    if (elCodeTextarea) {
+      elCodeTextarea.value = code;
+      updateCodeLineNumbers();
+    }
     localStorage.setItem(STORAGE_KEY, code);
     localStorage.setItem(STORAGE_FILENAME_KEY, appState.fileName);
+    localStorage.setItem(STORAGE_DIRTY_KEY, appState.isDirty ? "1" : "0");
   }
 
   renderDiagnostics();
@@ -382,9 +396,9 @@ function renderWorkspace() {
       </div>
 
       <div style="display:flex;gap:8px;">
-        ${isDelegate || isStream ? "" : `<button class="btn btn-sm btn-secondary" id="btnQuickAddVarModal">＋ Quick Variable</button>`}
-        <button class="btn btn-sm btn-secondary" id="btnDuplicateNode">⧉ Duplicate Node</button>
-        <button class="btn btn-sm btn-danger" id="btnDeleteNode">🗑 Delete Node</button>
+        ${isDelegate || isStream ? "" : `<button type="button" class="btn btn-sm btn-secondary btn-icon-action" id="btnQuickAddVarModal" data-tooltip="Quick Variable" aria-label="Quick Variable"><span data-fn-icon="variable">＋</span></button>`}
+        <button type="button" class="btn btn-sm btn-secondary btn-icon-action" id="btnDuplicateNode" data-tooltip="Duplicate Node" aria-label="Duplicate Node"><span data-fn-icon="copy">⧉</span></button>
+        <button type="button" class="btn btn-sm btn-danger btn-icon-action" id="btnDeleteNode" data-tooltip="Delete Node" aria-label="Delete Node"><span data-fn-icon="trash">🗑</span></button>
       </div>
     </div>
 
@@ -1335,10 +1349,10 @@ function renderVariablesCardHtml(node) {
           <span class="card-title">Node Variables (${node.variables.length})</span>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button class="btn btn-xs btn-secondary" id="btnAddVarPresetSensor" title="Add $e1 and $res01 preset">+ Sensor Vars</button>
-          <button class="btn btn-xs btn-secondary" id="btnAddVarPresetSwitch" title="Add $c and $f switch variables">+ Switch Vars</button>
-          <button class="btn btn-xs btn-secondary" id="btnAddArrayVariable" title="Create a new array variable with variable dropdown picker">＋ Array Variable</button>
-          <button class="btn btn-xs btn-primary" id="btnAddVariable">＋ Add Variable</button>
+          <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddVarPresetSensor" data-tooltip="Add Sensor Variables ($e1, $res01)" aria-label="Add Sensor Variables"><span data-fn-icon="sensor_preset">🌡</span></button>
+          <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddVarPresetSwitch" data-tooltip="Add Switch Variables ($c, $f)" aria-label="Add Switch Variables"><span data-fn-icon="switch_el">⇄</span></button>
+          <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddArrayVariable" data-tooltip="Add Array Variable" aria-label="Add Array Variable"><span data-fn-icon="array_var">▦</span></button>
+          <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddVariable" data-tooltip="Add Variable" aria-label="Add Variable"><span data-fn-icon="variable">＋</span></button>
         </div>
       </div>
       <div class="card-body">
@@ -1417,8 +1431,8 @@ function renderSensorsCardHtml(node) {
             <span>Add necessary variables</span>
           </label>
           <div style="display:flex;gap:6px;">
-            <button class="btn btn-xs btn-primary" id="btnAddSensor">＋ Add Sensor</button>
-            <button class="btn btn-xs btn-primary" id="btnAddSignal">＋ Add Signal</button>
+            <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddSensor" data-tooltip="Add Sensor" aria-label="Add Sensor"><span data-fn-icon="sensor">🌡</span></button>
+            <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddSignal" data-tooltip="Add Signal" aria-label="Add Signal"><span data-fn-icon="signal">📡</span></button>
           </div>
         </div>
       </div>
@@ -1532,9 +1546,9 @@ function renderElementsCardHtml(node) {
             <span>Add necessary variables</span>
           </label>
           <div style="display:flex;gap:6px;">
-            <button class="btn btn-xs btn-primary" id="btnAddSwitch">＋ Switch</button>
-            <button class="btn btn-xs btn-primary" id="btnAddTrigger">＋ Trigger</button>
-            <button class="btn btn-xs btn-primary" id="btnAddList">＋ List</button>
+            <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddSwitch" data-tooltip="Add Switch" aria-label="Add Switch"><span data-fn-icon="switch_el">⇄</span></button>
+            <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddTrigger" data-tooltip="Add Trigger" aria-label="Add Trigger"><span data-fn-icon="bolt">⚡</span></button>
+            <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddList" data-tooltip="Add List" aria-label="Add List"><span data-fn-icon="list_el">☰</span></button>
           </div>
         </div>
       </div>
@@ -1816,10 +1830,10 @@ function renderProgramsCardHtml(node) {
             <span>Add necessary variables</span>
           </label>
           <div style="display:flex;gap:6px;">
-            <button class="btn btn-xs btn-primary" id="btnAddValCondition">＋ valCondition</button>
-            <button class="btn btn-xs btn-primary" id="btnAddSerial">＋ serial</button>
-            <button class="btn btn-xs btn-primary" id="btnAddCounter">＋ counter</button>
-            <button class="btn btn-xs btn-primary" id="btnAddTimeLim">＋ timeLim</button>
+            <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddValCondition" data-tooltip="Add Value Condition (valCondition)" aria-label="Add Value Condition"><span data-fn-icon="condition">⎇</span></button>
+            <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddSerial" data-tooltip="Add Serial Program (serial)" aria-label="Add Serial Program"><span data-fn-icon="serial_prog">☷</span></button>
+            <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddCounter" data-tooltip="Add Counter Program (counter)" aria-label="Add Counter Program"><span data-fn-icon="counter_prog">#</span></button>
+            <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddTimeLim" data-tooltip="Add Time Limit Program (timeLim)" aria-label="Add Time Limit Program"><span data-fn-icon="timer_prog">⏱</span></button>
           </div>
         </div>
       </div>
@@ -3571,9 +3585,14 @@ function syncWithoutFullWorkspaceRerender() {
   renderSidebarNodes();
   renderTopology();
   const code = serializeFnScript(appState.model);
-  elCodeTextarea.value = code;
-  updateCodeLineNumbers();
+  appState.currentCode = code;
+  if (elCodeTextarea) {
+    elCodeTextarea.value = code;
+    updateCodeLineNumbers();
+  }
   localStorage.setItem(STORAGE_KEY, code);
+  localStorage.setItem(STORAGE_FILENAME_KEY, appState.fileName);
+  localStorage.setItem(STORAGE_DIRTY_KEY, "1");
   renderDiagnostics();
 }
 
@@ -3623,16 +3642,24 @@ function addNewNode() {
 }
 
 // Diagnostics & Validation
+function getCurrentCodeText() {
+  if (elCodeTextarea) return elCodeTextarea.value;
+  if (typeof appState.currentCode === "string" && appState.currentCode.length > 0) {
+    return appState.currentCode;
+  }
+  return serializeFnScript(appState.model);
+}
+
 function getCurrentScriptValidation() {
-  const codeText = elCodeTextarea ? elCodeTextarea.value : "";
+  const codeText = getCurrentCodeText();
   const syntaxDiags =
-    typeof validateFnTextSyntax === "function" && elCodeTextarea
+    typeof validateFnTextSyntax === "function" && (elCodeTextarea || appState.currentCode)
       ? validateFnTextSyntax(codeText)
       : [];
 
   let modelToValidate = appState.model;
   const serializedModel = serializeFnScript(appState.model);
-  if (elCodeTextarea && codeText.trim() !== serializedModel.trim()) {
+  if (codeText.trim() !== serializedModel.trim()) {
     try {
       const parsedFromCode = parseFnScript(codeText);
       if (parsedFromCode && Array.isArray(parsedFromCode.nodes)) {
@@ -3716,6 +3743,8 @@ function renderDiagnostics() {
       const targetId = parseInt(btn.dataset.nodeId, 10);
       const foundIdx = appState.model.nodes.findIndex((n) => Number(n.index) === targetId);
       if (foundIdx !== -1) {
+        const diagModal = document.getElementById("diagnosticsModal");
+        if (diagModal) diagModal.classList.add("hidden");
         appState.selectedNodeIdx = foundIdx;
         renderAll(false);
       }
@@ -3921,7 +3950,7 @@ function bindTopbarEvents() {
             showToast(`Set "${activeName}" as default and automatically restarted Local AAU`);
           } else if (defData.remoteAauRestartRequired) {
             showToast(`Set "${activeName}" as default`);
-            openRemoteAauRestartModal(elCodeTextarea.value, activeName, []);
+            openRemoteAauRestartModal(getCurrentCodeText(), activeName, []);
           } else {
             showToast(`Set "${activeName}" as default script (AAU/script/default-script.conf)`);
           }
@@ -3947,8 +3976,8 @@ function bindTopbarEvents() {
       fileName += ".fn";
     }
 
-    const code = elCodeTextarea.value.trim() !== serializeFnScript(appState.model).trim()
-      ? elCodeTextarea.value
+    const code = getCurrentCodeText().trim() !== serializeFnScript(appState.model).trim()
+      ? getCurrentCodeText()
       : serializeFnScript(appState.model);
     try {
       let oldModelForDiff = appState.baselineModel;
@@ -4015,6 +4044,7 @@ function bindTopbarEvents() {
       renderAll(false);
       localStorage.setItem(STORAGE_KEY, code);
       localStorage.setItem(STORAGE_FILENAME_KEY, savedName);
+      localStorage.setItem(STORAGE_DIRTY_KEY, "0");
 
       const localRestarted = Boolean(aauSaveOutcome?.localAauRestarted);
       const remoteRestartRequired = Boolean(aauSaveOutcome?.remoteAauRestartRequired);
@@ -4143,13 +4173,13 @@ function bindTopbarEvents() {
   // Download .fn file
   document.getElementById("btnDownloadFile").addEventListener("click", () => {
     if (!ensureScriptValidForSave()) return;
-    const code = elCodeTextarea.value.trim() !== serializeFnScript(appState.model).trim()
-      ? elCodeTextarea.value
+    const code = getCurrentCodeText().trim() !== serializeFnScript(appState.model).trim()
+      ? getCurrentCodeText()
       : serializeFnScript(appState.model);
     downloadFnFile(code, appState.fileName || "script.fn");
   });
 
-  // Click validation badge to jump to Diagnostics tab
+  // Click validation badge to inspect Diagnostics
   elValidationBadge.addEventListener("click", () => {
     switchCodeTab("diagnostics");
   });
@@ -4185,16 +4215,30 @@ function downloadFnFile(content, filename) {
   showToast(`Downloaded ${a.download}`);
 }
 
-// Code Panel Events & Sync
+// Code Panel / Diagnostics Modal Events & Sync
 function bindCodePanelEvents() {
+  const diagModal = document.getElementById("diagnosticsModal");
+  if (diagModal) {
+    const closeDiag = () => diagModal.classList.add("hidden");
+    const btnCloseDiag = document.getElementById("btnCloseDiagnosticsModal");
+    const btnFooterDiag = document.getElementById("btnFooterCloseDiagnostics");
+    if (btnCloseDiag) btnCloseDiag.addEventListener("click", closeDiag);
+    if (btnFooterDiag) btnFooterDiag.addEventListener("click", closeDiag);
+    diagModal.addEventListener("click", (e) => {
+      if (e.target === diagModal) closeDiag();
+    });
+  }
+
   document.querySelectorAll(".code-tab").forEach((tab) => {
     tab.addEventListener("click", () => {
       switchCodeTab(tab.dataset.codeTab);
     });
   });
 
+  if (!elCodeTextarea) return;
+
   elCodeTextarea.addEventListener("scroll", () => {
-    elLineNumbers.scrollTop = elCodeTextarea.scrollTop;
+    if (elLineNumbers) elLineNumbers.scrollTop = elCodeTextarea.scrollTop;
   });
 
   elCodeTextarea.addEventListener("input", () => {
@@ -4202,13 +4246,14 @@ function bindCodePanelEvents() {
     appState.isDirty = true;
     elStatusDot.className = "status-dot dirty";
 
-    if (elChkAutoSyncCode.checked) {
+    if (elChkAutoSyncCode && elChkAutoSyncCode.checked) {
       try {
         const parsed = parseFnScript(elCodeTextarea.value);
         if (parsed && parsed.nodes.length > 0) {
           appState.model = parsed;
           renderAll(false);
           localStorage.setItem(STORAGE_KEY, elCodeTextarea.value);
+          localStorage.setItem(STORAGE_DIRTY_KEY, "1");
           return;
         }
       } catch (_) {
@@ -4218,35 +4263,49 @@ function bindCodePanelEvents() {
     renderDiagnostics();
   });
 
-  document.getElementById("btnApplyCode").addEventListener("click", () => {
-    const syntaxDiags = typeof validateFnTextSyntax === "function" ? validateFnTextSyntax(elCodeTextarea.value) : [];
-    if (syntaxDiags.some((d) => d.severity === "error")) {
-      renderDiagnostics();
-      switchCodeTab("diagnostics");
-      showToast("Cannot sync: code has syntax error(s). Check Diagnostics.");
-      return;
-    }
-    const parsed = parseFnScript(elCodeTextarea.value);
-    appState.model = parsed;
-    renderAll(true);
-    showToast("Synced .fn code to visual editor");
-  });
+  const btnApplyCode = document.getElementById("btnApplyCode");
+  if (btnApplyCode) {
+    btnApplyCode.addEventListener("click", () => {
+      const syntaxDiags = typeof validateFnTextSyntax === "function" ? validateFnTextSyntax(elCodeTextarea.value) : [];
+      if (syntaxDiags.some((d) => d.severity === "error")) {
+        renderDiagnostics();
+        switchCodeTab("diagnostics");
+        showToast("Cannot sync: code has syntax error(s). Check Diagnostics.");
+        return;
+      }
+      const parsed = parseFnScript(elCodeTextarea.value);
+      appState.model = parsed;
+      renderAll(true);
+      showToast("Synced .fn code to visual editor");
+    });
+  }
 
-  document.getElementById("btnCopyCode").addEventListener("click", async () => {
-    await navigator.clipboard.writeText(elCodeTextarea.value);
-    showToast("Copied .fn script to clipboard");
-  });
+  const btnCopyCode = document.getElementById("btnCopyCode");
+  if (btnCopyCode) {
+    btnCopyCode.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(elCodeTextarea.value);
+      showToast("Copied .fn script to clipboard");
+    });
+  }
 }
 
 function switchCodeTab(tabName) {
+  const diagModal = document.getElementById("diagnosticsModal");
+  if (tabName === "diagnostics" && diagModal && !document.getElementById("tabDiagnosticsContent")) {
+    diagModal.classList.remove("hidden");
+    return;
+  }
   document.querySelectorAll(".code-tab").forEach((t) => {
     t.classList.toggle("active", t.dataset.codeTab === tabName);
   });
-  document.getElementById("tabCodeContent").classList.toggle("active", tabName === "code");
-  document.getElementById("tabDiagnosticsContent").classList.toggle("active", tabName === "diagnostics");
+  const codeTabEl = document.getElementById("tabCodeContent");
+  const diagTabEl = document.getElementById("tabDiagnosticsContent");
+  if (codeTabEl) codeTabEl.classList.toggle("active", tabName === "code");
+  if (diagTabEl) diagTabEl.classList.toggle("active", tabName === "diagnostics");
 }
 
 function updateCodeLineNumbers() {
+  if (!elCodeTextarea || !elLineNumbers || !elCodeStats) return;
   const lines = elCodeTextarea.value.split("\n").length;
   const nums = [];
   for (let i = 1; i <= lines; i++) nums.push(i);

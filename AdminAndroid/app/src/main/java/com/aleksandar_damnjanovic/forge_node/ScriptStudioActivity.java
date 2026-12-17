@@ -6,6 +6,8 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.ViewGroup;
 import android.webkit.WebView;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -27,8 +29,8 @@ public class ScriptStudioActivity extends BaseForgeActivity {
 
     private LinearLayout controlBar;
     private TextView tvActiveDefaultScript;
-    private TextView btnChangeDefaultScript;
-    private TextView btnSaveActiveScript;
+    private ImageView btnChangeDefaultScript;
+    private FrameLayout btnSaveActiveScript;
     private WebView webView;
     private String currentDefaultScript = "script.fn";
     private final android.os.Handler studioPollHandler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -71,7 +73,7 @@ public class ScriptStudioActivity extends BaseForgeActivity {
             "    bar.innerHTML = `" +
             "      <span style='font-size:11.5px;font-weight:700;color:var(--text-muted);white-space:nowrap;'>Node:</span>" +
             "      <select id='fnMobileNodeSelect' class='select select-sm input-mono'></select>" +
-            "      <button type='button' id='fnMobileAddNodeBtn' class='btn btn-sm btn-primary' style='white-space:nowrap;'>＋ New Node</button>" +
+            "      <button type='button' id='fnMobileAddNodeBtn' class='btn btn-sm btn-primary btn-icon-action' data-tooltip='Add Node' aria-label='Add Node'><span data-fn-icon='add_node'>＋</span></button>" +
             "    `;" +
             "    layout.insertBefore(bar, layout.firstChild);" +
             "    const sel = document.getElementById('fnMobileNodeSelect');" +
@@ -173,7 +175,7 @@ public class ScriptStudioActivity extends BaseForgeActivity {
 
     @Override
     protected String getScreenTitle() {
-        return "📝 .fn Script Studio";
+        return "Forge Node Studio";
     }
 
     @Override
@@ -214,23 +216,15 @@ public class ScriptStudioActivity extends BaseForgeActivity {
         tvActiveDefaultScript.setLayoutParams(lblLp);
         controlBar.addView(tvActiveDefaultScript);
 
-        btnChangeDefaultScript = new TextView(this);
-        btnChangeDefaultScript.setText("🗄 Change Default");
-        btnChangeDefaultScript.setTextSize(11.5f);
-        btnChangeDefaultScript.setTypeface(Typeface.DEFAULT_BOLD);
-        btnChangeDefaultScript.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (6 * d));
+        btnChangeDefaultScript = ThemeEngine.makePapirusIconView(this, R.drawable.ic_papirus_harddisk, "Change Default Script", 36, 7);
         LinearLayout.LayoutParams chgLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                Math.round(36 * d), Math.round(36 * d));
         chgLp.setMargins((int) (6 * d), 0, (int) (6 * d), 0);
         btnChangeDefaultScript.setLayoutParams(chgLp);
         btnChangeDefaultScript.setOnClickListener(v -> openChangeDefaultScriptDialog());
         controlBar.addView(btnChangeDefaultScript);
 
-        btnSaveActiveScript = new TextView(this);
-        btnSaveActiveScript.setText("💾 Save");
-        btnSaveActiveScript.setTextSize(11.5f);
-        btnSaveActiveScript.setTypeface(Typeface.DEFAULT_BOLD);
-        btnSaveActiveScript.setPadding((int) (12 * d), (int) (6 * d), (int) (12 * d), (int) (6 * d));
+        btnSaveActiveScript = ThemeEngine.makePrimaryPapirusBox(this, R.drawable.ic_papirus_save, "Save Active Script", 38, 36);
         btnSaveActiveScript.setOnClickListener(v -> {
             if (webView != null) {
                 webView.evaluateJavascript("if(window.__saveActiveDefaultScriptFromAndroid) window.__saveActiveDefaultScriptFromAndroid();", null);
@@ -270,9 +264,11 @@ public class ScriptStudioActivity extends BaseForgeActivity {
         controlBar.setBackgroundColor(p.bgCard);
         tvActiveDefaultScript.setTextColor(p.textMain);
         ThemeEngine.styleRoundedBox(btnChangeDefaultScript, p.bgHover, p.border, btnRadius, 2);
-        btnChangeDefaultScript.setTextColor(p.textMain);
         ThemeEngine.styleRoundedBox(btnSaveActiveScript, p.primary, p.primary, btnRadius, 0);
-        btnSaveActiveScript.setTextColor(0xFFFFFFFF);
+        android.view.View innerSave = btnSaveActiveScript.findViewWithTag("papirus_inner_icon");
+        if (innerSave != null) {
+            ThemeEngine.styleRoundedBox(innerSave, 0xECFFFFFF, 0, Math.max(4f, btnRadius - 3f), 0);
+        }
     }
 
     private void fetchDefaultScriptName() {

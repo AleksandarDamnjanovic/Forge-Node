@@ -12,11 +12,13 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.widget.TooltipCompat;
 
 import org.json.JSONObject;
 
@@ -45,7 +47,7 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
     private LinearLayout adminSubNav;
     private TextView tvTopTitle;
     private TextView tvTopSubtitle;
-    private TextView btnSignOut;
+    private ImageView btnSignOut;
     private LinearLayout contentContainer;
     private LinearLayout bottomNav;
     private final android.os.Handler themePollHandler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -136,11 +138,7 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
 
         topBar.addView(titleCol);
 
-        btnSignOut = new TextView(this);
-        btnSignOut.setText("Sign Out");
-        btnSignOut.setTextSize(12f);
-        btnSignOut.setTypeface(Typeface.DEFAULT_BOLD);
-        btnSignOut.setPadding((int) (12 * d), (int) (6 * d), (int) (12 * d), (int) (6 * d));
+        btnSignOut = ThemeEngine.makePapirusIconView(this, R.drawable.ic_papirus_logout, "Sign Out", 36, 7);
         btnSignOut.setOnClickListener(v -> performLogout());
         topBar.addView(btnSignOut);
 
@@ -161,10 +159,10 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
         adminSubNav.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         if (getNavTabIndex() == 0) {
-            addAdminSubTab(0, "Studio", ScriptStudioActivity.class);
-            addAdminSubTab(1, "Monitor", RealTimeMonitorActivity.class);
-            addAdminSubTab(2, "Stream", LiveMqttStreamActivity.class);
-            addAdminSubTab(3, "Meta", MetaActivity.class);
+            addAdminSubTab(0, R.drawable.ic_papirus_desktop, "Script Studio", ScriptStudioActivity.class);
+            addAdminSubTab(1, R.drawable.ic_papirus_mqtt_monitor, "Real Time Monitor", RealTimeMonitorActivity.class);
+            addAdminSubTab(2, R.drawable.ic_papirus_signal, "Live MQTT Stream", LiveMqttStreamActivity.class);
+            addAdminSubTab(3, R.drawable.ic_papirus_lock, "Meta & Diagnostics", MetaActivity.class);
             rootContainer.addView(adminSubNav);
 
             View subDiv = new View(this);
@@ -198,27 +196,38 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
         bottomNav.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        addIconNavTab(0, R.drawable.ic_tab_admin, "Admin");
-        addIconNavTab(1, R.drawable.ic_tab_ai, "AI Assistant");
+        addIconNavTab(0, R.drawable.ic_papirus_forge_node, "Admin Console");
+        addIconNavTab(1, R.drawable.ic_papirus_assistant, "AI Assistant");
 
         rootContainer.addView(bottomNav);
         setContentView(rootContainer);
     }
 
-    private void addAdminSubTab(int subIdx, String label, Class<?> targetActivity) {
+    private void addAdminSubTab(int subIdx, int iconRes, String tooltip, Class<?> targetActivity) {
         float d = getResources().getDisplayMetrics().density;
-        TextView tab = new TextView(this);
-        tab.setText(label);
-        tab.setTextSize(11.5f);
+        LinearLayout tab = new LinearLayout(this);
+        tab.setOrientation(LinearLayout.HORIZONTAL);
         tab.setGravity(Gravity.CENTER);
         tab.setPadding((int) (6 * d), (int) (6 * d), (int) (6 * d), (int) (6 * d));
-        tab.setTypeface(null, subIdx == getAdminSubTabIndex() ? Typeface.BOLD : Typeface.NORMAL);
+        tab.setContentDescription(tooltip);
+        TooltipCompat.setTooltipText(tab, tooltip);
         tab.setTag("admin_sub_" + subIdx);
+        tab.setClickable(true);
+        tab.setFocusable(true);
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lp.setMargins((int) (3 * d), 0, (int) (3 * d), 0);
         tab.setLayoutParams(lp);
+
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(iconRes);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int innerPad = Math.round(3 * d);
+        iv.setPadding(innerPad, innerPad, innerPad, innerPad);
+        iv.setTag("admin_sub_icon_" + subIdx);
+        iv.setLayoutParams(new LinearLayout.LayoutParams((int) (26 * d), (int) (26 * d)));
+        tab.addView(iv);
 
         tab.setOnClickListener(v -> {
             if (subIdx == getAdminSubTabIndex()) return;
@@ -251,6 +260,7 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
         tabWrap.setGravity(Gravity.CENTER);
         tabWrap.setPadding((int) (8 * d), (int) (8 * d), (int) (8 * d), (int) (8 * d));
         tabWrap.setContentDescription(contentDesc);
+        TooltipCompat.setTooltipText(tabWrap, contentDesc);
         tabWrap.setTag("nav_tab_" + idx);
         tabWrap.setClickable(true);
         tabWrap.setFocusable(true);
@@ -262,8 +272,11 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
 
         ImageView iv = new ImageView(this);
         iv.setImageResource(iconRes);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int innerPad = Math.round(3 * d);
+        iv.setPadding(innerPad, innerPad, innerPad, innerPad);
         iv.setTag("nav_icon_" + idx);
-        iv.setLayoutParams(new LinearLayout.LayoutParams((int) (24 * d), (int) (24 * d)));
+        iv.setLayoutParams(new LinearLayout.LayoutParams((int) (28 * d), (int) (28 * d)));
         tabWrap.addView(iv);
 
         tabWrap.setOnClickListener(v -> {
@@ -287,17 +300,13 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
         float btnRadius = ThemeEngine.getCornerRadiusDp(uiStyle, true);
 
         Window window = getWindow();
-        if (window != null) {
-            window.setStatusBarColor(p.bgPanel);
-            window.setNavigationBarColor(p.bgPanel);
-        }
+        ThemeEngine.applySystemBarsAppearance(window, p);
 
         rootContainer.setBackgroundColor(p.bgApp);
         topBar.setBackgroundColor(p.bgPanel);
         tvTopTitle.setTextColor(p.textMain);
         tvTopSubtitle.setTextColor(p.textMuted);
         ThemeEngine.styleRoundedBox(btnSignOut, p.bgHover, p.border, btnRadius, 2);
-        btnSignOut.setTextColor(p.textMain);
 
         for (int i = 0; i < rootContainer.getChildCount(); i++) {
             View child = rootContainer.getChildAt(i);
@@ -310,14 +319,23 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
             adminSubNav.setBackgroundColor(p.bgPanel);
             for (int i = 0; i < 4; i++) {
                 View v = adminSubNav.findViewWithTag("admin_sub_" + i);
-                if (v instanceof TextView tv) {
-                    boolean active = (i == getAdminSubTabIndex());
+                View iconV = adminSubNav.findViewWithTag("admin_sub_icon_" + i);
+                boolean active = (i == getAdminSubTabIndex());
+                if (v != null) {
                     if (active) {
-                        ThemeEngine.styleRoundedBox(tv, p.primary, p.primary, btnRadius, 0);
-                        tv.setTextColor(0xFFFFFFFF);
+                        ThemeEngine.styleRoundedBox(v, p.primary, p.primary, btnRadius, 0);
                     } else {
-                        ThemeEngine.styleRoundedBox(tv, p.bgCard, p.border, btnRadius, 2);
-                        tv.setTextColor(p.textMuted);
+                        ThemeEngine.styleRoundedBox(v, p.bgCard, p.border, btnRadius, 2);
+                    }
+                }
+                if (iconV instanceof ImageView iv) {
+                    iv.clearColorFilter();
+                    if (active) {
+                        ThemeEngine.styleRoundedBox(iv, 0xECFFFFFF, 0, Math.max(4f, btnRadius - 3f), 0);
+                        iv.setAlpha(1.0f);
+                    } else {
+                        iv.setBackground(null);
+                        iv.setAlpha(0.85f);
                     }
                 }
             }
@@ -329,12 +347,15 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
             View iconV = bottomNav.findViewWithTag("nav_icon_" + i);
             if (v != null && iconV instanceof ImageView iv) {
                 boolean active = (i == getNavTabIndex());
+                iv.clearColorFilter();
                 if (active) {
                     ThemeEngine.styleRoundedBox(v, p.primary, p.primary, btnRadius, 0);
-                    iv.setColorFilter(0xFFFFFFFF);
+                    ThemeEngine.styleRoundedBox(iv, 0xECFFFFFF, 0, Math.max(4f, btnRadius - 3f), 0);
+                    iv.setAlpha(1.0f);
                 } else {
                     ThemeEngine.styleRoundedBox(v, p.bgCard, p.border, btnRadius, 2);
-                    iv.setColorFilter(p.textMuted);
+                    iv.setBackground(null);
+                    iv.setAlpha(0.82f);
                 }
             }
         }
@@ -355,9 +376,9 @@ public abstract class BaseForgeActivity extends AppCompatActivity {
             if (res.isOk()) {
                 try {
                     JSONObject obj = new JSONObject(res.body);
-                    String colorTheme = obj.optString("colorTheme", obj.optString("theme", "github-dark"));
-                    String uiStyle = obj.optString("uiStyle", "forge-classic");
-                    String iconPack = obj.optString("iconPack", "emoji");
+                    String colorTheme = obj.optString("colorTheme", obj.optString("theme", "frosted-light"));
+                    String uiStyle = obj.optString("uiStyle", "frosted-bento");
+                    String iconPack = obj.optString("iconPack", "papirus");
                     boolean changed = !colorTheme.equals(session.getColorTheme())
                             || !uiStyle.equals(session.getUiStyle())
                             || !iconPack.equals(session.getIconPack());

@@ -90,7 +90,7 @@ MERGED from [androidx.versionedparcelable:versionedparcelable:1.1.1] /home/irish
 	android:allowBackup
 		ADDED from /home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:8:9-35
 	android:theme
-		ADDED from /home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:13:9-59
+		ADDED from /home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:13:9-65
 	android:usesCleartextTraffic
 		ADDED from /home/irishpub/Programming/Forge Node/DelegateAndroid/app/src/main/AndroidManifest.xml:14:9-44
 activity#com.aleksandar_damnjanovic.forge_node_delegate.DelegatesActivity

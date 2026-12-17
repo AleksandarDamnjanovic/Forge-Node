@@ -6,7 +6,7 @@
   <title>Forge Node — Spark Node Map</title>
   <link rel="icon" type="image/png" href="Forge Node Studio Icon.png" />
   <link rel="stylesheet" href="styles.css?v=6" />
-  <script src="/theme.js"></script>
+  <script src="/theme.js?v=2"></script>
   <style>
     body {
       height: 100vh;
@@ -18,6 +18,8 @@
     .map-topbar {
       min-height: 68px;
       background: var(--bg-panel);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
       border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
@@ -31,11 +33,11 @@
       position: relative;
       flex: 1;
       overflow: hidden;
-      background-color: #070b11;
+      background-color: transparent;
       background-image:
-        radial-gradient(circle at 50% 45%, rgba(240, 136, 62, 0.08) 0%, rgba(47, 129, 247, 0.06) 38%, transparent 70%),
-        linear-gradient(rgba(88, 166, 255, 0.05) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(88, 166, 255, 0.05) 1px, transparent 1px);
+        radial-gradient(circle at 50% 45%, rgba(47, 129, 247, 0.10) 0%, rgba(137, 87, 229, 0.06) 42%, transparent 72%),
+        linear-gradient(rgba(47, 129, 247, 0.06) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(47, 129, 247, 0.06) 1px, transparent 1px);
       background-size: 100% 100%, 32px 32px, 32px 32px;
       cursor: grab;
     }
@@ -56,7 +58,7 @@
       cursor: grabbing;
     }
     .node-card-svg:hover {
-      filter: drop-shadow(0 0 14px rgba(240, 136, 62, 0.55));
+      filter: drop-shadow(0 8px 18px rgba(47, 129, 247, 0.28));
     }
     .spark-frame-pulse {
       animation: sparkPulse 3.4s ease-in-out infinite;
@@ -92,12 +94,13 @@
       z-index: 100;
       min-width: 260px;
       max-width: 380px;
-      background: rgba(13, 17, 23, 0.96);
-      border: 1px solid rgba(240, 136, 62, 0.6);
-      border-radius: 10px;
-      padding: 12px 14px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65), 0 0 20px rgba(240, 136, 62, 0.18);
-      backdrop-filter: blur(8px);
+      background: var(--bg-card);
+      border: 1px solid var(--border-strong, var(--border));
+      border-radius: var(--fn-radius-md, 14px);
+      padding: 13px 15px;
+      box-shadow: var(--fn-shadow-card, 0 12px 32px rgba(15, 23, 42, 0.18));
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
       color: var(--text-main);
       font-size: 12px;
       line-height: 1.45;
@@ -112,20 +115,20 @@
       gap: 8px;
       font-size: 13.5px;
       font-weight: 700;
-      color: #f0f6fc;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      color: var(--text-main);
+      border-bottom: 1px solid var(--border);
       padding-bottom: 6px;
       margin-bottom: 8px;
     }
     .hud-badge {
       font-family: var(--font-mono);
       font-size: 10.5px;
-      padding: 2px 7px;
-      border-radius: 999px;
+      padding: 2px 8px;
+      border-radius: var(--fn-radius-pill, 999px);
       font-weight: 700;
-      background: rgba(240, 136, 62, 0.18);
-      color: #f0883e;
-      border: 1px solid rgba(240, 136, 62, 0.45);
+      background: rgba(217, 107, 39, 0.14);
+      color: var(--orange);
+      border: 1px solid rgba(217, 107, 39, 0.35);
     }
     .hud-kv {
       display: grid;
@@ -134,36 +137,38 @@
       font-size: 11.5px;
     }
     .hud-k {
-      color: #8b949e;
+      color: var(--text-muted);
       font-weight: 600;
     }
     .hud-v {
-      color: #e6edf3;
+      color: var(--text-main);
       font-family: var(--font-mono);
       word-break: break-word;
     }
     .hud-section {
       margin-top: 8px;
       padding-top: 6px;
-      border-top: 1px dashed rgba(255, 255, 255, 0.12);
+      border-top: 1px dashed var(--border-strong, var(--border));
       font-size: 11px;
-      color: #c9d1d9;
+      color: var(--text-muted);
     }
     .map-legend {
       position: absolute;
       bottom: 14px;
       left: 14px;
-      background: rgba(13, 17, 23, 0.9);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px 14px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-strong, var(--border));
+      border-radius: var(--fn-radius-md, 14px);
+      padding: 10px 15px;
       display: flex;
       align-items: center;
       gap: 12px;
       flex-wrap: wrap;
       font-size: 11px;
       color: var(--text-muted);
-      backdrop-filter: blur(6px);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      box-shadow: var(--fn-shadow-card, 0 8px 24px rgba(15, 23, 42, 0.12));
       z-index: 10;
     }
     .legend-group {
@@ -175,7 +180,7 @@
     .legend-sep {
       width: 1px;
       height: 16px;
-      background: rgba(255, 255, 255, 0.14);
+      background: var(--border-strong, var(--border));
     }
     .legend-item {
       display: inline-flex;
@@ -190,17 +195,17 @@
     .legend-module-swatch {
       width: 14px;
       height: 11px;
-      clip-path: polygon(3px 0, calc(100% - 3px) 0, 100% 3px, 100% calc(100% - 3px), calc(100% - 3px) 100%, 3px 100%, 0 calc(100% - 3px), 0 3px);
+      border-radius: 4px;
       border: 1.5px solid currentColor;
       box-sizing: border-box;
     }
     .legend-module-swatch.spark {
-      color: #f0883e;
-      background: rgba(240, 136, 62, 0.22);
+      color: var(--orange);
+      background: rgba(217, 107, 39, 0.18);
     }
     .legend-module-swatch.external {
-      color: #58a6ff;
-      background: repeating-linear-gradient(-45deg, rgba(88, 166, 255, 0.22), rgba(88, 166, 255, 0.22) 2px, rgba(13, 17, 23, 0.85) 2px, rgba(13, 17, 23, 0.85) 4px);
+      color: var(--primary);
+      background: rgba(47, 129, 247, 0.16);
     }
   </style>
 </head>
@@ -219,17 +224,20 @@
         <span class="streamer-pill-dot"></span>
         <span id="mapStreamerLabel">🎥 Streamer: Disconnected</span>
       </a>
-      <a href="/script-editor/index.html" class="btn btn-secondary" style="text-decoration:none;">
-        <span>📝</span> Back to Studio
+      <a href="/script-editor/index.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Back to Forge Node Studio" aria-label="Back to Forge Node Studio">
+        <span data-fn-icon="back">←</span><span data-fn-icon="desktop">🖥</span>
       </a>
-      <a href="/index.html" class="btn btn-secondary" style="text-decoration:none;">
-        <span>🏠</span> Main Hub
+      <a href="/script-editor/code-editor.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Open Code Editor" aria-label="Open Code Editor">
+        <span data-fn-icon="code_editor">💻</span>
       </a>
-      <button type="button" class="btn btn-secondary" id="btnToggleAnim">⏸ Pause Flow</button>
-      <button type="button" class="btn btn-secondary" id="btnZoomOut">－</button>
-      <button type="button" class="btn btn-secondary" id="btnZoomReset">100%</button>
-      <button type="button" class="btn btn-secondary" id="btnZoomIn">＋</button>
-      <button type="button" class="btn btn-primary" id="btnRefreshMap">↻ Refresh</button>
+      <a href="/index.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Return to Main Hub" aria-label="Return to Main Hub">
+        <span data-fn-icon="home">🏠</span>
+      </a>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnToggleAnim" data-tooltip="Pause Flow" aria-label="Pause Flow"><span data-fn-icon="pause">⏸</span></button>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnZoomOut" data-tooltip="Zoom Out" aria-label="Zoom Out"><span data-fn-icon="minus">－</span></button>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnZoomReset" data-tooltip="Reset Zoom (100%)" aria-label="Reset Zoom (100%)"><span data-fn-icon="search">🔍</span></button>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnZoomIn" data-tooltip="Zoom In" aria-label="Zoom In"><span data-fn-icon="plus">＋</span></button>
+      <button type="button" class="btn btn-primary btn-icon-action" id="btnRefreshMap" data-tooltip="Refresh Node Map" aria-label="Refresh Node Map"><span data-fn-icon="refresh">🔄</span></button>
     </div>
   </header>
 
@@ -238,21 +246,21 @@
 
     <div class="map-legend">
       <span class="legend-group">
-        <strong style="color:#e6edf3;font-size:10.5px;letter-spacing:0.5px;">MODULES:</strong>
+        <strong style="color:var(--text-main);font-size:10.5px;letter-spacing:0.5px;">MODULES:</strong>
         <span class="legend-item"><span class="legend-module-swatch spark"></span>Spark Module</span>
         <span class="legend-item"><span class="legend-module-swatch external"></span>External Module</span>
-        <span class="legend-item"><span class="legend-dot" style="background:#f0883e;border-radius:2px;"></span>Spark Boundary</span>
+        <span class="legend-item"><span class="legend-dot" style="background:var(--orange);border-radius:3px;"></span>Spark Boundary</span>
       </span>
       <span class="legend-sep"></span>
       <span class="legend-group">
-        <strong style="color:#e6edf3;font-size:10.5px;letter-spacing:0.5px;">NODES:</strong>
-        <span class="legend-item"><span class="legend-dot" style="background:#3fb950;"></span>MASTER</span>
-        <span class="legend-item"><span class="legend-dot" style="background:#8b949e;"></span>SLAVE</span>
-        <span class="legend-item"><span class="legend-dot" style="background:#d29922;"></span>SHUNT</span>
-        <span class="legend-item"><span class="legend-dot" style="background:#58a6ff;"></span>BRIDGE</span>
-        <span class="legend-item"><span class="legend-dot" style="background:#a371f7;"></span>DELEGATE</span>
-        <span class="legend-item"><span class="legend-dot" style="background:#39c5cf;"></span>STREAM</span>
-        <span class="legend-item"><span class="legend-dot" style="background:#f85149;"></span>Remote / Offline Link</span>
+        <strong style="color:var(--text-main);font-size:10.5px;letter-spacing:0.5px;">NODES:</strong>
+        <span class="legend-item"><span class="legend-dot" style="background:#2ea043;"></span>MASTER</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#d96b27;"></span>SLAVE</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#c68611;"></span>SHUNT</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#1b9aaa;"></span>BRIDGE</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#8957e5;"></span>DELEGATE</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#2f81f7;"></span>STREAM</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#e5484d;"></span>Remote / Offline Link</span>
       </span>
     </div>
   </main>
@@ -280,14 +288,14 @@
     let physicsRafId = null;
 
     const ROLE_COLORS = {
-      MASTER: "#3fb950",
-      SLAVE: "#8b949e",
-      SHUNT: "#d29922",
-      BRIDGE: "#58a6ff",
-      DELEGATE: "#a371f7",
-      STREAM: "#39c5cf",
-      REMOTE: "#f85149",
-      SPARK: "#f0883e",
+      MASTER: "#2ea043",
+      SLAVE: "#d96b27",
+      SHUNT: "#c68611",
+      BRIDGE: "#1b9aaa",
+      DELEGATE: "#8957e5",
+      STREAM: "#2f81f7",
+      REMOTE: "#e5484d",
+      SPARK: "#d96b27",
     };
 
     function applyViewBox() {
@@ -365,7 +373,12 @@
     btnToggleAnim.addEventListener("click", () => {
       animPaused = !animPaused;
       stage.classList.toggle("paused", animPaused);
-      btnToggleAnim.textContent = animPaused ? "▶ Resume Flow" : "⏸ Pause Flow";
+      const animTip = animPaused ? "Resume Flow" : "Pause Flow";
+      btnToggleAnim.innerHTML = animPaused
+        ? '<span data-fn-icon="play">▶</span>'
+        : '<span data-fn-icon="pause">⏸</span>';
+      btnToggleAnim.setAttribute("data-tooltip", animTip);
+      btnToggleAnim.setAttribute("aria-label", animTip);
       if (animPaused) svg.pauseAnimations();
       else svg.unpauseAnimations();
     });
@@ -431,7 +444,11 @@
       sparkFrame.rectEl.setAttribute("y", ry.toFixed(1));
       sparkFrame.rectEl.setAttribute("width", rw.toFixed(1));
       sparkFrame.rectEl.setAttribute("height", rh.toFixed(1));
-      sparkFrame.titleEl.setAttribute("x", (rx + 16).toFixed(1));
+      if (sparkFrame.iconEl) {
+        sparkFrame.iconEl.setAttribute("x", (rx + 16).toFixed(1));
+        sparkFrame.iconEl.setAttribute("y", (ry + 10).toFixed(1));
+      }
+      sparkFrame.titleEl.setAttribute("x", (rx + 39).toFixed(1));
       sparkFrame.titleEl.setAttribute("y", (ry + 24).toFixed(1));
     }
 
@@ -542,9 +559,9 @@
         const attachedCount = sys.streamerConnected ? nodes.filter((n) => n.type === "STREAM" && sys.attachedStreamIndices.includes(Number(n.index))).length : 0;
         mapPill.classList.toggle("connected", sys.streamerConnected);
         mapPill.classList.toggle("disconnected", !sys.streamerConnected);
-        mapLbl.textContent = sys.streamerConnected
-          ? `🎥 Streamer: Connected (${attachedCount}/${streamNodesCount} live)`
-          : `🎥 Streamer: Disconnected (${streamNodesCount} offline)`;
+        mapLbl.innerHTML = sys.streamerConnected
+          ? `<span>🎥</span> Streamer: Connected (${attachedCount}/${streamNodesCount} live)`
+          : `<span>🎥</span> Streamer: Disconnected (${streamNodesCount} offline)`;
       }
 
       const inSpark = ["UI"];
@@ -612,20 +629,25 @@
 
       // Spark container frame (auto-tracks localIds in physics loop)
       const frameRect = svgEl("rect", {
-        rx: "20",
-        fill: "rgba(240, 136, 62, 0.05)",
-        stroke: "#f0883e",
+        rx: "24",
+        fill: "rgba(217, 107, 39, 0.05)",
+        stroke: "#d96b27",
         "stroke-width": "2.2",
         "stroke-dasharray": "10 5",
         class: "spark-frame-pulse",
       });
+      const frameIcon = svgEl("image", {
+        href: "/icons/papirus/forge-node.svg",
+        width: "18",
+        height: "18",
+      });
       const frameTitle = svgEl("text", {
-        fill: "#f0883e",
+        fill: "#d96b27",
         "font-size": "15",
         "font-weight": "800",
-        "letter-spacing": "1.6",
+        "letter-spacing": "1.2",
       });
-      frameTitle.textContent = "🔥 Spark";
+      frameTitle.textContent = "Spark";
       frameRect.addEventListener("mouseenter", (e) => {
         showTooltip(`
           <div class="hud-title">
@@ -633,7 +655,7 @@
             <span class="hud-badge">CORE</span>
           </div>
           <div class="hud-kv">
-            <span class="hud-k">UI:</span><span class="hud-v" style="color:#3fb950;">Inside Spark</span>
+            <span class="hud-k">UI:</span><span class="hud-v" style="color:#2ea043;font-weight:700;">Inside Spark</span>
             <span class="hud-k">AAU:</span><span class="hud-v">${sys.aauLocal ? "Inside Spark" : "Remote Unit"}</span>
             <span class="hud-k">MQTT:</span><span class="hud-v">${sys.mqttLocal ? "Inside Spark" : "Remote Unit"}</span>
             <span class="hud-k">AU:</span><span class="hud-v">${sys.auLocal ? "Inside Spark" : "Remote / Disabled"}</span>
@@ -642,8 +664,9 @@
       });
       frameRect.addEventListener("mouseleave", hideTooltip);
       frameLayer.appendChild(frameRect);
+      frameLayer.appendChild(frameIcon);
       frameLayer.appendChild(frameTitle);
-      sparkFrame = { rectEl: frameRect, titleEl: frameTitle, localIds };
+      sparkFrame = { rectEl: frameRect, iconEl: frameIcon, titleEl: frameTitle, localIds };
 
       // Positions for UI, AAU, AU, MQTT (System Modules)
       const unitDefs = [
@@ -651,12 +674,13 @@
           id: "unit-ui",
           x: 700, y: 172,
           icon: "🖥",
+          svgIcon: "/icons/papirus/desktop.svg",
           title: "UI",
           sub: "Dashboard & Studio",
           tag: "SPARK MODULE",
           statusText: "ACTIVE",
-          statusColor: "#3fb950",
-          color: "#f0883e",
+          statusColor: "#2ea043",
+          color: "#d96b27",
           ok: true,
           remote: false,
           info: "Core Forge Node Web UI, Script Studio, and Delegate Gateway module running inside Spark.",
@@ -666,12 +690,13 @@
           x: sys.aauLocal ? 540 : 265,
           y: sys.aauLocal ? 306 : 215,
           icon: "⚙",
+          svgIcon: "/icons/papirus/aau-cpu.svg",
           title: "AAU",
           sub: sys.aauLocal ? "Automation Engine" : "Remote AAU Host",
           tag: sys.aauLocal ? "SPARK MODULE" : "REMOTE MODULE",
           statusText: sys.aauLocal ? (sys.aauRunning ? "RUNNING" : "STOPPED") : "REMOTE",
-          statusColor: sys.aauLocal ? (sys.aauRunning ? "#3fb950" : "#d29922") : ROLE_COLORS.REMOTE,
-          color: sys.aauLocal ? (sys.aauRunning ? "#3fb950" : "#d29922") : ROLE_COLORS.REMOTE,
+          statusColor: sys.aauLocal ? (sys.aauRunning ? "#2ea043" : "#c68611") : ROLE_COLORS.REMOTE,
+          color: sys.aauLocal ? (sys.aauRunning ? "#2ea043" : "#c68611") : ROLE_COLORS.REMOTE,
           ok: sys.aauRunning,
           remote: !sys.aauLocal,
           info: sys.aauLocal
@@ -683,12 +708,13 @@
           x: sys.auLocal ? 860 : 1135,
           y: sys.auLocal ? 306 : 215,
           icon: "🛡",
+          svgIcon: "/icons/papirus/shield.svg",
           title: "AU",
           sub: sys.auLocal ? `TCP Port :${sys.auPort}` : "External / Disabled",
           tag: sys.auLocal ? "SPARK MODULE" : "REMOTE MODULE",
           statusText: sys.auLocal ? (sys.auRunning ? "SERVING" : "STOPPED") : "OFFLINE",
-          statusColor: sys.auLocal ? (sys.auRunning ? "#3fb950" : "#d29922") : ROLE_COLORS.REMOTE,
-          color: sys.auLocal ? (sys.auRunning ? "#3fb950" : "#d29922") : ROLE_COLORS.REMOTE,
+          statusColor: sys.auLocal ? (sys.auRunning ? "#2ea043" : "#c68611") : ROLE_COLORS.REMOTE,
+          color: sys.auLocal ? (sys.auRunning ? "#2ea043" : "#c68611") : ROLE_COLORS.REMOTE,
           ok: sys.auRunning,
           remote: !sys.auLocal,
           info: sys.auLocal
@@ -700,12 +726,13 @@
           x: 700,
           y: sys.mqttLocal ? 442 : 520,
           icon: "📡",
+          svgIcon: "/icons/papirus/mqtt-monitor.svg",
           title: "MQTT Broker",
           sub: sys.mqttLocal ? "Mosquitto TLS" : `${sys.mqttIp}:${sys.mqttPort}`,
           tag: sys.mqttLocal ? "SPARK MODULE" : "REMOTE MODULE",
           statusText: sys.mqttLocal ? (sys.mqttRunning ? "RUNNING" : "STOPPED") : "REMOTE",
-          statusColor: sys.mqttLocal ? (sys.mqttRunning ? "#3fb950" : "#d29922") : ROLE_COLORS.REMOTE,
-          color: sys.mqttLocal ? (sys.mqttRunning ? "#3fb950" : "#d29922") : ROLE_COLORS.REMOTE,
+          statusColor: sys.mqttLocal ? (sys.mqttRunning ? "#2ea043" : "#c68611") : ROLE_COLORS.REMOTE,
+          color: sys.mqttLocal ? (sys.mqttRunning ? "#2ea043" : "#c68611") : ROLE_COLORS.REMOTE,
           ok: sys.mqttRunning,
           remote: !sys.mqttLocal,
           info: sys.mqttLocal
@@ -721,12 +748,13 @@
           x: 1145,
           y: 442,
           icon: "🎬",
+          svgIcon: sys.streamerConnected ? "/icons/papirus/streamer-on.svg" : "/icons/papirus/streamer-off.svg",
           title: "fn-streamer",
           sub: "Media Stream Service",
           tag: "EXTERNAL MODULE",
           statusText: sys.streamerConnected ? "ONLINE" : "OFFLINE",
-          statusColor: sys.streamerConnected ? "#3fb950" : "#f85149",
-          color: sys.streamerConnected ? "#38bdf8" : "#8b949e",
+          statusColor: sys.streamerConnected ? "#2ea043" : "#e5484d",
+          color: sys.streamerConnected ? "#2f81f7" : "#818fa3",
           ok: sys.streamerConnected,
           remote: true,
           info: sys.streamerConnected
@@ -742,17 +770,17 @@
 
       // Internal Spark & Remote Unit connections (orthogonal 90-degree module routing):
       // UI <-> AAU, UI <-> AU, AAU <-> MQTT, AU <-> MQTT
-      drawAnimatedEdge(edgesLayer, "unit-ui", "unit-aau", !sys.aauLocal ? ROLE_COLORS.REMOTE : "#f0883e", "edge-ui-aau", false, !sys.aauLocal, !sys.aauLocal ? "REMOTE AAU" : "UI ↔ AAU", 2.2, 16, "ortho-hv");
-      drawAnimatedEdge(edgesLayer, "unit-ui", "unit-au", !sys.auLocal ? ROLE_COLORS.REMOTE : "#f0883e", "edge-ui-au", false, !sys.auLocal, !sys.auLocal ? "REMOTE AU" : "UI ↔ AU", 2.2, 16, "ortho-hv");
-      drawAnimatedEdge(edgesLayer, "unit-aau", "unit-mqtt", (!sys.aauLocal || !sys.mqttLocal) ? ROLE_COLORS.REMOTE : "#3fb950", "edge-aau-mqtt", false, (!sys.aauLocal || !sys.mqttLocal), (!sys.aauLocal || !sys.mqttLocal) ? "REMOTE MQTT" : "AAU ↔ MQTT", 2.0, 18, "ortho-vh");
-      drawAnimatedEdge(edgesLayer, "unit-au", "unit-mqtt", (!sys.auLocal || !sys.mqttLocal) ? ROLE_COLORS.REMOTE : "#3fb950", "edge-au-mqtt", false, (!sys.auLocal || !sys.mqttLocal), (!sys.auLocal || !sys.mqttLocal) ? "REMOTE MQTT" : "AU ↔ MQTT", 2.0, 18, "ortho-vh");
+      drawAnimatedEdge(edgesLayer, "unit-ui", "unit-aau", !sys.aauLocal ? ROLE_COLORS.REMOTE : "#d96b27", "edge-ui-aau", false, !sys.aauLocal, !sys.aauLocal ? "REMOTE AAU" : "UI ↔ AAU", 2.2, 16, "ortho-hv");
+      drawAnimatedEdge(edgesLayer, "unit-ui", "unit-au", !sys.auLocal ? ROLE_COLORS.REMOTE : "#d96b27", "edge-ui-au", false, !sys.auLocal, !sys.auLocal ? "REMOTE AU" : "UI ↔ AU", 2.2, 16, "ortho-hv");
+      drawAnimatedEdge(edgesLayer, "unit-aau", "unit-mqtt", (!sys.aauLocal || !sys.mqttLocal) ? ROLE_COLORS.REMOTE : "#2ea043", "edge-aau-mqtt", false, (!sys.aauLocal || !sys.mqttLocal), (!sys.aauLocal || !sys.mqttLocal) ? "REMOTE MQTT" : "AAU ↔ MQTT", 2.0, 18, "ortho-vh");
+      drawAnimatedEdge(edgesLayer, "unit-au", "unit-mqtt", (!sys.auLocal || !sys.mqttLocal) ? ROLE_COLORS.REMOTE : "#2ea043", "edge-au-mqtt", false, (!sys.auLocal || !sys.mqttLocal), (!sys.auLocal || !sys.mqttLocal) ? "REMOTE MQTT" : "AU ↔ MQTT", 2.0, 18, "ortho-vh");
 
       if (hasStreamNodes) {
         drawAnimatedEdge(
           edgesLayer,
           "unit-ui",
           "unit-streamer",
-          sys.streamerConnected ? "#3fb950" : "#f85149",
+          sys.streamerConnected ? "#2ea043" : "#e5484d",
           "edge-ui-streamer",
           !sys.streamerConnected,
           sys.streamerConnected,
@@ -909,7 +937,7 @@
           });
           refs.forEach((tid) => {
             if (tid !== n.index && graphEntities.has(`node-${tid}`)) {
-              drawAnimatedEdge(edgesLayer, nid, `node-${tid}`, "rgba(163, 113, 247, 0.55)", `edge-del-${n.index}-${tid}`, true, false, "", 4.0, 14);
+              drawAnimatedEdge(edgesLayer, nid, `node-${tid}`, "rgba(137, 87, 229, 0.55)", `edge-del-${n.index}-${tid}`, true, false, "", 4.0, 14);
             }
           });
         } else if (n.type === "STREAM") {
@@ -919,7 +947,7 @@
             edgesLayer,
             nid,
             stTarget,
-            streamLive ? "#3fb950" : "#f85149",
+            streamLive ? "#2ea043" : "#e5484d",
             `edge-st-${n.index}`,
             !streamLive,
             streamLive,
@@ -938,7 +966,7 @@
           const crossRefs = collectCrossNodeRefs(n);
           crossRefs.forEach((tid) => {
             if (graphEntities.has(`node-${tid}`)) {
-              drawAnimatedEdge(edgesLayer, nid, `node-${tid}`, "rgba(57, 197, 207, 0.55)", `edge-xref-${n.index}-${tid}`, true, false, "", 3.6, 18);
+              drawAnimatedEdge(edgesLayer, nid, `node-${tid}`, "rgba(27, 154, 170, 0.55)", `edge-xref-${n.index}-${tid}`, true, false, "", 3.6, 18);
             }
           });
         }
@@ -1056,127 +1084,86 @@
 
     function drawSystemUnitCard(layer, u) {
       const g = svgEl("g", { class: "node-card-svg" });
-      const w = 208;
-      const h = 84;
+      const w = 216;
+      const h = 88;
       const hw = w / 2;
       const hh = h / 2;
-      const cut = 11;
       const statusCol = u.statusColor || u.color;
 
-      // External modules get an outer dashed perimeter halo to reinforce "outside Spark"
       if (u.remote) {
-        g.appendChild(svgEl("polygon", {
-          points: chamferPoints(hw + 5, hh + 5, cut + 2),
+        g.appendChild(svgEl("rect", {
+          x: -hw - 5, y: -hh - 5, width: w + 10, height: h + 10, rx: "19",
           fill: "none",
-          stroke: u.ok ? u.color : "#f85149",
-          "stroke-width": "1.2",
+          stroke: u.ok ? u.color : "#e5484d",
+          "stroke-width": "1.3",
           "stroke-opacity": "0.55",
           "stroke-dasharray": "5 4",
         }));
       }
 
-      // Port connector lugs on left & right chassis sides
       g.appendChild(svgEl("rect", {
-        x: -hw - 4, y: -11, width: 4, height: 22, rx: "1",
-        fill: u.color, "fill-opacity": "0.75",
+        x: -hw, y: -hh, width: w, height: h, rx: "16",
+        fill: "var(--bg-card-solid, var(--bg-card))",
+        stroke: u.color,
+        "stroke-width": "2",
       }));
+
       g.appendChild(svgEl("rect", {
-        x: hw, y: -11, width: 4, height: 22, rx: "1",
-        fill: u.color, "fill-opacity": "0.75",
-      }));
-
-      // Main chamfered octagonal module chassis
-      g.appendChild(svgEl("polygon", {
-        points: chamferPoints(hw, hh, cut),
-        fill: u.remote ? "url(#extModuleHatch)" : "url(#sparkModuleGrid)",
-        stroke: u.color,
-        "stroke-width": "2.2",
-      }));
-
-      // Inner structural chassis rim
-      g.appendChild(svgEl("polygon", {
-        points: chamferPoints(hw - 4, hh - 4, cut - 2),
-        fill: "none",
-        stroke: u.color,
-        "stroke-width": "0.8",
-        "stroke-opacity": "0.35",
-      }));
-
-      // Top module header bar (chamfered top cap)
-      const headerPts = [
-        `${-hw + cut},${-hh}`,
-        `${hw - cut},${-hh}`,
-        `${hw},${-hh + cut}`,
-        `${hw},${-hh + 24}`,
-        `${-hw},${-hh + 24}`,
-        `${-hw},${-hh + cut}`,
-      ].join(" ");
-      g.appendChild(svgEl("polygon", {
-        points: headerPts,
+        x: -hw, y: -hh, width: w, height: 26, rx: "16",
         fill: u.color,
-        "fill-opacity": u.remote ? "0.18" : "0.22",
-      }));
-      g.appendChild(svgEl("line", {
-        x1: -hw, y1: -hh + 24, x2: hw, y2: -hh + 24,
-        stroke: u.color, "stroke-width": "1", "stroke-opacity": "0.45",
+        "fill-opacity": "0.14",
       }));
 
-      // Module classification label (SPARK MODULE / EXTERNAL MODULE / REMOTE MODULE)
       const tag = svgEl("text", {
-        x: -hw + 14, y: -hh + 15.5,
+        x: -hw + 12, y: -hh + 16.5,
         "text-anchor": "start",
         fill: u.color,
-        "font-size": "9",
+        "font-size": "9.5",
         "font-weight": "800",
-        "font-family": "monospace",
-        "letter-spacing": "0.6",
+        "font-family": "var(--font-mono)",
       });
       tag.textContent = u.tag;
       g.appendChild(tag);
 
-      // Right-aligned live status LED + text inside module header
       const statusTxt = String(u.statusText || (u.ok ? "ONLINE" : "OFFLINE"));
-      const stBadgeW = Math.max(54, statusTxt.length * 6.5 + 18);
-      g.appendChild(svgEl("rect", {
-        x: hw - stBadgeW - 10, y: -hh + 5, width: stBadgeW, height: 14, rx: "3",
-        fill: "rgba(13, 17, 23, 0.78)",
-        stroke: statusCol,
-        "stroke-width": "0.9",
-        "stroke-opacity": "0.75",
-      }));
-      g.appendChild(svgEl("circle", {
-        cx: hw - stBadgeW - 2, cy: -hh + 12, r: "2.8",
-        fill: statusCol,
-      }));
       const stLabel = svgEl("text", {
-        x: hw - 14, y: -hh + 15,
+        x: hw - 12, y: -hh + 16.5,
         "text-anchor": "end",
         fill: statusCol,
-        "font-size": "8.5",
+        "font-size": "9.5",
         "font-weight": "800",
-        "font-family": "monospace",
+        "font-family": "var(--font-mono)",
       });
-      stLabel.textContent = statusTxt;
+      stLabel.textContent = `● ${statusTxt}`;
       g.appendChild(stLabel);
 
-      // Module title with service icon
+      if (u.svgIcon) {
+        const iconOffset = Math.min(68, Math.max(36, u.title.length * 4.5 + 16));
+        g.appendChild(svgEl("image", {
+          href: u.svgIcon,
+          x: -iconOffset,
+          y: -8,
+          width: "18",
+          height: "18",
+        }));
+      }
+
       const title = svgEl("text", {
-        x: 0, y: 6,
+        x: u.svgIcon ? 10 : 0, y: 7,
         "text-anchor": "middle",
-        fill: "#f0f6fc",
-        "font-size": "14",
+        fill: "var(--text-main)",
+        "font-size": "14.5",
         "font-weight": "800",
       });
-      title.textContent = u.icon ? `${u.icon} ${u.title}` : u.title;
+      title.textContent = u.svgIcon ? u.title : (u.icon ? `${u.icon} ${u.title}` : u.title);
       g.appendChild(title);
 
-      // Module subtitle
       const sub = svgEl("text", {
-        x: 0, y: 24,
+        x: 0, y: 25,
         "text-anchor": "middle",
-        fill: "#9da7b3",
-        "font-size": "10",
-        "font-family": "monospace",
+        fill: "var(--text-muted)",
+        "font-size": "10.5",
+        "font-family": "var(--font-mono)",
       });
       sub.textContent = u.sub;
       g.appendChild(sub);
@@ -1185,13 +1172,13 @@
         showTooltip(`
           <div class="hud-title">
             <span>${esc(u.icon ? u.icon + " " + u.title : u.title)}</span>
-            <span class="hud-badge" style="color:${u.color};border-color:${u.color};">${esc(u.tag)}</span>
+            <span class="hud-badge" style="background:${u.color}22;color:${u.color};border-color:${u.color}55;">${esc(u.tag)}</span>
           </div>
           <div class="hud-kv" style="margin-bottom:6px;">
             <span class="hud-k">Kind:</span><span class="hud-v">${u.remote ? "External Infrastructure Module" : "Spark Core Module"}</span>
             <span class="hud-k">State:</span><span class="hud-v" style="color:${statusCol};font-weight:700;">${esc(statusTxt)}</span>
           </div>
-          <div style="font-size:12px;color:#c9d1d9;">${esc(u.info)}</div>
+          <div class="hud-section">${esc(u.info)}</div>
         `, e);
       });
       g.addEventListener("mouseleave", hideTooltip);
@@ -1203,71 +1190,71 @@
       const g = svgEl("g", { class: "node-card-svg" });
       const isStream = n.type === "STREAM";
       const streamLive = isStream && Boolean(sys.streamerConnected) && Array.isArray(sys.attachedStreamIndices) && sys.attachedStreamIndices.includes(Number(n.index));
-      const color = isStream ? (streamLive ? "#3fb950" : "#f85149") : (ROLE_COLORS[n.type] || "#58a6ff");
-      const w = 172;
-      const h = isStream ? 82 : 72;
+      const color = isStream ? (streamLive ? "#2ea043" : "#e5484d") : (ROLE_COLORS[n.type] || "#2f81f7");
+      const w = 186;
+      const h = isStream ? 84 : 78;
 
       g.appendChild(svgEl("rect", {
-        x: -w / 2, y: -h / 2, width: w, height: h, rx: "12",
-        fill: "#11161f",
+        x: -w / 2, y: -h / 2, width: w, height: h, rx: "16",
+        fill: "var(--bg-card-solid, var(--bg-card))",
         stroke: color,
-        "stroke-width": isStream ? "2.2" : "1.8",
+        "stroke-width": isStream ? "2.1" : "1.8",
         "stroke-dasharray": isStream && !streamLive ? "5 4" : "none",
       }));
 
       g.appendChild(svgEl("rect", {
-        x: -w / 2 + 10, y: -h / 2 + 8, width: 72, height: 16, rx: "8",
-        fill: color, "fill-opacity": "0.18",
+        x: -w / 2 + 10, y: -h / 2 + 9, width: 76, height: 18, rx: "9",
+        fill: color, "fill-opacity": "0.15",
       }));
       const typeTxt = svgEl("text", {
-        x: -w / 2 + 46, y: -h / 2 + 19,
+        x: -w / 2 + 48, y: -h / 2 + 21.5,
         "text-anchor": "middle",
         fill: color,
         "font-size": "9.5",
         "font-weight": "800",
-        "font-family": "monospace",
+        "font-family": "var(--font-mono)",
       });
-      typeTxt.textContent = isStream ? "🎥 STREAM" : n.type;
+      typeTxt.textContent = n.type;
       g.appendChild(typeTxt);
 
       const idTxt = svgEl("text", {
-        x: w / 2 - 10, y: -h / 2 + 19,
+        x: w / 2 - 12, y: -h / 2 + 21.5,
         "text-anchor": "end",
-        fill: "#8b949e",
-        "font-size": "10.5",
-        "font-family": "monospace",
+        fill: "var(--text-muted)",
+        "font-size": "11",
+        "font-family": "var(--font-mono)",
       });
       idTxt.textContent = `#${n.index}`;
       g.appendChild(idTxt);
 
       const nameTxt = svgEl("text", {
-        x: 0, y: isStream ? 0 : 6,
+        x: 0, y: isStream ? 4 : 8,
         "text-anchor": "middle",
-        fill: "#f0f6fc",
-        "font-size": "12.5",
+        fill: "var(--text-main)",
+        "font-size": "13.5",
         "font-weight": "700",
       });
       nameTxt.textContent = n.name.length > 20 ? n.name.slice(0, 19) + "…" : n.name;
       g.appendChild(nameTxt);
 
       const topicTxt = svgEl("text", {
-        x: 0, y: isStream ? 16 : 23,
+        x: 0, y: isStream ? 20 : 25,
         "text-anchor": "middle",
-        fill: "#8b949e",
+        fill: "var(--text-muted)",
         "font-size": "10.5",
-        "font-family": "monospace",
+        "font-family": "var(--font-mono)",
       });
       topicTxt.textContent = `topic: ${n.topic}`;
       g.appendChild(topicTxt);
 
       if (isStream) {
         const stTxt = svgEl("text", {
-          x: 0, y: 31,
+          x: 0, y: 34,
           "text-anchor": "middle",
-          fill: streamLive ? "#3fb950" : "#ff7b72",
+          fill: streamLive ? "#2ea043" : "#e5484d",
           "font-size": "9.5",
           "font-weight": "800",
-          "font-family": "monospace",
+          "font-family": "var(--font-mono)",
         });
         stTxt.textContent = streamLive ? "● CONNECTED" : "○ DISCONNECTED";
         g.appendChild(stTxt);
@@ -1282,7 +1269,7 @@
     }
 
     function buildNodeTooltipHtml(n, sys = {}) {
-      const color = ROLE_COLORS[n.type] || "#58a6ff";
+      const color = ROLE_COLORS[n.type] || "#2f81f7";
       let extra = "";
 
       if (n.type === "DELEGATE") {
@@ -1302,7 +1289,7 @@
         const streamLive = Boolean(sys.streamerConnected) && Array.isArray(sys.attachedStreamIndices) && sys.attachedStreamIndices.includes(Number(n.index));
         extra = `
           <div class="hud-section">
-            <div><strong>status:</strong> <span style="color:${streamLive ? "#3fb950" : "#ff7b72"};font-weight:700;">${streamLive ? "CONNECTED to fn-streamer" : "DISCONNECTED"}</span></div>
+            <div><strong>status:</strong> <span style="color:${streamLive ? "#2ea043" : "#e5484d"};font-weight:700;">${streamLive ? "CONNECTED to fn-streamer" : "DISCONNECTED"}</span></div>
             <div><strong>stream user:</strong> ${esc(n.meta?.streamUser || "(unset)")}</div>
             <div><strong>controls:</strong> <code>${esc(ctrls)}</code></div>
           </div>
@@ -1323,7 +1310,7 @@
       return `
         <div class="hud-title">
           <span>#${esc(n.index)} ${esc(n.name)}</span>
-          <span class="hud-badge" style="color:${color};border-color:${color};">${esc(n.type)}</span>
+          <span class="hud-badge" style="background:${color}22;color:${color};border-color:${color}55;">${esc(n.type)}</span>
         </div>
         <div class="hud-kv">
           <span class="hud-k">Topic:</span><span class="hud-v">${esc(n.topic)}</span>

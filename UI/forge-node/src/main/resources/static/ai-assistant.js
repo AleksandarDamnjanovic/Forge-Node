@@ -441,9 +441,20 @@
     const btn = document.createElement("button");
     btn.type = "button";
     btn.id = "btnOpenSparkAi";
-    btn.className = "fn-ai-trigger-btn";
-    btn.title = "Open Spark AI Assistant";
-    btn.innerHTML = `<span>✨</span><span>AI Assistant</span><span class="fn-ai-mode-pill" id="fnAiTriggerModePill">🔒 Private</span>`;
+    const inHeader = Boolean(document.querySelector(".hub-header"));
+    const isStudio = path.includes("/script-editor") || path.includes("/mqtt-monitor") || Boolean(document.querySelector(".topbar-actions")) || inHeader;
+    if (isStudio) {
+      btn.className = inHeader
+        ? "btn btn-sm btn-secondary btn-icon-action"
+        : "btn btn-secondary btn-icon-action";
+      btn.setAttribute("data-tooltip", "Spark AI Assistant");
+      btn.setAttribute("aria-label", "Spark AI Assistant");
+      btn.innerHTML = `<span data-fn-icon="assistant">✨</span>`;
+    } else {
+      btn.className = "fn-ai-trigger-btn";
+      btn.title = "Open Spark AI Assistant";
+      btn.innerHTML = `<span data-fn-icon="assistant">✨</span><span>AI Assistant</span><span class="fn-ai-mode-pill" id="fnAiTriggerModePill">🔒 Private</span>`;
+    }
     btn.addEventListener("click", () => toggleDrawer(true));
 
     const topbarActions = document.querySelector(".topbar-actions");
@@ -680,6 +691,10 @@
     const modeInfo = ACCESS_MODES[aiConfig.accessMode] || ACCESS_MODES.PRIVACY;
     const pill = document.getElementById("fnAiTriggerModePill");
     if (pill) pill.textContent = modeInfo.short;
+    const triggerBtn = document.getElementById("btnOpenSparkAi");
+    if (triggerBtn && triggerBtn.hasAttribute("data-tooltip")) {
+      triggerBtn.setAttribute("data-tooltip", `Spark AI Assistant (${modeInfo.short.replace(/^[^\w]+/, "").trim()})`);
+    }
     const sel = document.getElementById("fnAiAccessModeSelect");
     if (sel) sel.value = aiConfig.accessMode || "PRIVACY";
 

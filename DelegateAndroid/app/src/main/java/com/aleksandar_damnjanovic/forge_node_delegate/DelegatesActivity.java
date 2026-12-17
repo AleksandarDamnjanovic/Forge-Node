@@ -42,6 +42,7 @@ public class DelegatesActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         session = new DelegateSession(this);
+        DelegateTheme.applyLightSystemBars(this);
         buildUi();
         renderProfiles();
     }
@@ -57,17 +58,17 @@ public class DelegatesActivity extends AppCompatActivity {
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#0D1117"));
+        root.setBackgroundColor(Color.parseColor(DelegateTheme.BG_APP));
 
         // Header
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(16), dp(14), dp(16), dp(14));
-        header.setBackgroundColor(Color.parseColor("#161B22"));
+        header.setBackgroundColor(Color.parseColor(DelegateTheme.BG_PANEL));
 
         ImageView icon = new ImageView(this);
-        icon.setImageResource(R.drawable.ic_delegate);
+        icon.setImageResource(R.drawable.ic_papirus_forge_node);
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(42), dp(42));
         iconLp.rightMargin = dp(12);
         icon.setLayoutParams(iconLp);
@@ -79,38 +80,28 @@ public class DelegatesActivity extends AppCompatActivity {
 
         TextView txtTitle = new TextView(this);
         txtTitle.setText("FN Delegates");
-        txtTitle.setTextColor(Color.parseColor("#F0F6FC"));
+        txtTitle.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
         txtTitle.setTextSize(19);
         txtTitle.setTypeface(Typeface.DEFAULT_BOLD);
         titleCol.addView(txtTitle);
 
         txtSubtitle = new TextView(this);
         txtSubtitle.setText("Saved delegates on this phone");
-        txtSubtitle.setTextColor(Color.parseColor("#8B949E"));
+        txtSubtitle.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
         txtSubtitle.setTextSize(12);
         titleCol.addView(txtSubtitle);
 
         header.addView(titleCol);
 
-        Button btnAdd = new Button(this);
-        btnAdd.setText("+ Add");
-        btnAdd.setAllCaps(false);
-        btnAdd.setTextColor(Color.WHITE);
-        btnAdd.setTextSize(13.5f);
-        btnAdd.setTypeface(Typeface.DEFAULT_BOLD);
-        btnAdd.setPadding(dp(14), 0, dp(14), 0);
-        GradientDrawable addBg = new GradientDrawable();
-        addBg.setColor(Color.parseColor("#2F81F7"));
-        addBg.setCornerRadius(dp(9));
-        btnAdd.setBackground(addBg);
-        btnAdd.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38)));
+        FrameLayout btnAdd = DelegateTheme.makePrimaryPapirusButton(
+                this, R.drawable.ic_papirus_plus, "Add Delegate or Stream", DelegateTheme.PRIMARY, 42, 38);
         btnAdd.setOnClickListener(v -> openAddChoiceDialog());
         header.addView(btnAdd);
 
         root.addView(header);
 
         View divider = new View(this);
-        divider.setBackgroundColor(Color.parseColor("#30363D"));
+        divider.setBackgroundColor(Color.parseColor(DelegateTheme.BORDER));
         divider.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
         root.addView(divider);
 
@@ -153,7 +144,7 @@ public class DelegatesActivity extends AppCompatActivity {
         card.setPadding(dp(20), dp(28), dp(20), dp(28));
 
         ImageView icon = new ImageView(this);
-        icon.setImageResource(R.drawable.ic_delegate);
+        icon.setImageResource(R.drawable.ic_papirus_forge_node);
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(64), dp(64));
         iconLp.bottomMargin = dp(14);
         icon.setLayoutParams(iconLp);
@@ -161,7 +152,7 @@ public class DelegatesActivity extends AppCompatActivity {
 
         TextView heading = new TextView(this);
         heading.setText("No Delegates or Streams Added");
-        heading.setTextColor(Color.parseColor("#F0F6FC"));
+        heading.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
         heading.setTextSize(17);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
         heading.setGravity(Gravity.CENTER);
@@ -169,7 +160,7 @@ public class DelegatesActivity extends AppCompatActivity {
 
         TextView desc = new TextView(this);
         desc.setText("Add delegates and stream viewers from one or more Forge Node servers. Each card keeps its own path, credentials, and stream settings on this phone.");
-        desc.setTextColor(Color.parseColor("#8B949E"));
+        desc.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
         desc.setTextSize(13.5f);
         desc.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(
@@ -183,37 +174,16 @@ public class DelegatesActivity extends AppCompatActivity {
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(Gravity.CENTER);
 
-        Button btnAddFirst = new Button(this);
-        btnAddFirst.setText("+ Add Delegate");
-        btnAddFirst.setAllCaps(false);
-        btnAddFirst.setTextColor(Color.WHITE);
-        btnAddFirst.setTextSize(14f);
-        btnAddFirst.setTypeface(Typeface.DEFAULT_BOLD);
-        btnAddFirst.setPadding(dp(16), 0, dp(16), 0);
-        GradientDrawable btnBg = new GradientDrawable();
-        btnBg.setColor(Color.parseColor("#2F81F7"));
-        btnBg.setCornerRadius(dp(10));
-        btnAddFirst.setBackground(btnBg);
-        LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(44));
-        b1Lp.rightMargin = dp(10);
+        FrameLayout btnAddFirst = DelegateTheme.makePrimaryPapirusButton(
+                this, R.drawable.ic_papirus_add_node, "Add Delegate", DelegateTheme.PRIMARY, 54, 44);
+        LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(dp(54), dp(44));
+        b1Lp.rightMargin = dp(12);
         btnAddFirst.setLayoutParams(b1Lp);
         btnAddFirst.setOnClickListener(v -> openDelegateFormDialog(null));
         btnRow.addView(btnAddFirst);
 
-        Button btnAddStream = new Button(this);
-        btnAddStream.setText("+ Add Stream");
-        btnAddStream.setAllCaps(false);
-        btnAddStream.setTextColor(Color.WHITE);
-        btnAddStream.setTextSize(14f);
-        btnAddStream.setTypeface(Typeface.DEFAULT_BOLD);
-        btnAddStream.setPadding(dp(16), 0, dp(16), 0);
-        GradientDrawable stBg = new GradientDrawable();
-        stBg.setColor(Color.parseColor("#1F6FEB"));
-        stBg.setCornerRadius(dp(10));
-        btnAddStream.setBackground(stBg);
-        btnAddStream.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)));
+        FrameLayout btnAddStream = DelegateTheme.makePrimaryPapirusButton(
+                this, R.drawable.ic_papirus_camera, "Add Stream", DelegateTheme.CYAN, 54, 44);
         btnAddStream.setOnClickListener(v -> openStreamFormDialog(null));
         btnRow.addView(btnAddStream);
 
@@ -250,7 +220,7 @@ public class DelegatesActivity extends AppCompatActivity {
 
         TextView tvName = new TextView(this);
         tvName.setText(profile.getDisplayTitle());
-        tvName.setTextColor(Color.parseColor("#F0F6FC"));
+        tvName.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
         tvName.setTextSize(16.5f);
         tvName.setTypeface(Typeface.DEFAULT_BOLD);
         infoCol.addView(tvName);
@@ -263,20 +233,22 @@ public class DelegatesActivity extends AppCompatActivity {
                     ? (" · " + profile.streamerUrl.trim())
                     : "";
             tvMeta.setText("STREAM · " + mode.toUpperCase() + " " + ext + " · " + profile.streamTopic + sHost);
-            tvMeta.setTextColor(Color.parseColor("#39C5CF"));
+            tvMeta.setTextColor(Color.parseColor(DelegateTheme.CYAN));
         } else {
             String extra = (profile.streamerUrl != null && !profile.streamerUrl.trim().isEmpty())
                     ? (" · Streamer: " + profile.streamerUrl.trim())
                     : "";
             tvMeta.setText("DELEGATE · " + profile.serverUrl + extra);
-            tvMeta.setTextColor(Color.parseColor("#8B949E"));
+            tvMeta.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
         }
         tvMeta.setTextSize(11.5f);
         infoCol.addView(tvMeta);
 
         row.addView(infoCol);
 
-        Button btnEdit = makeSmallActionButton("✎", "#21262D", "#C9D1D9");
+        ImageView btnEdit = DelegateTheme.makePapirusIconButton(
+                this, R.drawable.ic_papirus_new_file, "Edit Configuration",
+                DelegateTheme.BG_HOVER, DelegateTheme.BORDER, 36, 36, 7);
         LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(dp(36), dp(36));
         editLp.leftMargin = dp(8);
         btnEdit.setLayoutParams(editLp);
@@ -289,7 +261,9 @@ public class DelegatesActivity extends AppCompatActivity {
         });
         row.addView(btnEdit);
 
-        Button btnDelete = makeSmallActionButton("✕", "#21262D", "#F85149");
+        ImageView btnDelete = DelegateTheme.makePapirusIconButton(
+                this, R.drawable.ic_papirus_trash, "Delete",
+                DelegateTheme.BADGE_RED_BG, DelegateTheme.DANGER, 36, 36, 7);
         LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(dp(36), dp(36));
         delLp.leftMargin = dp(6);
         btnDelete.setLayoutParams(delLp);
@@ -315,11 +289,11 @@ public class DelegatesActivity extends AppCompatActivity {
 
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
-        container.setBackgroundColor(Color.parseColor("#0D1117"));
+        container.setBackgroundColor(Color.parseColor(DelegateTheme.BG_PANEL));
         container.setPadding(dp(18), dp(14), dp(18), dp(10));
 
         TextView tvPos = new TextView(this);
-        tvPos.setTextColor(Color.parseColor("#8B949E"));
+        tvPos.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
         tvPos.setTextSize(13f);
         tvPos.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams posLp = new LinearLayout.LayoutParams(
@@ -328,10 +302,10 @@ public class DelegatesActivity extends AppCompatActivity {
         tvPos.setLayoutParams(posLp);
         container.addView(tvPos);
 
-        Button btnTop = makeReorderButton("⤒  Move to Top", "#21262D", "#F0F6FC");
-        Button btnUp = makeReorderButton("▲  Move Up", "#1F6FEB", "#FFFFFF");
-        Button btnDown = makeReorderButton("▼  Move Down", "#1F6FEB", "#FFFFFF");
-        Button btnBottom = makeReorderButton("⤓  Move to Bottom", "#21262D", "#F0F6FC");
+        Button btnTop = makeReorderButton("⤒  Move to Top", DelegateTheme.BG_HOVER, DelegateTheme.TEXT_MAIN);
+        Button btnUp = makeReorderButton("▲  Move Up", DelegateTheme.PRIMARY, "#FFFFFF");
+        Button btnDown = makeReorderButton("▼  Move Down", DelegateTheme.PRIMARY, "#FFFFFF");
+        Button btnBottom = makeReorderButton("⤓  Move to Bottom", DelegateTheme.BG_HOVER, DelegateTheme.TEXT_MAIN);
 
         container.addView(btnUp);
         container.addView(btnDown);
@@ -401,8 +375,8 @@ public class DelegatesActivity extends AppCompatActivity {
         b.setTypeface(Typeface.DEFAULT_BOLD);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor(bgHex));
-        bg.setCornerRadius(dp(9));
-        bg.setStroke(dp(1), Color.parseColor("#30363D"));
+        bg.setCornerRadius(dp(10));
+        bg.setStroke(dp(1), Color.parseColor(DelegateTheme.BORDER));
         b.setBackground(bg);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
@@ -414,16 +388,16 @@ public class DelegatesActivity extends AppCompatActivity {
     private void openAddChoiceDialog() {
         List<DelegateDialogs.OptionItem> options = Arrays.asList(
                 new DelegateDialogs.OptionItem(
-                        R.drawable.ic_del_home,
-                        "#58A6FF",
-                        "#182A3F",
+                        R.drawable.ic_papirus_home,
+                        DelegateTheme.PRIMARY,
+                        DelegateTheme.BADGE_BLUE_BG,
                         "Add Delegate",
                         "Controls, sensors & linked streams"
                 ),
                 new DelegateDialogs.OptionItem(
-                        R.drawable.ic_del_camera,
-                        "#39C5CF",
-                        "#132E35",
+                        R.drawable.ic_papirus_camera,
+                        DelegateTheme.CYAN,
+                        DelegateTheme.BADGE_CYAN_BG,
                         "Add Stream",
                         "Direct fn-streamer viewer (once or live)"
                 )
@@ -448,13 +422,13 @@ public class DelegatesActivity extends AppCompatActivity {
         String label = profile.getDisplayTitle();
         DelegateDialogs.showConfirmDialog(
                 this,
-                R.drawable.ic_link_off,
-                "#F85149",
-                "#331B1B",
+                R.drawable.ic_papirus_trash,
+                DelegateTheme.DANGER,
+                DelegateTheme.BADGE_RED_BG,
                 profile.isStreamProfile() ? "Delete Stream" : "Delete Delegate",
                 "Remove \"" + label + "\" from this phone?",
                 "Delete",
-                "#DA3633",
+                DelegateTheme.DANGER,
                 () -> {
                     String oldUrl = profile.serverUrl;
                     String oldToken = profile.token;
@@ -529,7 +503,7 @@ public class DelegatesActivity extends AppCompatActivity {
 
         CheckBox chkShowPass = new CheckBox(this);
         chkShowPass.setText("Show password");
-        chkShowPass.setTextColor(Color.parseColor("#C9D1D9"));
+        chkShowPass.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
         chkShowPass.setTextSize(12.5f);
         chkShowPass.setOnCheckedChangeListener((btn, checked) -> {
             int sel = inpPass.getSelectionEnd();
@@ -549,7 +523,7 @@ public class DelegatesActivity extends AppCompatActivity {
         container.addView(chkShowPass);
 
         TextView txtErr = new TextView(this);
-        txtErr.setTextColor(Color.parseColor("#F85149"));
+        txtErr.setTextColor(Color.parseColor(DelegateTheme.DANGER));
         txtErr.setTextSize(13);
         txtErr.setVisibility(View.GONE);
         LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(
@@ -734,7 +708,7 @@ public class DelegatesActivity extends AppCompatActivity {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
                 TextView tv = (TextView) super.getView(position, convertView, parent);
-                tv.setTextColor(Color.parseColor("#F0F6FC"));
+                tv.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
                 tv.setTextSize(14);
                 tv.setPadding(dp(12), dp(10), dp(12), dp(10));
                 return tv;
@@ -743,8 +717,8 @@ public class DelegatesActivity extends AppCompatActivity {
             @Override
             public View getDropDownView(int position, View convertView, ViewGroup parent) {
                 TextView tv = (TextView) super.getDropDownView(position, convertView, parent);
-                tv.setTextColor(Color.parseColor("#F0F6FC"));
-                tv.setBackgroundColor(Color.parseColor("#161B22"));
+                tv.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
+                tv.setBackgroundColor(Color.parseColor(DelegateTheme.BG_PANEL));
                 tv.setTextSize(14);
                 tv.setPadding(dp(14), dp(12), dp(14), dp(12));
                 return tv;
@@ -752,13 +726,13 @@ public class DelegatesActivity extends AppCompatActivity {
         };
         spnMode.setAdapter(modeAdapter);
         GradientDrawable spnBg = new GradientDrawable();
-        spnBg.setColor(Color.parseColor("#0D1117"));
-        spnBg.setCornerRadius(dp(8));
-        spnBg.setStroke(dp(1), Color.parseColor("#30363D"));
+        spnBg.setColor(Color.parseColor(DelegateTheme.BG_INPUT));
+        spnBg.setCornerRadius(dp(10));
+        spnBg.setStroke(dp(1), Color.parseColor(DelegateTheme.BORDER));
         spnMode.setBackground(spnBg);
         spnMode.setPopupBackgroundDrawable(new GradientDrawable() {{
-            setColor(Color.parseColor("#161B22"));
-            setStroke(dp(1), Color.parseColor("#30363D"));
+            setColor(Color.parseColor(DelegateTheme.BG_PANEL));
+            setStroke(dp(1), Color.parseColor(DelegateTheme.BORDER));
         }});
         boolean initialContinuous = isEdit && existing.streamMode != null
                 && existing.streamMode.trim().toLowerCase().startsWith("continu");
@@ -769,7 +743,7 @@ public class DelegatesActivity extends AppCompatActivity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
         TextView arrowTv = new TextView(this);
         arrowTv.setText("▼");
-        arrowTv.setTextColor(Color.parseColor("#8B949E"));
+        arrowTv.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
         arrowTv.setTextSize(11);
         arrowTv.setPadding(0, 0, dp(12), 0);
         FrameLayout.LayoutParams arrowLp = new FrameLayout.LayoutParams(
@@ -804,7 +778,7 @@ public class DelegatesActivity extends AppCompatActivity {
         container.addView(inpDelTopic);
 
         TextView txtErr = new TextView(this);
-        txtErr.setTextColor(Color.parseColor("#F85149"));
+        txtErr.setTextColor(Color.parseColor(DelegateTheme.DANGER));
         txtErr.setTextSize(13);
         txtErr.setVisibility(View.GONE);
         LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(
@@ -945,11 +919,8 @@ public class DelegatesActivity extends AppCompatActivity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#161B22"));
-        bg.setCornerRadius(dp(14));
-        bg.setStroke(dp(1), Color.parseColor("#30363D"));
-        card.setBackground(bg);
+        DelegateTheme.styleSurface(card, DelegateTheme.BG_CARD, DelegateTheme.BORDER,
+                DelegateTheme.CARD_RADIUS_DP, 1, 3f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(12);
@@ -965,8 +936,8 @@ public class DelegatesActivity extends AppCompatActivity {
         b.setTextSize(14);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor(bgHex));
-        bg.setCornerRadius(dp(8));
-        bg.setStroke(dp(1), Color.parseColor("#30363D"));
+        bg.setCornerRadius(dp(10));
+        bg.setStroke(dp(1), Color.parseColor(DelegateTheme.BORDER));
         b.setBackground(bg);
         b.setPadding(0, 0, 0, 0);
         return b;
@@ -975,7 +946,7 @@ public class DelegatesActivity extends AppCompatActivity {
     private TextView makeLabel(String text) {
         TextView tv = new TextView(this);
         tv.setText(text);
-        tv.setTextColor(Color.parseColor("#8B949E"));
+        tv.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
         tv.setTextSize(12.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -989,16 +960,16 @@ public class DelegatesActivity extends AppCompatActivity {
     private EditText makeInput(String hint, int inputType) {
         EditText et = new EditText(this);
         et.setHint(hint);
-        et.setHintTextColor(Color.parseColor("#6E7681"));
-        et.setTextColor(Color.parseColor("#F0F6FC"));
+        et.setHintTextColor(Color.parseColor(DelegateTheme.TEXT_DIM));
+        et.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
         et.setTextSize(14);
         et.setInputType(inputType);
         et.setSingleLine(true);
         et.setPadding(dp(12), dp(10), dp(12), dp(10));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#0D1117"));
-        bg.setCornerRadius(dp(8));
-        bg.setStroke(dp(1), Color.parseColor("#30363D"));
+        bg.setColor(Color.parseColor(DelegateTheme.BG_INPUT));
+        bg.setCornerRadius(dp(10));
+        bg.setStroke(dp(1), Color.parseColor(DelegateTheme.BORDER));
         et.setBackground(bg);
         return et;
     }

@@ -942,9 +942,9 @@ public class MqttBridgeController {
 
 	private Map<String, String> readSavedThemeConfig() {
 		Map<String, String> result = new LinkedHashMap<>();
-		result.put("colorTheme", "github-dark");
-		result.put("uiStyle", "forge-classic");
-		result.put("iconPack", "emoji");
+		result.put("colorTheme", "frosted-light");
+		result.put("uiStyle", "frosted-bento");
+		result.put("iconPack", "papirus");
 
 		Path themePath = resolveThemeConfigPath();
 		if (!Files.isRegularFile(themePath)) {

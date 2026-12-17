@@ -6,7 +6,7 @@
   <title>Forge Node — Auxiliary Automation Unit Setup</title>
   <link rel="icon" type="image/png" href="/Forge Node Studio Icon.png" />
   <link rel="stylesheet" href="/script-editor/styles.css" />
-  <script src="/theme.js"></script>
+  <script src="/theme.js?v=2"></script>
   <style>
     body {
       overflow-y: auto;
@@ -95,11 +95,11 @@
       </div>
     </div>
     <div class="topbar-actions">
-      <a href="/index.html" class="btn btn-secondary" style="text-decoration:none;">
-        ← Main Hub
+      <a href="/index.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Return to Main Hub" aria-label="Return to Main Hub">
+        <span data-fn-icon="back">←</span><span data-fn-icon="home">🏠</span>
       </a>
-      <button type="button" class="btn btn-secondary" onclick="fetch('/api/auth/logout',{method:'POST'}).finally(()=>location.href='/login.html')" title="Sign out">
-        Sign Out
+      <button type="button" class="btn btn-secondary btn-icon-action" onclick="fetch('/api/auth/logout',{method:'POST'}).finally(()=>location.href='/login.html')" data-tooltip="Sign Out" aria-label="Sign Out">
+        <span data-fn-icon="logout">🚪</span>
       </button>
     </div>
   </header>
@@ -122,7 +122,7 @@
             <label class="field-label" for="scriptFile"><span>scriptFile<span class="req-star">*</span></span></label>
             <div class="picker-row">
               <input type="text" id="scriptFile" class="input input-mono" placeholder="script/script.fn" required />
-              <button type="button" class="btn btn-secondary btn-sm file-pick-btn" data-target="scriptFile" style="white-space:nowrap;">📂 Browse</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action file-pick-btn" data-target="scriptFile" data-tooltip="Browse Container Files" aria-label="Browse Container Files"><span data-fn-icon="open_storage">🗄</span></button>
             </div>
           </div>
 
@@ -130,7 +130,7 @@
             <label class="field-label" for="backupScriptFile"><span>backupScriptFile</span><span style="font-weight:400;color:var(--text-dim)">(optional)</span></label>
             <div class="picker-row">
               <input type="text" id="backupScriptFile" class="input input-mono" placeholder="script/backup-script.fn" />
-              <button type="button" class="btn btn-secondary btn-sm file-pick-btn" data-target="backupScriptFile" style="white-space:nowrap;">📂 Browse</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action file-pick-btn" data-target="backupScriptFile" data-tooltip="Browse Container Files" aria-label="Browse Container Files"><span data-fn-icon="open_storage">🗄</span></button>
             </div>
           </div>
 
@@ -138,7 +138,7 @@
             <label class="field-label" for="logFile"><span>logFile<span class="req-star">*</span></span></label>
             <div class="picker-row">
               <input type="text" id="logFile" class="input input-mono" placeholder="script/log.txt" required />
-              <button type="button" class="btn btn-secondary btn-sm file-pick-btn" data-target="logFile" style="white-space:nowrap;">📂 Browse</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action file-pick-btn" data-target="logFile" data-tooltip="Browse Container Files" aria-label="Browse Container Files"><span data-fn-icon="open_storage">🗄</span></button>
             </div>
           </div>
 
@@ -146,7 +146,7 @@
             <label class="field-label" for="certificate"><span>certificate (CA)<span class="req-star">*</span></span></label>
             <div class="picker-row">
               <input type="text" id="certificate" class="input input-mono" placeholder="certs/ca.crt" required />
-              <button type="button" class="btn btn-secondary btn-sm file-pick-btn" data-target="certificate" style="white-space:nowrap;">📂 Browse</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action file-pick-btn" data-target="certificate" data-tooltip="Browse Container Files" aria-label="Browse Container Files"><span data-fn-icon="open_storage">🗄</span></button>
             </div>
           </div>
 
@@ -154,7 +154,7 @@
             <label class="field-label" for="serverKey"><span>serverKey<span class="req-star">*</span></span></label>
             <div class="picker-row">
               <input type="text" id="serverKey" class="input input-mono" placeholder="certs/broker.key" required />
-              <button type="button" class="btn btn-secondary btn-sm file-pick-btn" data-target="serverKey" style="white-space:nowrap;">📂 Browse</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action file-pick-btn" data-target="serverKey" data-tooltip="Browse Container Files" aria-label="Browse Container Files"><span data-fn-icon="open_storage">🗄</span></button>
             </div>
           </div>
 
@@ -162,7 +162,7 @@
             <label class="field-label" for="serverCertificate"><span>serverCertificate<span class="req-star">*</span></span></label>
             <div class="picker-row">
               <input type="text" id="serverCertificate" class="input input-mono" placeholder="certs/broker.crt" required />
-              <button type="button" class="btn btn-secondary btn-sm file-pick-btn" data-target="serverCertificate" style="white-space:nowrap;">📂 Browse</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action file-pick-btn" data-target="serverCertificate" data-tooltip="Browse Container Files" aria-label="Browse Container Files"><span data-fn-icon="open_storage">🗄</span></button>
             </div>
           </div>
 
@@ -184,7 +184,7 @@
           <div class="field-group">
             <label class="field-label" for="password">
               <span>MQTT Password (password)<span class="req-star">*</span></span>
-              <button type="button" id="btnTogglePwd" class="btn btn-xs btn-secondary" style="padding:1px 6px;">Show</button>
+              <button type="button" id="btnTogglePwd" class="btn btn-xs btn-secondary btn-icon-action" data-tooltip="Show Password" aria-label="Show Password"><span data-fn-icon="eye">👁</span></button>
             </label>
             <input type="password" id="password" class="input input-mono" placeholder="00004444" required />
           </div>
@@ -200,20 +200,20 @@
 
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding-top:10px;border-top:1px solid var(--border);flex-wrap:wrap;">
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-secondary" id="btnSyncLocalMqtt">
-              🔄 Sync from Local MQTT
+            <button type="button" class="btn btn-secondary btn-icon-action" id="btnSyncLocalMqtt" data-tooltip="Sync from Local MQTT Configuration" aria-label="Sync from Local MQTT Configuration">
+              <span data-fn-icon="sync">⇄</span>
             </button>
-            <button type="button" class="btn btn-secondary" id="btnLoadAauConfig">
-              🗄 Load Configuration
+            <button type="button" class="btn btn-secondary btn-icon-action" id="btnLoadAauConfig" data-tooltip="Load Saved AAU Configuration" aria-label="Load Saved AAU Configuration">
+              <span data-fn-icon="open_storage">🗄</span>
             </button>
-            <button type="button" class="btn btn-secondary" id="btnSaveAauConfig">
-              💾 Save Configuration
+            <button type="button" class="btn btn-secondary btn-icon-action" id="btnSaveAauConfig" data-tooltip="Save Named AAU Configuration" aria-label="Save Named AAU Configuration">
+              <span data-fn-icon="save">💾</span>
             </button>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <a href="/index.html" class="btn btn-secondary" style="text-decoration:none;">Cancel</a>
-            <button type="submit" class="btn btn-primary" id="btnApplyAauConfig">
-              ✓ Apply to AAU/configuration.conf
+            <a href="/index.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Cancel &amp; Return to Main Hub" aria-label="Cancel"><span data-fn-icon="close">✕</span></a>
+            <button type="submit" class="btn btn-primary btn-icon-action" id="btnApplyAauConfig" data-tooltip="Apply to AAU/configuration.conf" aria-label="Apply to AAU/configuration.conf">
+              <span data-fn-icon="ok">✓</span>
             </button>
           </div>
         </div>
@@ -328,12 +328,15 @@
 
     document.getElementById("btnTogglePwd").addEventListener("click", (e) => {
       const inp = document.getElementById("password");
+      const btn = e.currentTarget;
       if (inp.type === "password") {
         inp.type = "text";
-        e.target.textContent = "Hide";
+        btn.setAttribute("data-tooltip", "Hide Password");
+        btn.setAttribute("aria-label", "Hide Password");
       } else {
         inp.type = "password";
-        e.target.textContent = "Show";
+        btn.setAttribute("data-tooltip", "Show Password");
+        btn.setAttribute("aria-label", "Show Password");
       }
     });
 
@@ -599,7 +602,8 @@
       e.preventDefault();
       elBanner.classList.add("hidden");
       elBtnApply.disabled = true;
-      elBtnApply.textContent = "Saving…";
+      elBtnApply.innerHTML = '<span data-fn-icon="refresh">🔄</span>';
+      elBtnApply.setAttribute("data-tooltip", "Saving AAU configuration…");
 
       const payload = collectFormPayload();
 
@@ -620,7 +624,8 @@
         showToast("Save failed: " + err.message);
       } finally {
         elBtnApply.disabled = false;
-        elBtnApply.textContent = "✓ Apply to AAU/configuration.conf";
+        elBtnApply.innerHTML = '<span data-fn-icon="ok">✓</span>';
+        elBtnApply.setAttribute("data-tooltip", "Apply to AAU/configuration.conf");
       }
     });
 

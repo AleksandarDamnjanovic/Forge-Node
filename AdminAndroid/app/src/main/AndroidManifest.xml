@@ -23,7 +23,7 @@
         android:label="Forge Node"
         android:roundIcon="@drawable/ic_forge_node"
         android:supportsRtl="true"
-        android:theme="@style/Theme.AppCompat.NoActionBar"
+        android:theme="@style/Theme.AppCompat.Light.NoActionBar"
         android:usesCleartextTraffic="true">
 
         <activity

@@ -26,6 +26,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.appcompat.widget.TooltipCompat;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
@@ -138,7 +139,7 @@ public class AiAssistantActivity extends BaseForgeActivity {
         providerChip.addView(tvProviderChip);
         topControlsBar.addView(providerChip);
 
-        btnTtsToggle = makeIconBtn(R.drawable.ic_volume_off, "Toggle spoken replies", d);
+        btnTtsToggle = makeIconBtn(R.drawable.ic_papirus_volume_off, "Toggle spoken replies", d);
         LinearLayout.LayoutParams ttsLp = (LinearLayout.LayoutParams) btnTtsToggle.getLayoutParams();
         ttsLp.leftMargin = (int) (6 * d);
         btnTtsToggle.setOnClickListener(v -> {
@@ -152,13 +153,13 @@ public class AiAssistantActivity extends BaseForgeActivity {
         });
         topControlsBar.addView(btnTtsToggle);
 
-        btnSettings = makeIconBtn(R.drawable.ic_settings, "AI Provider Settings", d);
+        btnSettings = makeIconBtn(R.drawable.ic_papirus_config_none, "AI Provider Settings", d);
         LinearLayout.LayoutParams setLp = (LinearLayout.LayoutParams) btnSettings.getLayoutParams();
         setLp.leftMargin = (int) (6 * d);
         btnSettings.setOnClickListener(v -> openAiSettingsDialog(null));
         topControlsBar.addView(btnSettings);
 
-        btnClearChat = makeIconBtn(R.drawable.ic_delete, "Clear chat", d);
+        btnClearChat = makeIconBtn(R.drawable.ic_papirus_trash, "Clear chat", d);
         LinearLayout.LayoutParams clrLp = (LinearLayout.LayoutParams) btnClearChat.getLayoutParams();
         clrLp.leftMargin = (int) (6 * d);
         btnClearChat.setOnClickListener(v -> {
@@ -197,7 +198,7 @@ public class AiAssistantActivity extends BaseForgeActivity {
         composerBar.setGravity(Gravity.BOTTOM);
         composerBar.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
 
-        btnMic = makeIconBtn(R.drawable.ic_mic, "Voice input", d);
+        btnMic = makeIconBtn(R.drawable.ic_papirus_mic, "Voice input", d);
         LinearLayout.LayoutParams micLp = new LinearLayout.LayoutParams((int) (42 * d), (int) (42 * d));
         micLp.rightMargin = (int) (8 * d);
         btnMic.setLayoutParams(micLp);
@@ -215,7 +216,7 @@ public class AiAssistantActivity extends BaseForgeActivity {
         inpPrompt.setLayoutParams(inpLp);
         composerBar.addView(inpPrompt);
 
-        btnSend = makeIconBtn(R.drawable.ic_send, "Send message", d);
+        btnSend = makeIconBtn(R.drawable.ic_papirus_send, "Send message", d);
         LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams((int) (42 * d), (int) (42 * d));
         sendLp.leftMargin = (int) (8 * d);
         btnSend.setLayoutParams(sendLp);
@@ -239,8 +240,10 @@ public class AiAssistantActivity extends BaseForgeActivity {
     private ImageView makeIconBtn(int resId, String desc, float d) {
         ImageView iv = new ImageView(this);
         iv.setImageResource(resId);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
         iv.setContentDescription(desc);
-        int pad = (int) (9 * d);
+        TooltipCompat.setTooltipText(iv, desc);
+        int pad = (int) (7 * d);
         iv.setPadding(pad, pad, pad, pad);
         iv.setLayoutParams(new LinearLayout.LayoutParams((int) (38 * d), (int) (38 * d)));
         iv.setClickable(true);
@@ -259,41 +262,42 @@ public class AiAssistantActivity extends BaseForgeActivity {
         tvProviderChip.setTextColor(p.textMain);
 
         boolean speakOn = aiStore.isSpeakReplies();
-        btnTtsToggle.setImageResource(speakOn ? R.drawable.ic_volume_up : R.drawable.ic_volume_off);
+        btnTtsToggle.setImageResource(speakOn ? R.drawable.ic_papirus_volume_on : R.drawable.ic_papirus_volume_off);
+        btnTtsToggle.clearColorFilter();
         ThemeEngine.styleRoundedBox(btnTtsToggle, speakOn ? p.primary : p.bgHover, speakOn ? p.primary : p.border, btnRadius, speakOn ? 0 : 2);
-        btnTtsToggle.setColorFilter(speakOn ? 0xFFFFFFFF : p.textMain);
 
+        btnSettings.clearColorFilter();
         ThemeEngine.styleRoundedBox(btnSettings, p.bgHover, p.border, btnRadius, 2);
-        btnSettings.setColorFilter(p.textMain);
 
+        btnClearChat.clearColorFilter();
         ThemeEngine.styleRoundedBox(btnClearChat, p.bgHover, p.border, btnRadius, 2);
-        btnClearChat.setColorFilter(p.textMuted);
 
         chatScroll.setBackgroundColor(p.bgApp);
         tvLiveStatus.setBackgroundColor(p.bgPanel);
         tvLiveStatus.setTextColor(p.warning);
 
         composerBar.setBackgroundColor(p.bgPanel);
+        btnMic.clearColorFilter();
         if (isListening) {
             ThemeEngine.styleRoundedBox(btnMic, p.danger, p.danger, btnRadius, 0);
-            btnMic.setColorFilter(0xFFFFFFFF);
         } else {
             ThemeEngine.styleRoundedBox(btnMic, p.bgHover, p.border, btnRadius, 2);
-            btnMic.setColorFilter(p.textMain);
         }
 
         ThemeEngine.styleRoundedBox(inpPrompt, p.bgInput, p.border, cardRadius, 2);
         inpPrompt.setTextColor(p.textMain);
         inpPrompt.setHintTextColor(p.textMuted);
 
+        btnSend.clearColorFilter();
         if (requestInFlight.get()) {
-            btnSend.setImageResource(R.drawable.ic_stop);
+            btnSend.setImageResource(R.drawable.ic_papirus_stop);
+            TooltipCompat.setTooltipText(btnSend, "Stop request");
             ThemeEngine.styleRoundedBox(btnSend, p.danger, p.danger, btnRadius, 0);
         } else {
-            btnSend.setImageResource(R.drawable.ic_send);
+            btnSend.setImageResource(R.drawable.ic_papirus_send);
+            TooltipCompat.setTooltipText(btnSend, "Send message");
             ThemeEngine.styleRoundedBox(btnSend, p.primary, p.primary, btnRadius, 0);
         }
-        btnSend.setColorFilter(0xFFFFFFFF);
 
         renderChatMessages();
     }
@@ -704,6 +708,8 @@ public class AiAssistantActivity extends BaseForgeActivity {
         container.setPadding((int) (18 * d), (int) (12 * d), (int) (18 * d), (int) (8 * d));
 
         if (!saved.isEmpty()) {
+            ThemeEngine.Palette dlgPalette = ThemeEngine.getPalette(session.getColorTheme());
+            float dlgBtnRadius = ThemeEngine.getCornerRadiusDp(session.getUiStyle(), true);
             container.addView(makeDlgLabel("Saved AI Configurations (tap to switch)", d));
             for (AiConfigStore.AiProfile p : saved) {
                 LinearLayout row = new LinearLayout(this);
@@ -716,21 +722,17 @@ public class AiAssistantActivity extends BaseForgeActivity {
                 row.setLayoutParams(rLp);
 
                 boolean isActive = p.id.equals(current.id);
-                ThemeEngine.styleRoundedBox(row, isActive ? 0x222F81F7 : 0xFF161B22,
-                        isActive ? 0xFF2F81F7 : 0xFF30363D, 8f, 2);
+                ThemeEngine.styleRoundedBox(row, isActive ? dlgPalette.bgHover : dlgPalette.bgInput,
+                        isActive ? dlgPalette.primary : dlgPalette.border, dlgBtnRadius, 2);
 
                 TextView tv = new TextView(this);
                 tv.setText((isActive ? "★ " : "") + p.name + " (" + p.model + ")");
                 tv.setTextSize(12.5f);
-                tv.setTextColor(0xFFE6EDF3);
+                tv.setTextColor(dlgPalette.textMain);
                 tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 row.addView(tv);
 
-                TextView btnDel = new TextView(this);
-                btnDel.setText("✕");
-                btnDel.setTextSize(13f);
-                btnDel.setTextColor(0xFFF85149);
-                btnDel.setPadding((int) (10 * d), 0, (int) (4 * d), 0);
+                ImageView btnDel = ThemeEngine.makePapirusIconView(this, R.drawable.ic_papirus_trash, "Delete AI Profile", 28, 4);
                 row.addView(btnDel);
 
                 container.addView(row);

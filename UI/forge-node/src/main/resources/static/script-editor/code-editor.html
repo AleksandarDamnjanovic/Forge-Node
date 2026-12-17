@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Forge Node — .fn Script Editor</title>
+  <link rel="icon" type="image/png" href="Forge Node Studio Icon.png" />
+  <link rel="stylesheet" href="styles.css?v=8" />
+  <script src="/theme.js?v=2"></script>
+</head>
+<body>
+  <!-- Top Navigation Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <img src="Forge Node Studio Icon.png" alt="Forge Node Script Editor" class="brand-logo-img" />
+      <div>
+        <h1 class="brand-title">Forge Node Script Editor</h1>
+        <span class="brand-subtitle">Full .fn Language Intelligence, Live Validation &amp; AAU Sync</span>
+      </div>
+    </div>
+
+    <div class="file-status" id="fileStatus">
+      <span class="status-dot" id="statusDot"></span>
+      <span id="currentFileName">script.fn</span>
+      <span class="validation-pill valid" id="validationBadge" title="Validation status">✓ Valid .fn</span>
+    </div>
+
+    <a href="/index.html#streamerSegment" class="streamer-pill disconnected" id="studioStreamerPill" title="Live fn-streamer status (click to configure on Main Hub)">
+      <span class="streamer-pill-dot"></span>
+      <span id="studioStreamerLabel">🎥 Streamer: Disconnected</span>
+    </a>
+
+    <div class="topbar-actions">
+      <a href="/index.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Return to Main Hub" aria-label="Return to Main Hub">
+        <span data-fn-icon="back">←</span><span data-fn-icon="home">🏠</span>
+      </a>
+      <a href="/script-editor/index.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Switch to Visual GUI Studio" aria-label="Switch to Visual GUI Studio">
+        <span data-fn-icon="desktop">🖥</span>
+      </a>
+      <a href="/script-editor/node-map.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Node Map" aria-label="Node Map">
+        <span data-fn-icon="map">🕸️</span>
+      </a>
+      <input type="file" id="fileInput" accept=".fn" hidden />
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnNewScript" data-tooltip="New .fn Script" aria-label="New .fn Script">
+        <span data-fn-icon="new_file">📄</span>
+      </button>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnLoadSample" data-tooltip="Load Sample Script" aria-label="Load Sample Script">
+        <span data-fn-icon="template">↺</span>
+      </button>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnOpenFile" data-tooltip="Open .fn Script from Computer" aria-label="Open .fn Script from Computer">
+        <span data-fn-icon="open_computer">📂</span>
+      </button>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnOpenServer" data-tooltip="Open from Internal Storage (AAU/script/)" aria-label="Open from Internal Storage (AAU/script/)">
+        <span data-fn-icon="open_storage">🗄</span>
+      </button>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnFormatCode" data-tooltip="Format .fn Script (Ctrl+Shift+F)" aria-label="Format .fn Script">
+        <span data-fn-icon="settings">⚙</span>
+      </button>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnSyncStudio" data-tooltip="Sync &amp; Validate with Studio" aria-label="Sync &amp; Validate with Studio">
+        <span data-fn-icon="sync">⇄</span>
+      </button>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnCopyCode" data-tooltip="Copy .fn Script" aria-label="Copy .fn Script">
+        <span data-fn-icon="copy">📋</span>
+      </button>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnSaveDirect" data-tooltip="Save Script to AAU/script/ (Ctrl+S)" aria-label="Save Script to AAU/script/">
+        <span data-fn-icon="save">💾</span>
+      </button>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnSetDefaultScript" data-tooltip="Set as Default Script" aria-label="Set as Default Script">
+        <span data-fn-icon="star">★</span><span id="setDefaultScriptBtnLabel" hidden>Set Default</span>
+      </button>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnDownloadFile" data-tooltip="Download .fn Script" aria-label="Download .fn Script">
+        <span data-fn-icon="download">⬇</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main 2-Column IDE Layout (Outline & Diagnostics Sidebar + Full .fn Editor) -->
+  <main class="studio-layout code-ide-layout">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <h2>Outline (<span id="nodeCount">0</span>)</h2>
+        <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnInsertNodeSnippet" data-tooltip="Insert Node Template" aria-label="Insert Node Template">
+          <span data-fn-icon="add_node">＋</span>
+        </button>
+      </div>
+
+      <div class="node-search-wrap">
+        <input type="text" id="nodeSearchInput" class="input input-sm" placeholder="Filter outline or jump to node..." />
+      </div>
+
+      <div class="node-list" id="nodeOutlineList"></div>
+
+      <div class="topology-panel" style="height:260px;">
+        <div class="topology-header">
+          <h3>Diagnostics (<span id="diagCount">0</span>)</h3>
+          <span class="topology-hint">Live .fn Checks</span>
+        </div>
+        <div class="diagnostics-list" id="diagnosticsList" style="padding:8px 10px;"></div>
+      </div>
+    </aside>
+
+    <section class="code-panel" style="border-left:none;border-right:none;">
+      <div class="code-panel-header">
+        <div class="code-tabs">
+          <span class="card-tag">.fn</span>
+          <span style="font-size:12.5px;font-weight:700;color:var(--text-main);">Forge Node Script Source</span>
+          <span style="font-size:11px;color:var(--text-muted);margin-left:6px;">Press <code>Ctrl+Space</code> for IntelliSense · <code>Tab</code> to indent · <code>Ctrl+S</code> to save</span>
+        </div>
+        <div class="code-actions" style="align-items:center;gap:10px;">
+          <span id="cursorPosLabel" style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">Ln 1, Col 1</span>
+        </div>
+      </div>
+
+      <div class="code-editor-container">
+        <div class="line-numbers" id="lineNumbers">1</div>
+        <div class="code-editor-stage">
+          <pre class="code-highlight-layer" id="codeHighlightLayer" aria-hidden="true"></pre>
+          <textarea
+            id="codeTextarea"
+            class="code-textarea-layered"
+            spellcheck="false"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+          ></textarea>
+        </div>
+      </div>
+
+      <div class="code-footer">
+        <label class="checkbox-label">
+          <input type="checkbox" id="chkAutoSyncCode" checked />
+          Auto-sync changes with Visual GUI Studio
+        </label>
+        <span id="codeStats">0 lines · 0 chars</span>
+      </div>
+    </section>
+  </main>
+
+  <!-- Autocomplete Popup -->
+  <div class="fn-ac-popup hidden" id="fnAutocompletePopup" role="listbox"></div>
+
+  <!-- Save Script to AAU/script Modal -->
+  <div class="modal-backdrop hidden" id="saveScriptModal">
+    <div class="modal" style="width:460px;max-width:94vw;">
+      <div class="modal-header">
+        <h3>💾 Save Script to AAU/script/</h3>
+        <button type="button" class="btn-icon" id="btnCloseSaveScript">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label>Script Filename (stored in <code>AAU/script/</code>)</label>
+          <input type="text" id="inpSaveScriptName" class="input input-mono" placeholder="script.fn" />
+        </div>
+        <div class="form-row">
+          <label class="checkbox-label" style="font-size:12px;">
+            <input type="checkbox" id="chkSaveScriptDefault" />
+            <span>Set as default script (<code>AAU/script/default-script.conf</code>)</span>
+          </label>
+        </div>
+        <div class="form-row">
+          <label style="color:var(--text-muted);font-size:11.5px;">Existing files in <code>AAU/script/</code> (click to select):</label>
+          <div id="saveServerFileList" style="max-height:160px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="btnCancelSaveScript">Cancel</button>
+        <button type="button" class="btn btn-primary" id="btnConfirmSaveScript">💾 Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Open Script from AAU/script Modal -->
+  <div class="modal-backdrop hidden" id="openServerModal">
+    <div class="modal" style="width:460px;max-width:94vw;">
+      <div class="modal-header">
+        <h3>🗄 Open Script from AAU/script/</h3>
+        <button type="button" class="btn-icon" id="btnCloseOpenServer">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <label class="checkbox-label" style="font-size:12px;">
+            <input type="checkbox" id="chkOpenServerSetDefault" />
+            <span>Set selected script as default</span>
+          </label>
+          <span id="defaultOpenScriptHint" style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">No default set</span>
+        </div>
+        <div id="openServerFileList" style="max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="btnCancelOpenServer">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Apply Detected Script Changes Directly to Running AAU Modal -->
+  <div class="modal-backdrop hidden" id="aauLiveDiffModal">
+    <div class="modal" style="width:580px;max-width:95vw;">
+      <div class="modal-header">
+        <h3>⚡ Write Script Changes Directly to Running AAU?</h3>
+        <button type="button" class="btn-icon" id="btnCloseAauLiveDiff">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">
+          <strong style="color:var(--text-main);" id="aauLiveDiffCountLabel">0 changes</strong> detected in this save. You can write only these specific changes directly into the running AAU over the <code>admin</code> channel so they take effect immediately without resetting any other live variables.
+        </div>
+        <div id="aauLiveDiffList" style="max-height:280px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:4px 0;"></div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <button type="button" class="btn btn-secondary" id="btnSkipAauLiveDiff">File Saved Only (Skip AAU)</button>
+        <button type="button" class="btn btn-primary" id="btnConfirmAauLiveDiff">⚡ Write Changes to AAU Now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sync Local MQTT Credentials for Added / Deleted Nodes Modal -->
+  <div class="modal-backdrop hidden" id="mqttSyncUsersModal">
+    <div class="modal" style="width:540px;max-width:95vw;">
+      <div class="modal-header">
+        <h3>🔐 Update Local MQTT Server Users</h3>
+        <button type="button" class="btn-icon" id="btnCloseMqttSyncUsers">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div id="mqttSyncUsersDesc" style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">
+          Local MQTT user list needs to be synchronized with your script changes. Existing users will be preserved, deleted nodes removed, and Mosquitto restarted with the updated configuration.
+        </div>
+        <div id="mqttSyncUsersList" style="max-height:280px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px 0;"></div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <button type="button" class="btn btn-secondary" id="btnSkipMqttSyncUsers">Skip</button>
+        <button type="button" class="btn btn-primary" id="btnConfirmMqttSyncUsers">🔄 Update &amp; Restart Local MQTT</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Remote AAU Restart Confirmation Modal -->
+  <div class="modal-backdrop hidden" id="remoteAauRestartModal">
+    <div class="modal" style="width:540px;max-width:95vw;">
+      <div class="modal-header">
+        <h3>⚠️ Restart Remote AAU to Apply Changes?</h3>
+        <button type="button" class="btn-icon" id="btnCloseRemoteAauRestart">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div style="background:rgba(210,153,34,0.12);border:1px solid rgba(210,153,34,0.45);border-radius:8px;padding:12px 14px;font-size:13px;color:var(--text-main);line-height:1.5;">
+          <strong>Remote AAU is active.</strong> Without restarting Remote AAU, your script/delegate changes will <strong>not</strong> take effect.
+        </div>
+        <div id="remoteAauRestartDetail" style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">
+          Approving will send the updated script over the MQTT <code>admin</code> topic and restart the Remote AAU process.
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <button type="button" class="btn btn-secondary" id="btnCancelRemoteAauRestart">Not Now</button>
+        <button type="button" class="btn btn-primary" id="btnApproveRemoteAauRestart">🔄 Approve &amp; Restart Remote AAU</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="parser.js?v=11"></script>
+  <script src="code-editor.js?v=1"></script>
+</body>
+</html>

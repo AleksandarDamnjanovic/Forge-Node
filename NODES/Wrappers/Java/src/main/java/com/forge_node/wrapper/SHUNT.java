@@ -15,6 +15,7 @@ import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -78,9 +79,14 @@ public class SHUNT {
     }
 
     public void setupApiBridgeClient(String bridgeUrl, String name, String password,
+            String topic, boolean syncMode){
+        this.client = Client.apiBridge(this.node, bridgeUrl, name, password, topic, syncMode);
+    }
+
+    public void setupApiBridgeClient(String bridgeUrl, String name, String password,
             String certOrKeystorePath, String keystorePassword, boolean verifyTls){
-        this.client = Client.apiBridge(this.node, bridgeUrl, name, password,
-                certOrKeystorePath, keystorePassword, verifyTls);
+        // FnApiBridgeTransport manages self-signed HTTPS TLS internally and takes (node, url, user, pass).
+        this.client = Client.apiBridge(this.node, bridgeUrl, name, password);
     }
 
     public Client getClient(){
@@ -175,9 +181,12 @@ public class SHUNT {
 
         @Override 
         public void processInstructions(String rawMessage){
-            if(rawMessage == null || rawMessage.startsWith("Cr") || rawMessage.startsWith("Ci"))
+            if(rawMessage == null)
                 return;
-            this.instructions= NODE_INSTRUCTION.getListOfInstructions(rawMessage);
+            String trimmed = rawMessage.trim();
+            if(trimmed.isEmpty() || trimmed.startsWith("Cr") || trimmed.startsWith("Ci"))
+                return;
+            this.instructions= NODE_INSTRUCTION.getListOfInstructions(trimmed);
             for(int i = 0; i < instructions.size(); i++){
                 NODE_INSTRUCTION incoming = this.instructions.get(i);
                 if(incoming.getNodeIndex() != this.getNodeIndex()){
@@ -196,51 +205,50 @@ public class SHUNT {
                         this.writeTransmitter(incoming.getElementIndex(), incoming.getStringValue());
                 }
             }
+            this.processSensors();
+            this.validate();
         }
 
         public void startBridging(){
             new Thread(new Runnable() {
                 @Override
                 public void run() {
-                    try {
-                        ServerSocket server = new ServerSocket(bridgePort);
+                    try (ServerSocket server = new ServerSocket()) {
+                        server.setReuseAddress(true);
+                        server.bind(new java.net.InetSocketAddress(bridgePort));
+                        server.setSoTimeout(1000);
                         while(getBridgingControl()){
-                            
-                            try{
-                                Socket client = server.accept();
+                            try (Socket client = server.accept()) {
                                 client.setSoTimeout(60000);
                                 InputStream is = client.getInputStream();
                                 OutputStream os = client.getOutputStream();
                                 byte data[] = new byte[4096];
                                 int bytesRead = is.read(data);
-                                String incoming = bytesRead > 0 ? new String(data, 0, bytesRead, "UTF8").trim() : "";
+                                String incoming = bytesRead > 0 ? new String(data, 0, bytesRead, StandardCharsets.UTF_8).trim() : "";
 
                                 String encryptedReply = exchangeBridgePayload(incoming);
 
-                                byte bm[] = encryptedReply.getBytes("UTF8");
+                                byte bm[] = encryptedReply.getBytes(StandardCharsets.UTF_8);
                                 if(bm.length > 0){
                                     os.write(bm, 0, bm.length);
                                     os.flush();
                                 }
                                 Thread.sleep(200);
-                                
-                                os.close();
-                                is.close();
-                                client.close();
-                            }catch(SocketTimeoutException | InterruptedException t){
+                            } catch (SocketTimeoutException ignored) {
+                                // Periodic wakeup to re-check getBridgingControl()
+                            } catch (IOException | InterruptedException t) {
+                                if (t instanceof InterruptedException) {
+                                    Thread.currentThread().interrupt();
+                                    break;
+                                }
                                 t.printStackTrace();
                             }
-                            
                         }
-
-                        server.close();
                     } catch (IOException e) {
                         e.printStackTrace();
                     }
-                    
                 }
-                
-            }).start();
+            }, "fn-shunt-bridge").start();
         }
 
         public String generateMessageForTheBridge(){

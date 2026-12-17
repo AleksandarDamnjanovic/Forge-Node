@@ -10,6 +10,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -17,6 +18,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.widget.TooltipCompat;
 
 import org.json.JSONObject;
 
@@ -44,7 +46,7 @@ public class LoginActivity extends AppCompatActivity {
     private CheckBox chkSaveProfile;
     private EditText inpProfileName;
     private TextView tvError;
-    private TextView btnSignIn;
+    private FrameLayout btnSignIn;
 
     private String selectedProfileId = null;
 
@@ -213,12 +215,9 @@ public class LoginActivity extends AppCompatActivity {
         });
 
         // Sign In Button
-        btnSignIn = new TextView(this);
-        btnSignIn.setText("Sign In & Connect");
-        btnSignIn.setTextSize(14f);
-        btnSignIn.setTypeface(Typeface.DEFAULT_BOLD);
-        btnSignIn.setGravity(Gravity.CENTER);
-        btnSignIn.setPadding((int) (16 * d), (int) (13 * d), (int) (16 * d), (int) (13 * d));
+        btnSignIn = ThemeEngine.makePrimaryPapirusBox(this, R.drawable.ic_papirus_lock, "Sign In & Connect", 0, 44);
+        btnSignIn.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) (44 * d)));
         btnSignIn.setOnClickListener(v -> attemptLogin());
         mainCard.addView(btnSignIn);
 
@@ -321,12 +320,7 @@ public class LoginActivity extends AppCompatActivity {
 
             row.addView(infoCol);
 
-            TextView btnLoad = new TextView(this);
-            btnLoad.setText("Use");
-            btnLoad.setTextSize(11.5f);
-            btnLoad.setTypeface(Typeface.DEFAULT_BOLD);
-            btnLoad.setTextColor(0xFFFFFFFF);
-            btnLoad.setPadding((int) (10 * d), (int) (5 * d), (int) (10 * d), (int) (5 * d));
+            ImageView btnLoad = ThemeEngine.makePapirusIconView(this, R.drawable.ic_papirus_ok, "Use Configuration", 34, 6);
             ThemeEngine.styleRoundedBox(btnLoad, p.primary, p.primary, btnRadius, 0);
             btnLoad.setOnClickListener(v -> {
                 fillFormFromProfile(cp);
@@ -334,11 +328,10 @@ public class LoginActivity extends AppCompatActivity {
             });
             row.addView(btnLoad);
 
-            TextView btnDel = new TextView(this);
-            btnDel.setText("✕");
-            btnDel.setTextSize(12f);
-            btnDel.setTextColor(p.danger);
-            btnDel.setPadding((int) (10 * d), (int) (5 * d), (int) (6 * d), (int) (5 * d));
+            ImageView btnDel = ThemeEngine.makePapirusIconView(this, R.drawable.ic_papirus_trash, "Delete Configuration", 34, 6);
+            LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(Math.round(34 * d), Math.round(34 * d));
+            delLp.leftMargin = Math.round(6 * d);
+            btnDel.setLayoutParams(delLp);
             btnDel.setOnClickListener(v -> {
                 session.deleteProfile(cp.id);
                 if (cp.id.equals(selectedProfileId)) {
@@ -372,19 +365,19 @@ public class LoginActivity extends AppCompatActivity {
         float cardRadius = ThemeEngine.getCornerRadiusDp(uiStyle, false);
         float btnRadius = ThemeEngine.getCornerRadiusDp(uiStyle, true);
 
-        Window w = getWindow();
-        if (w != null) {
-            w.setStatusBarColor(p.bgApp);
-            w.setNavigationBarColor(p.bgApp);
-        }
+        ThemeEngine.applySystemBarsAppearance(getWindow(), p);
 
         rootScroll.setBackgroundColor(p.bgApp);
         ThemeEngine.styleRoundedBox(mainCard, p.bgPanel, p.border, cardRadius, 2);
-        ThemeEngine.styleRoundedBox(tvError, 0x28F85149, p.danger, btnRadius, 2);
+        ThemeEngine.styleCardElevation(mainCard, uiStyle);
+        ThemeEngine.styleRoundedBox(tvError, 0x22E5484D, p.danger, btnRadius, 2);
         tvError.setTextColor(p.danger);
 
         ThemeEngine.styleRoundedBox(btnSignIn, p.primary, p.primary, btnRadius, 0);
-        btnSignIn.setTextColor(0xFFFFFFFF);
+        View signInInner = btnSignIn.findViewWithTag("papirus_inner_icon");
+        if (signInInner != null) {
+            ThemeEngine.styleRoundedBox(signInInner, 0xECFFFFFF, 0, Math.max(4f, btnRadius - 3f), 0);
+        }
 
         styleChildrenRecursively(mainCard, p, btnRadius);
     }
@@ -411,7 +404,10 @@ public class LoginActivity extends AppCompatActivity {
         final String baseUrl = defaultProfile.buildBaseUrl();
         tvError.setVisibility(View.GONE);
         btnSignIn.setEnabled(false);
-        btnSignIn.setText("Auto-connecting to default server (" + baseUrl + ")…");
+        btnSignIn.setAlpha(0.7f);
+        View signIcon = btnSignIn.findViewWithTag("papirus_inner_icon");
+        if (signIcon instanceof ImageView iv) iv.setImageResource(R.drawable.ic_papirus_refresh);
+        TooltipCompat.setTooltipText(btnSignIn, "Auto-connecting to " + baseUrl + "…");
         executeLoginRequest(defaultProfile, true, true);
     }
 
@@ -443,7 +439,10 @@ public class LoginActivity extends AppCompatActivity {
         final String baseUrl = profile.buildBaseUrl();
 
         btnSignIn.setEnabled(false);
-        btnSignIn.setText("Connecting to " + baseUrl + "…");
+        btnSignIn.setAlpha(0.7f);
+        View signIcon = btnSignIn.findViewWithTag("papirus_inner_icon");
+        if (signIcon instanceof ImageView iv) iv.setImageResource(R.drawable.ic_papirus_refresh);
+        TooltipCompat.setTooltipText(btnSignIn, "Connecting to " + baseUrl + "…");
 
         executeLoginRequest(profile, saveCfg, false);
     }
@@ -458,9 +457,9 @@ public class LoginActivity extends AppCompatActivity {
                     try {
                         JSONObject tObj = new JSONObject(themeRes.body);
                         session.saveThemeConfig(
-                                tObj.optString("colorTheme", tObj.optString("theme", "github-dark")),
-                                tObj.optString("uiStyle", "forge-classic"),
-                                tObj.optString("iconPack", "emoji")
+                                tObj.optString("colorTheme", tObj.optString("theme", "frosted-light")),
+                                tObj.optString("uiStyle", "frosted-bento"),
+                                tObj.optString("iconPack", "papirus")
                         );
                     } catch (Exception ignored) {
                     }
@@ -474,7 +473,10 @@ public class LoginActivity extends AppCompatActivity {
 
                 runOnUiThread(() -> {
                     btnSignIn.setEnabled(true);
-                    btnSignIn.setText("Sign In & Connect");
+                    btnSignIn.setAlpha(1f);
+                    View si = btnSignIn.findViewWithTag("papirus_inner_icon");
+                    if (si instanceof ImageView iv) iv.setImageResource(R.drawable.ic_papirus_lock);
+                    TooltipCompat.setTooltipText(btnSignIn, "Sign In & Connect");
                     applyTheme();
 
                     if (!loginRes.isOk()) {
@@ -525,7 +527,10 @@ public class LoginActivity extends AppCompatActivity {
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     btnSignIn.setEnabled(true);
-                    btnSignIn.setText("Sign In & Connect");
+                    btnSignIn.setAlpha(1f);
+                    View si = btnSignIn.findViewWithTag("papirus_inner_icon");
+                    if (si instanceof ImageView iv) iv.setImageResource(R.drawable.ic_papirus_lock);
+                    TooltipCompat.setTooltipText(btnSignIn, "Sign In & Connect");
                     String msg = "Connection parameters are not valid or remote server is not available (" + baseUrl + ")";
                     showError(msg);
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show();

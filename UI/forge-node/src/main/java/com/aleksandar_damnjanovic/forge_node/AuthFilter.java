@@ -111,6 +111,7 @@ public class AuthFilter extends OncePerRequestFilter {
 				|| "/script-editor/styles.css".equals(path)
 				|| "/Forge Node Studio Icon.png".equals(path)
 				|| "/Forge%20Node%20Studio%20Icon.png".equals(path)
+				|| path.startsWith("/icons/")
 				|| "/favicon.ico".equals(path);
 	}
 }

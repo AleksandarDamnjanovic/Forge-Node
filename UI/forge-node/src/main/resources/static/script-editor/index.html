@@ -6,7 +6,7 @@
   <title>Forge Node — .fn Script Studio</title>
   <link rel="icon" type="image/png" href="Forge Node Studio Icon.png" />
   <link rel="stylesheet" href="styles.css?v=7" />
-  <script src="/theme.js"></script>
+  <script src="/theme.js?v=2"></script>
 </head>
 <body>
   <!-- Top Navigation Bar -->
@@ -31,33 +31,36 @@
     </a>
 
     <div class="topbar-actions">
-      <a href="/index.html" class="btn btn-secondary" style="text-decoration:none;" title="Return to Main Hub">
-        <span>🏠</span> Main Hub
+      <a href="/index.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Return to Main Hub" aria-label="Return to Main Hub">
+        <span data-fn-icon="back">←</span><span data-fn-icon="home">🏠</span>
       </a>
-      <a href="/script-editor/node-map.html" class="btn btn-secondary" style="text-decoration:none;" title="Open Animated Node Map">
-        <span>🕸️</span> Node Map
+      <a href="/script-editor/node-map.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Node Map" aria-label="Node Map">
+        <span data-fn-icon="map">🕸️</span>
+      </a>
+      <a href="/script-editor/code-editor.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Open Code Editor" aria-label="Open Code Editor">
+        <span data-fn-icon="code_editor">💻</span>
       </a>
       <input type="file" id="fileInput" accept=".fn" hidden />
-      <button class="btn btn-secondary" id="btnNewScript" title="Start a fresh .fn script">
-        <span>＋</span> New
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnNewScript" data-tooltip="New .fn Script" aria-label="New .fn Script">
+        <span data-fn-icon="new_file">📄</span>
       </button>
-      <button class="btn btn-secondary" id="btnLoadSample" title="Load sample AAU/script/script.fn">
-        <span>↺</span> Load Sample
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnLoadSample" data-tooltip="Load Sample Script" aria-label="Load Sample Script">
+        <span data-fn-icon="template">↺</span>
       </button>
-      <button class="btn btn-secondary" id="btnOpenFile" title="Open a .fn script file from your computer">
-        <span>📂</span> Open .fn
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnOpenFile" data-tooltip="Open .fn Script from Computer" aria-label="Open .fn Script from Computer">
+        <span data-fn-icon="open_computer">📂</span>
       </button>
-      <button class="btn btn-secondary" id="btnOpenServer" title="Open a .fn script saved in AAU/script/">
-        <span>🗄</span> Open from AAU/script
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnOpenServer" data-tooltip="Open from Internal Storage (AAU/script/)" aria-label="Open from Internal Storage (AAU/script/)">
+        <span data-fn-icon="open_storage">🗄</span>
       </button>
-      <button class="btn btn-secondary" id="btnSaveDirect" title="Save script to AAU/script/ on server">
-        <span>💾</span> Save
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnSaveDirect" data-tooltip="Save Script to AAU/script/" aria-label="Save Script to AAU/script/">
+        <span data-fn-icon="save">💾</span>
       </button>
-      <button class="btn btn-secondary" id="btnSetDefaultScript" title="Set the active .fn script as default in AAU/script/default-script.conf">
-        <span>✓</span> <span id="setDefaultScriptBtnLabel">Set Default</span>
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnSetDefaultScript" data-tooltip="Set as Default Script" aria-label="Set as Default Script">
+        <span data-fn-icon="star">★</span><span id="setDefaultScriptBtnLabel" hidden>Set Default</span>
       </button>
-      <button class="btn btn-primary" id="btnDownloadFile" title="Download script.fn file">
-        <span>⬇</span> Download .fn
+      <button type="button" class="btn btn-secondary btn-icon-action" id="btnDownloadFile" data-tooltip="Download .fn Script" aria-label="Download .fn Script">
+        <span data-fn-icon="download">⬇</span>
       </button>
     </div>
   </header>
@@ -68,7 +71,9 @@
     <aside class="sidebar">
       <div class="sidebar-header">
         <h2>Nodes (<span id="nodeCount">0</span>)</h2>
-        <button class="btn btn-sm btn-primary" id="btnAddNode">＋ Add Node</button>
+        <button type="button" class="btn btn-sm btn-secondary btn-icon-action" id="btnAddNode" data-tooltip="Add Node" aria-label="Add Node">
+          <span data-fn-icon="add_node">＋</span>
+        </button>
       </div>
 
       <div class="node-search-wrap">
@@ -91,54 +96,23 @@
     <section class="editor-workspace" id="editorWorkspace">
       <!-- Populated dynamically by app.js -->
     </section>
-
-    <!-- Right Panel: Live .fn Code & Diagnostics -->
-    <aside class="code-panel" id="codePanel">
-      <div class="code-panel-header">
-        <div class="code-tabs">
-          <button class="code-tab active" data-code-tab="code">Generated .fn Script</button>
-          <button class="code-tab" data-code-tab="diagnostics">
-            Diagnostics <span class="diag-count" id="diagCount">0</span>
-          </button>
-        </div>
-        <div class="code-actions">
-          <button class="btn btn-xs btn-secondary" id="btnApplyCode" title="Parse manual edits from code editor into visual UI">
-            ⇄ Sync Code → UI
-          </button>
-          <button class="btn btn-xs btn-secondary" id="btnCopyCode" title="Copy .fn script to clipboard">
-            📋 Copy
-          </button>
-        </div>
-      </div>
-
-      <!-- Code Editor Tab -->
-      <div class="code-tab-content active" id="tabCodeContent">
-        <div class="code-editor-container">
-          <div class="line-numbers" id="lineNumbers">1</div>
-          <textarea
-            id="codeTextarea"
-            class="code-textarea"
-            spellcheck="false"
-            autocomplete="off"
-            autocorrect="off"
-            autocapitalize="off"
-          ></textarea>
-        </div>
-        <div class="code-footer">
-          <label class="checkbox-label">
-            <input type="checkbox" id="chkAutoSyncCode" checked />
-            Auto-sync code edits to visual editor
-          </label>
-          <span id="codeStats">0 lines</span>
-        </div>
-      </div>
-
-      <!-- Diagnostics Tab -->
-      <div class="code-tab-content" id="tabDiagnosticsContent">
-        <div class="diagnostics-list" id="diagnosticsList"></div>
-      </div>
-    </aside>
   </main>
+
+  <!-- Validation & Diagnostics Modal -->
+  <div class="modal-backdrop hidden" id="diagnosticsModal">
+    <div class="modal" style="width:620px;max-width:95vw;">
+      <div class="modal-header">
+        <h3><span data-fn-icon="warn">⚠️</span> Script Validation &amp; Diagnostics (<span id="diagCount">0</span>)</h3>
+        <button type="button" class="btn-icon" id="btnCloseDiagnosticsModal">✕</button>
+      </div>
+      <div class="modal-body" style="max-height:65vh;overflow-y:auto;">
+        <div class="diagnostics-list" id="diagnosticsList" style="padding:0;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="btnFooterCloseDiagnostics">Close</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Quick Variable Modal (for creating a variable on the fly) -->
   <div class="modal-backdrop hidden" id="quickVarModal">
