@@ -25,6 +25,7 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.Arrays;
@@ -151,7 +152,7 @@ public class DelegatesActivity extends AppCompatActivity {
         card.addView(icon);
 
         TextView heading = new TextView(this);
-        heading.setText("No Delegates or Streams Added");
+        heading.setText("No Delegates, Visuals or Streams Added");
         heading.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
         heading.setTextSize(17);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
@@ -159,7 +160,7 @@ public class DelegatesActivity extends AppCompatActivity {
         card.addView(heading);
 
         TextView desc = new TextView(this);
-        desc.setText("Add delegates and stream viewers from one or more Forge Node servers. Each card keeps its own path, credentials, and stream settings on this phone.");
+        desc.setText("Add delegates, 2D visuals, and stream viewers from one or more Forge Node servers. Each card keeps its own path, credentials, and configuration on this phone.");
         desc.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
         desc.setTextSize(13.5f);
         desc.setGravity(Gravity.CENTER);
@@ -184,8 +185,16 @@ public class DelegatesActivity extends AppCompatActivity {
 
         FrameLayout btnAddStream = DelegateTheme.makePrimaryPapirusButton(
                 this, R.drawable.ic_papirus_camera, "Add Stream", DelegateTheme.CYAN, 54, 44);
+        LinearLayout.LayoutParams b2Lp = new LinearLayout.LayoutParams(dp(54), dp(44));
+        b2Lp.rightMargin = dp(12);
+        btnAddStream.setLayoutParams(b2Lp);
         btnAddStream.setOnClickListener(v -> openStreamFormDialog(null));
         btnRow.addView(btnAddStream);
+
+        FrameLayout btnAddVisual = DelegateTheme.makePrimaryPapirusButton(
+                this, R.drawable.ic_papirus_open_studio, "Add Visual", DelegateTheme.PURPLE, 54, 44);
+        btnAddVisual.setOnClickListener(v -> openVisualFormDialog(null));
+        btnRow.addView(btnAddVisual);
 
         card.addView(btnRow);
 
@@ -226,7 +235,21 @@ public class DelegatesActivity extends AppCompatActivity {
         infoCol.addView(tvName);
 
         TextView tvMeta = new TextView(this);
-        if (profile.isStreamProfile()) {
+        if (profile.isVisualProfile()) {
+            int pagesCount = 1;
+            if (profile.visualJson != null && !profile.visualJson.isEmpty()) {
+                try {
+                    JSONArray pArr = new JSONObject(profile.visualJson).optJSONArray("pages");
+                    if (pArr != null && pArr.length() > 0) {
+                        pagesCount = pArr.length();
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            String setsText = pagesCount == 1 ? "1 set" : (pagesCount + " sets");
+            tvMeta.setText("2D VISUAL · " + setsText + " · " + profile.serverUrl);
+            tvMeta.setTextColor(Color.parseColor(DelegateTheme.PURPLE));
+        } else if (profile.isStreamProfile()) {
             String mode = (profile.streamMode == null || profile.streamMode.isEmpty()) ? "once" : profile.streamMode;
             String ext = (profile.streamExtension == null || profile.streamExtension.isEmpty()) ? ".jpg" : profile.streamExtension;
             String sHost = (profile.streamerUrl != null && !profile.streamerUrl.trim().isEmpty())
@@ -255,6 +278,8 @@ public class DelegatesActivity extends AppCompatActivity {
         btnEdit.setOnClickListener(v -> {
             if (profile.isStreamProfile()) {
                 openStreamFormDialog(profile);
+            } else if (profile.isVisualProfile()) {
+                openVisualFormDialog(profile);
             } else {
                 openDelegateFormDialog(profile);
             }
@@ -275,6 +300,12 @@ public class DelegatesActivity extends AppCompatActivity {
     }
 
     private void openDelegateDashboard(DelegateSession.DelegateProfile profile) {
+        if (profile != null && profile.isVisualProfile()) {
+            Intent intent = new Intent(this, DelegateVisualActivity.class);
+            intent.putExtra(DelegateVisualActivity.EXTRA_PROFILE_ID, profile.id);
+            startActivity(intent);
+            return;
+        }
         Intent intent = new Intent(this, DelegateDashboardActivity.class);
         intent.putExtra(DelegateDashboardActivity.EXTRA_PROFILE_ID, profile.id);
         startActivity(intent);
@@ -400,6 +431,13 @@ public class DelegatesActivity extends AppCompatActivity {
                         DelegateTheme.BADGE_CYAN_BG,
                         "Add Stream",
                         "Direct fn-streamer viewer (once or live)"
+                ),
+                new DelegateDialogs.OptionItem(
+                        R.drawable.ic_papirus_open_studio,
+                        DelegateTheme.PURPLE,
+                        DelegateTheme.BADGE_PURPLE_BG,
+                        "Add Visual",
+                        "Interactive 2D blueprints, renders & maps"
                 )
         );
         DelegateDialogs.showOptionListDialog(
@@ -411,8 +449,10 @@ public class DelegatesActivity extends AppCompatActivity {
                 which -> {
                     if (which == 0) {
                         openDelegateFormDialog(null);
-                    } else {
+                    } else if (which == 1) {
                         openStreamFormDialog(null);
+                    } else {
+                        openVisualFormDialog(null);
                     }
                 }
         );
@@ -420,12 +460,18 @@ public class DelegatesActivity extends AppCompatActivity {
 
     private void confirmDeleteDelegate(DelegateSession.DelegateProfile profile) {
         String label = profile.getDisplayTitle();
+        String title = profile.isVisualProfile()
+                ? "Delete Visual"
+                : (profile.isStreamProfile() ? "Delete Stream" : "Delete Delegate");
+        String removedMsg = profile.isVisualProfile()
+                ? "Visual removed"
+                : (profile.isStreamProfile() ? "Stream removed" : "Delegate removed");
         DelegateDialogs.showConfirmDialog(
                 this,
                 R.drawable.ic_papirus_trash,
                 DelegateTheme.DANGER,
                 DelegateTheme.BADGE_RED_BG,
-                profile.isStreamProfile() ? "Delete Stream" : "Delete Delegate",
+                title,
                 "Remove \"" + label + "\" from this phone?",
                 "Delete",
                 DelegateTheme.DANGER,
@@ -435,9 +481,13 @@ public class DelegatesActivity extends AppCompatActivity {
                     session.removeProfile(profile.id);
                     renderProfiles();
                     if (oldUrl != null && !oldUrl.isEmpty() && oldToken != null && !oldToken.isEmpty()) {
-                        new Thread(() -> apiClient.logout(oldUrl, oldToken)).start();
+                        if (profile.isVisualProfile()) {
+                            new Thread(() -> apiClient.logoutVisual(oldUrl, oldToken)).start();
+                        } else {
+                            new Thread(() -> apiClient.logout(oldUrl, oldToken)).start();
+                        }
                     }
-                    Toast.makeText(this, profile.isStreamProfile() ? "Stream removed" : "Delegate removed", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, removedMsg, Toast.LENGTH_SHORT).show();
                 }
         );
     }
@@ -909,6 +959,187 @@ public class DelegatesActivity extends AppCompatActivity {
                         openDelegateDashboard(target);
                     }
                 }
+            });
+        });
+
+        dlg.show();
+    }
+
+    private void openVisualFormDialog(DelegateSession.DelegateProfile existing) {
+        boolean isEdit = (existing != null);
+        final String[] selectedIcon = {isEdit
+                ? DelegateIcons.resolve(existing.iconKey).key
+                : "room"};
+        final String initialSetName = isEdit && existing.visualSetName != null ? existing.visualSetName : "";
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(20), dp(12), dp(20), dp(8));
+
+        container.addView(makeLabel("Icon"));
+        View iconPicker = DelegateIcons.buildInlinePickerGrid(this, selectedIcon[0], key -> selectedIcon[0] = key);
+        LinearLayout.LayoutParams pickerLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pickerLp.bottomMargin = dp(4);
+        iconPicker.setLayoutParams(pickerLp);
+        container.addView(iconPicker);
+
+        container.addView(makeLabel("Forge Node Server Address"));
+        EditText inpUrl = makeInput("http://192.168.0.201:10011", InputType.TYPE_TEXT_VARIATION_URI);
+        if (isEdit) inpUrl.setText(existing.serverUrl);
+        container.addView(inpUrl);
+
+        container.addView(makeLabel("Visual Set Name"));
+        EditText inpSetName = makeInput("Apartment Blueprint", InputType.TYPE_CLASS_TEXT);
+        if (isEdit) inpSetName.setText(initialSetName);
+        container.addView(inpSetName);
+
+        container.addView(makeLabel("Username"));
+        EditText inpUser = makeInput("visual_user", InputType.TYPE_CLASS_TEXT);
+        if (isEdit) inpUser.setText(existing.username);
+        container.addView(inpUser);
+
+        container.addView(makeLabel("Password"));
+        EditText inpPass = makeInput(
+                isEdit ? "Leave blank to keep saved password" : "Password (hashed on device)",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        container.addView(inpPass);
+
+        TextView txtErr = new TextView(this);
+        txtErr.setTextColor(Color.parseColor(DelegateTheme.DANGER));
+        txtErr.setTextSize(13);
+        txtErr.setVisibility(View.GONE);
+        LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        errLp.topMargin = dp(10);
+        txtErr.setLayoutParams(errLp);
+        container.addView(txtErr);
+
+        scroll.addView(container);
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle(isEdit ? "Edit 2D Visual" : "Add 2D Visual")
+                .setView(scroll)
+                .setPositiveButton(isEdit ? "Save" : "Sign In & Add", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+
+        dlg.setOnShowListener(d -> {
+            DelegateDialogs.applyDarkTheme(dlg, this);
+            Button btnPos = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+            Button btnNeg = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
+            btnPos.setOnClickListener(v -> {
+                String rawUrl = inpUrl.getText().toString().trim();
+                String setName = inpSetName.getText().toString().trim();
+                String user = inpUser.getText().toString().trim();
+                String plainPass = inpPass.getText().toString();
+                String existingHash = (isEdit && existing.password != null) ? existing.password.trim() : "";
+
+                if (rawUrl.isEmpty() || setName.isEmpty() || user.isEmpty()
+                        || (plainPass.isEmpty() && existingHash.isEmpty())) {
+                    txtErr.setText("Server address, set name, username, and password are all required.");
+                    txtErr.setVisibility(View.VISIBLE);
+                    return;
+                }
+
+                final String effectivePasswordHash = !plainPass.isEmpty()
+                        ? DelegateApiClient.sha256Hex(plainPass)
+                        : existingHash;
+
+                String normalizedUrl = DelegateApiClient.normalizeBaseUrl(rawUrl);
+
+                boolean unchanged = isEdit
+                        && normalizedUrl.equalsIgnoreCase(DelegateApiClient.normalizeBaseUrl(existing.serverUrl))
+                        && setName.equals(initialSetName)
+                        && user.equals(existing.username)
+                        && plainPass.isEmpty()
+                        && existing.token != null && !existing.token.isEmpty();
+                if (unchanged) {
+                    existing.iconKey = selectedIcon[0];
+                    session.updateProfile(existing);
+                    dlg.dismiss();
+                    renderProfiles();
+                    Toast.makeText(this, "Visual updated", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+
+                String excludeId = isEdit ? existing.id : null;
+                DelegateSession.DelegateProfile preDup = session.findDuplicateVisual(normalizedUrl, setName, excludeId);
+                if (preDup != null) {
+                    txtErr.setText("This 2D visual is already added on " + normalizedUrl + ".");
+                    txtErr.setVisibility(View.VISIBLE);
+                    return;
+                }
+
+                txtErr.setVisibility(View.GONE);
+                btnPos.setEnabled(false);
+                btnNeg.setEnabled(false);
+                btnPos.setText("Connecting...");
+
+                new Thread(() -> {
+                    try {
+                        JSONObject resp = apiClient.loginVisual(normalizedUrl, setName, user, effectivePasswordHash);
+                        String newToken = resp.getString("token");
+                        JSONObject visualObj = resp.getJSONObject("visual");
+                        String resolvedSetName = visualObj.optString("name", setName).trim();
+                        if (resolvedSetName.isEmpty()) resolvedSetName = setName;
+
+                        DelegateSession.DelegateProfile dupAfter = session.findDuplicateVisual(normalizedUrl, resolvedSetName, excludeId);
+                        if (dupAfter != null) {
+                            apiClient.logoutVisual(normalizedUrl, newToken);
+                            final String dupTitle = dupAfter.getDisplayTitle();
+                            runOnUiThread(() -> {
+                                btnPos.setEnabled(true);
+                                btnNeg.setEnabled(true);
+                                btnPos.setText(isEdit ? "Save" : "Sign In & Add");
+                                txtErr.setText("Visual \"" + dupTitle + "\" on " + normalizedUrl + " is already saved.");
+                                txtErr.setVisibility(View.VISIBLE);
+                            });
+                            return;
+                        }
+
+                        final String finalSetName = resolvedSetName;
+                        runOnUiThread(() -> {
+                            DelegateSession.DelegateProfile target = isEdit ? existing : new DelegateSession.DelegateProfile();
+                            String oldUrl = isEdit ? existing.serverUrl : "";
+                            String oldToken = isEdit ? existing.token : "";
+
+                            target.profileType = DelegateSession.DelegateProfile.TYPE_VISUAL;
+                            target.serverUrl = normalizedUrl;
+                            target.visualSetName = finalSetName;
+                            target.delegateName = finalSetName;
+                            target.username = user;
+                            target.password = effectivePasswordHash;
+                            target.token = newToken;
+                            target.iconKey = selectedIcon[0];
+                            target.visualJson = visualObj.toString();
+
+                            if (isEdit) {
+                                session.updateProfile(target);
+                                if (!oldToken.isEmpty() && !oldToken.equals(newToken) && !oldUrl.isEmpty()) {
+                                    new Thread(() -> apiClient.logoutVisual(oldUrl, oldToken)).start();
+                                }
+                                dlg.dismiss();
+                                renderProfiles();
+                                Toast.makeText(this, "Visual updated", Toast.LENGTH_SHORT).show();
+                            } else {
+                                session.addProfile(target);
+                                dlg.dismiss();
+                                renderProfiles();
+                                openDelegateDashboard(target);
+                            }
+                        });
+                    } catch (Exception e) {
+                        runOnUiThread(() -> {
+                            btnPos.setEnabled(true);
+                            btnNeg.setEnabled(true);
+                            btnPos.setText(isEdit ? "Save" : "Sign In & Add");
+                            txtErr.setText(e.getMessage() != null ? e.getMessage() : "Login failed");
+                            txtErr.setVisibility(View.VISIBLE);
+                        });
+                    }
+                }).start();
             });
         });
 

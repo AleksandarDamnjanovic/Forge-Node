@@ -1,0 +1,405 @@
+/* Forge Node — Shared 2D Visualization Widgets & Studio Styles */
+
+.viz2d-stage-outer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 220px;
+  border-radius: var(--fn-radius-md, 12px);
+  border: 1px solid var(--border);
+  background-color: var(--bg-app);
+  background-image:
+    radial-gradient(circle at 50% 45%, rgba(47, 129, 247, 0.08) 0%, transparent 72%),
+    linear-gradient(rgba(47, 129, 247, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(47, 129, 247, 0.05) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px, 28px 28px;
+  overflow: hidden;
+  padding: 8px;
+}
+
+.viz2d-image-box {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+  border-radius: var(--fn-radius-sm, 8px);
+  overflow: hidden;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  user-select: none;
+}
+
+.viz2d-bg-img {
+  display: block;
+  max-width: 100%;
+  max-height: 520px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.viz2d-studio-canvas .viz2d-bg-img {
+  max-height: calc(100vh - 190px);
+}
+
+.viz2d-pins-layer {
+  position: absolute;
+  inset: 0;
+  line-height: 1.3;
+}
+
+.viz2d-pins-layer.show-grid {
+  background-image:
+    linear-gradient(rgba(88, 166, 255, 0.16) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(88, 166, 255, 0.16) 1px, transparent 1px);
+  background-size: 10% 10%;
+}
+
+.viz2d-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--bg-card-solid, var(--bg-card));
+  border: 1.5px solid var(--pin-color, var(--primary));
+  color: var(--text-main);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.30);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  white-space: nowrap;
+  z-index: 5;
+  transition: box-shadow 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+  font-size: 12px;
+}
+
+.viz2d-pin.size-sm {
+  padding: 3px 8px;
+  font-size: 11px;
+  gap: 4px;
+}
+
+.viz2d-pin.size-lg {
+  padding: 7px 13px;
+  font-size: 13.5px;
+  gap: 8px;
+}
+
+.viz2d-pin.editable {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.viz2d-pin.editable * {
+  pointer-events: none;
+}
+
+.viz2d-pin.editable:active {
+  cursor: grabbing;
+}
+
+.viz2d-pin.selected {
+  box-shadow: 0 0 0 3px rgba(47, 129, 247, 0.45), 0 8px 24px rgba(0, 0, 0, 0.38);
+  z-index: 15;
+}
+
+.viz2d-pin.interactive-switch {
+  cursor: pointer;
+}
+
+.viz2d-pin.interactive-switch:hover {
+  transform: translate(-50%, -50%) scale(1.04);
+}
+
+.viz2d-pin.switch-on {
+  border-color: var(--success);
+  box-shadow: 0 0 16px rgba(63, 185, 80, 0.45), 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+
+.viz2d-pin.switch-off {
+  border-color: var(--border-strong, var(--border));
+  opacity: 0.9;
+}
+
+.viz2d-pin-icon {
+  font-size: 1.05em;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.viz2d-pin-label {
+  font-weight: 700;
+  color: var(--text-main);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.viz2d-pin-desc {
+  font-size: 0.85em;
+  color: var(--text-muted);
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.viz2d-pin-val {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(47, 129, 247, 0.14);
+  color: var(--primary);
+  font-size: 0.92em;
+}
+
+.viz2d-pin.is-live .viz2d-pin-val {
+  background: rgba(63, 185, 80, 0.16);
+  color: var(--success);
+}
+
+.viz2d-pin.switch-on .viz2d-pin-val {
+  background: rgba(63, 185, 80, 0.22);
+  color: var(--success);
+}
+
+.viz2d-pin.switch-off .viz2d-pin-val {
+  background: rgba(139, 148, 158, 0.16);
+  color: var(--text-muted);
+}
+
+.viz2d-pin-force-tag {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(210, 153, 34, 0.2);
+  color: var(--warning);
+}
+
+.viz2d-pin-release-btn {
+  border: 1px solid var(--border);
+  background: var(--bg-app);
+  color: var(--text-muted);
+  border-radius: 999px;
+  width: 18px;
+  height: 18px;
+  font-size: 10px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.viz2d-pin-release-btn:hover {
+  color: var(--text-main);
+  border-color: var(--primary);
+}
+
+.viz2d-pin-select {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.viz2d-pin-write-btn {
+  border: 1px solid var(--primary);
+  background: rgba(47, 129, 247, 0.16);
+  color: var(--primary);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.viz2d-pin-write-btn:hover {
+  background: var(--primary);
+  color: #fff;
+}
+
+.viz2d-empty-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.viz-widgets-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.viz-widget-full {
+  grid-column: 1 / -1;
+}
+
+.viz-widget-half {
+  grid-column: span 1;
+}
+
+.viz-widget-half .viz2d-bg-img {
+  max-height: 400px;
+}
+
+@media (max-width: 860px) {
+  .viz-widgets-grid {
+    grid-template-columns: 1fr;
+  }
+  .viz-widget-half {
+    grid-column: 1 / -1;
+  }
+}
+
+.viz2d-dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+@media (max-width: 560px) {
+  .viz2d-dashboard-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.viz2d-card-thumb {
+  width: 52px;
+  height: 38px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  flex-shrink: 0;
+}
+
+.viz2d-card-thumb-empty {
+  width: 52px;
+  height: 38px;
+  border-radius: 6px;
+  border: 1px dashed var(--border);
+  background: var(--bg-card);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.viz2d-pages-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  width: 100%;
+}
+
+.viz2d-pages-scroll {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  scrollbar-width: thin;
+}
+
+.viz2d-page-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-app);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.15s, background-color 0.15s, color 0.15s;
+}
+
+.viz2d-page-btn:hover {
+  border-color: var(--primary);
+  color: var(--text-main);
+}
+
+.viz2d-page-btn.active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.viz2d-page-arrow {
+  width: 28px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-app);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.viz2d-page-arrow:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--bg-hover);
+}
+
+.viz2d-page-arrow:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.viz2d-page-counter {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.viz2d-node-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.viz2d-pin.is-live .viz2d-node-live-dot {
+  background: var(--success);
+  box-shadow: 0 0 6px var(--success);
+}

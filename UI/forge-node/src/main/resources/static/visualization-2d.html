@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Forge Node — 2D Visualization Studio</title>
+  <link rel="icon" type="image/png" href="Forge Node Studio Icon.png" />
+  <link rel="stylesheet" href="script-editor/styles.css?v=7" />
+  <link rel="stylesheet" href="viz-2d.css?v=1" />
+  <script src="/theme.js?v=2"></script>
+  <style>
+    body {
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .viz2d-studio-layout {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 310px 1fr 320px;
+      overflow: hidden;
+    }
+    .viz2d-side-panel {
+      background: var(--bg-panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      padding: 12px;
+      gap: 12px;
+    }
+    .viz2d-right-panel {
+      background: var(--bg-panel);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      padding: 12px;
+      gap: 12px;
+    }
+    .viz2d-center-stage {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      padding: 12px;
+      gap: 10px;
+      overflow: auto;
+      background: var(--bg-app);
+    }
+    .viz2d-panel-box {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--fn-radius-sm, 8px);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .viz2d-panel-title {
+      font-size: 11.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .viz2d-tool-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .viz2d-tool-btn {
+      justify-content: flex-start;
+      text-align: left;
+    }
+    .viz2d-tool-btn.armed {
+      border-color: var(--primary);
+      background: var(--bg-selected);
+      color: var(--text-main);
+    }
+    .viz2d-script-node {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg-app);
+      padding: 7px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .viz2d-script-node-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .viz2d-script-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .viz2d-script-chip {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-main);
+      cursor: pointer;
+      transition: border-color 0.12s, background-color 0.12s;
+    }
+    .viz2d-script-chip:hover {
+      border-color: var(--primary);
+      background: var(--bg-hover);
+    }
+    .viz2d-placed-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-app);
+      cursor: pointer;
+      font-size: 11.5px;
+    }
+    .viz2d-placed-row.selected {
+      border-color: var(--primary);
+      background: var(--bg-selected);
+    }
+    .viz2d-widget-nav-row {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 7px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-app);
+      cursor: pointer;
+      transition: border-color 0.12s, background-color 0.12s;
+    }
+    .viz2d-widget-nav-row:hover {
+      border-color: var(--primary);
+    }
+    .viz2d-widget-nav-row.active {
+      border-color: var(--primary);
+      background: var(--bg-selected);
+    }
+    .viz2d-widget-nav-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding-top: 4px;
+      border-top: 1px dashed var(--border);
+      font-size: 11px;
+    }
+    .viz2d-icon-presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .viz2d-icon-preset-btn {
+      border: 1px solid var(--border);
+      background: var(--bg-app);
+      border-radius: 5px;
+      padding: 2px 6px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .viz2d-icon-preset-btn:hover {
+      border-color: var(--primary);
+    }
+    .viz2d-drop-active {
+      outline: 2px dashed var(--primary);
+      outline-offset: -4px;
+    }
+    @media (max-width: 1080px) {
+      body {
+        height: auto;
+        overflow-y: auto;
+      }
+      .viz2d-studio-layout {
+        grid-template-columns: 1fr;
+        overflow: visible;
+      }
+      .viz2d-side-panel,
+      .viz2d-right-panel {
+        border: none;
+        border-bottom: 1px solid var(--border);
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="Forge Node Studio Icon.png" alt="Forge Node" class="brand-logo-img" />
+      <div>
+        <h1 class="brand-title">2D Visualization Studio</h1>
+        <span class="brand-subtitle">Blueprints, 3D House Renders &amp; Maps with Live Sensors &amp; Switches</span>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <button type="button" class="streamer-pill disconnected" id="viz2dMqttPill" style="cursor:pointer;" title="Click to connect MQTT Bridge for live values">
+        <span class="streamer-pill-dot"></span>
+        <span id="viz2dMqttLabel">MQTT: Disconnected</span>
+      </button>
+      <button type="button" class="btn btn-secondary btn-sm btn-icon-action" id="btnRefreshLiveVars" data-tooltip="Poll Variables from Nodes" aria-label="Poll Variables">
+        <span data-fn-icon="refresh">🔄</span>
+      </button>
+      <button type="button" class="btn btn-secondary btn-sm" id="btnToggleMode">
+        <span>👁 Live Preview</span>
+      </button>
+      <button type="button" class="btn btn-primary btn-sm" id="btnSaveWidget">
+        <span data-fn-icon="save">💾</span><span>Save Widget</span>
+      </button>
+      <button type="button" class="btn btn-danger btn-sm btn-icon-action" id="btnDeleteWidget" data-tooltip="Delete Current Widget" aria-label="Delete Current Widget">
+        <span data-fn-icon="trash">🗑</span>
+      </button>
+      <a href="/index.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Return to Main Dashboard" aria-label="Return to Main Dashboard">
+        <span data-fn-icon="home">🏠</span>
+      </a>
+    </div>
+  </header>
+
+  <main class="viz2d-studio-layout">
+    <!-- Left Sidebar: Multiple 2D Widgets List, Widget Setup, Placement Tools & working.fn Browser -->
+    <aside class="viz2d-side-panel">
+      <div class="viz2d-panel-box">
+        <div class="viz2d-panel-title">
+          <span>🗂️ 2D Widgets</span>
+          <button type="button" class="btn btn-secondary btn-xs" id="btnNewWidget">
+            <span data-fn-icon="plus">＋</span><span>New</span>
+          </button>
+        </div>
+        <div id="leftWidgetsList" style="display:flex;flex-direction:column;gap:6px;max-height:210px;overflow-y:auto;"></div>
+      </div>
+
+      <div class="viz2d-panel-box">
+        <div class="viz2d-panel-title">
+          <span>🖼️ Selected Widget &amp; Image</span>
+          <span id="dirtyBadge" style="color:var(--warning);font-size:10px;display:none;">Unsaved</span>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="inpWidgetName">Widget Name</label>
+          <input type="text" id="inpWidgetName" class="input input-sm" placeholder="Apartment Blueprint" />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;align-items:end;">
+          <label class="checkbox-label" style="font-size:11.5px;font-weight:600;padding-bottom:6px;">
+            <input type="checkbox" id="chkShowOnDashboard" />
+            <span>Show on Dashboard</span>
+          </label>
+          <div class="field-group">
+            <label class="field-label" for="selWidgetDisplaySize">Dashboard Size</label>
+            <select id="selWidgetDisplaySize" class="select select-sm">
+              <option value="full">Full Size</option>
+              <option value="half">Half Size</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="inpWidgetDesc">Description (optional)</label>
+          <input type="text" id="inpWidgetDesc" class="input input-sm" placeholder="1st floor temperature &amp; lights" />
+        </div>
+        <div style="border-top:1px dashed var(--border);padding-top:8px;display:flex;flex-direction:column;gap:6px;">
+          <div class="viz2d-panel-title">
+            <span>📱 Android Visual Login (Optional)</span>
+            <div style="display:flex;gap:4px;">
+              <button type="button" class="btn btn-primary btn-xs" id="btnOpenWidgetPassModal" title="Set or change hashed password">🔐 Set Password</button>
+              <button type="button" class="btn btn-secondary btn-xs" id="btnClearWidgetAuth" title="Clear username &amp; password (disables Android login)">Clear</button>
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="inpWidgetUsername">Username (plain text)</label>
+            <input type="text" id="inpWidgetUsername" class="input input-sm" autocomplete="off" placeholder="Optional user" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="inpWidgetPasswordHash">Password Hash (SHA-256, read-only)</label>
+            <input type="text" id="inpWidgetPasswordHash" class="input input-sm input-mono" readonly placeholder="Not set — click Set Password" />
+          </div>
+          <div id="widgetAuthHint" style="font-size:10.5px;color:var(--text-muted);">
+            If username or password hash is blank, nobody can log in from Android.
+          </div>
+        </div>
+        <div style="border-top:1px dashed var(--border);padding-top:8px;display:flex;flex-direction:column;gap:6px;">
+          <div class="viz2d-panel-title">
+            <span>📑 Sets / Images in Widget</span>
+            <button type="button" class="btn btn-secondary btn-xs" id="btnAddSet">
+              <span data-fn-icon="plus">＋</span><span>Add Set</span>
+            </button>
+          </div>
+          <div id="widgetSetsList" style="display:flex;flex-wrap:wrap;gap:4px;"></div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input type="text" id="inpSetName" class="input input-sm" placeholder="Set name (e.g. Penthouse)" style="flex:1;" />
+            <button type="button" class="btn btn-danger btn-sm btn-icon-action" id="btnDeleteSet" data-tooltip="Remove Active Set" aria-label="Remove Active Set">
+              <span data-fn-icon="trash">🗑</span>
+            </button>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <select id="selGroupWidget" class="select select-sm" style="flex:1;min-width:0;"></select>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnGroupWidget" title="Append sets from selected widget into this widget">Group</button>
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label">Active Set Image (Blueprint / 3D / Map)</label>
+          <input type="file" id="fileBgImage" accept="image/*" hidden />
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="btn btn-primary btn-sm" id="btnUploadBgImage" style="flex:1;justify-content:center;">
+              <span data-fn-icon="upload">⬆</span><span>Upload Image</span>
+            </button>
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="inpWidgetImageUrl">Or Image URL</label>
+          <input type="text" id="inpWidgetImageUrl" class="input input-sm input-mono" placeholder="/api/visualizations/2d/images/..." />
+        </div>
+      </div>
+
+      <div class="viz2d-panel-box">
+        <div class="viz2d-panel-title">
+          <span>➕ Place on Image</span>
+          <span id="armedLabel" style="color:var(--primary);font-size:10px;">Click image or +</span>
+        </div>
+        <div class="viz2d-tool-grid">
+          <button type="button" class="btn btn-secondary btn-sm viz2d-tool-btn armed" data-arm-kind="sensor">🌡️ Sensor</button>
+          <button type="button" class="btn btn-secondary btn-sm viz2d-tool-btn" data-arm-kind="switch">💡 Switch</button>
+          <button type="button" class="btn btn-secondary btn-sm viz2d-tool-btn" data-arm-kind="variable">𝑥 Variable</button>
+          <button type="button" class="btn btn-secondary btn-sm viz2d-tool-btn" data-arm-kind="element">⚡ Element</button>
+          <button type="button" class="btn btn-secondary btn-sm viz2d-tool-btn" data-arm-kind="node">📡 Node</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btnAddAtCenter" style="justify-content:center;">＋ Drop Center</button>
+        </div>
+      </div>
+
+      <div class="viz2d-panel-box" style="flex:1;min-height:180px;">
+        <div class="viz2d-panel-title">
+          <span>📝 From working.fn</span>
+          <span id="scriptNodesCount" style="font-family:var(--font-mono);">0 nodes</span>
+        </div>
+        <input type="text" id="inpScriptFilter" class="input input-sm" placeholder="Filter nodes, sensors, switches..." />
+        <div id="scriptBrowserList" style="display:flex;flex-direction:column;gap:8px;overflow-y:auto;"></div>
+      </div>
+    </aside>
+
+    <!-- Center Stage: 2D Image Canvas -->
+    <section class="viz2d-center-stage" id="centerDropZone">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <span id="canvasHint" style="font-size:12px;color:var(--text-muted);">
+          Edit Mode: Click anywhere on the image to place the armed item, or drag existing pins to move them.
+        </span>
+        <div style="display:flex;align-items:center;gap:12px;">
+          <label class="checkbox-label" style="font-size:12px;">
+            <input type="checkbox" id="chkShowGrid" checked />
+            <span>10% Grid</span>
+          </label>
+        </div>
+      </div>
+      <div id="canvasHost"></div>
+    </section>
+
+    <!-- Right Inspector: Item Properties & Placed List -->
+    <aside class="viz2d-right-panel">
+      <div class="viz2d-panel-box" id="inspectorBox">
+        <div class="viz2d-panel-title">
+          <span>🎛️ Item Inspector</span>
+          <span id="inspectorKindBadge" style="font-family:var(--font-mono);color:var(--primary);">None</span>
+        </div>
+        <div id="inspectorEmpty" style="font-size:12px;color:var(--text-muted);padding:8px 0;">
+          Select a placed item on the image (or place a new one) to configure its node, reading variable, force variable, and display options.
+        </div>
+        <div id="inspectorFields" class="hidden" style="display:flex;flex-direction:column;gap:8px;">
+          <div class="field-group">
+            <label class="field-label" for="insKind">Item Type</label>
+            <select id="insKind" class="select select-sm">
+              <option value="sensor">Sensor (Reading Variable)</option>
+              <option value="switch">Switch (Reading + Force Variables)</option>
+              <option value="variable">Variable (Live Read / Optional Write)</option>
+              <option value="element">Element (Trigger / List)</option>
+              <option value="node">Node Marker</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="insLabel">Label</label>
+            <input type="text" id="insLabel" class="input input-sm" placeholder="Living Room Temp" />
+          </div>
+          <div class="field-group" id="grpItemDesc">
+            <label class="field-label" for="insDescription">Description (optional)</label>
+            <input type="text" id="insDescription" class="input input-sm" placeholder="e.g. Hallway controller" />
+          </div>
+          <div style="display:grid;grid-template-columns:1.3fr 0.7fr;gap:6px;">
+            <div class="field-group">
+              <label class="field-label" for="insNodeSelect">Node (from script)</label>
+              <select id="insNodeSelect" class="select select-sm"></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="insNodeIndex">Node #</label>
+              <input type="number" id="insNodeIndex" class="input input-sm input-mono" min="0" />
+            </div>
+          </div>
+
+          <datalist id="nodeVarsDatalist"></datalist>
+
+          <div class="field-group" id="grpReadingVar">
+            <label class="field-label" for="insReadingVar">Reading Variable</label>
+            <input type="text" id="insReadingVar" list="nodeVarsDatalist" class="input input-sm input-mono" placeholder="$res01 or $c1" />
+          </div>
+
+          <div class="field-group" id="grpForceVar">
+            <label class="field-label" for="insForceVar">Force Variable</label>
+            <input type="text" id="insForceVar" list="nodeVarsDatalist" class="input input-sm input-mono" placeholder="$f1 (optional for read-only)" />
+          </div>
+
+          <div id="grpSwitchVals" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+            <div class="field-group">
+              <label class="field-label" for="insOnValue">ON Value</label>
+              <input type="text" id="insOnValue" class="input input-sm input-mono" placeholder="1" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="insOffValue">OFF Value</label>
+              <input type="text" id="insOffValue" class="input input-sm input-mono" placeholder="0" />
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;" id="grpUnitSize">
+            <div class="field-group" id="grpUnit">
+              <label class="field-label" for="insUnit">Unit</label>
+              <input type="text" id="insUnit" class="input input-sm input-mono" placeholder="°C, %, W" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="insSize">Pin Size</label>
+              <select id="insSize" class="select select-sm">
+                <option value="sm">Small</option>
+                <option value="md">Medium</option>
+                <option value="lg">Large</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="grpShowNodeMeta" style="display:none;">
+            <label class="checkbox-label" style="font-size:12px;">
+              <input type="checkbox" id="insShowNodeMeta" checked />
+              <span>Show index and type</span>
+            </label>
+          </div>
+
+          <div id="grpWritable" style="display:none;">
+            <label class="checkbox-label" style="font-size:12px;">
+              <input type="checkbox" id="insWritable" />
+              <span>Allow setting value from dashboard</span>
+            </label>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="insIcon">Icon</label>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <input type="text" id="insIcon" class="input input-sm" style="width:68px;" placeholder="🌡️" />
+              <div class="viz2d-icon-presets">
+                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🌡️">🌡️</button>
+                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="💧">💧</button>
+                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="💡">💡</button>
+                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🔌">🔌</button>
+                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🔥">🔥</button>
+                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="❄️">❄️</button>
+                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="⚡">⚡</button>
+                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="📡">📡</button>
+                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="📍">📍</button>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">
+            <div class="field-group">
+              <label class="field-label" for="insColor">Color</label>
+              <input type="color" id="insColor" class="input input-sm" style="padding:2px;height:30px;" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="insX">X (%)</label>
+              <input type="number" id="insX" class="input input-sm input-mono" step="0.1" min="0" max="100" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="insY">Y (%)</label>
+              <input type="number" id="insY" class="input input-sm input-mono" step="0.1" min="0" max="100" />
+            </div>
+          </div>
+
+          <div style="display:flex;gap:6px;padding-top:6px;border-top:1px dashed var(--border);">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnDuplicateItem" style="flex:1;justify-content:center;">Duplicate</button>
+            <button type="button" class="btn btn-danger btn-sm" id="btnDeleteItem" style="flex:1;justify-content:center;">Delete Item</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="viz2d-panel-box" style="flex:1;min-height:160px;">
+        <div class="viz2d-panel-title">
+          <span>📍 Placed Items</span>
+          <span id="placedItemsCount" style="font-family:var(--font-mono);">0</span>
+        </div>
+        <div id="placedItemsList" style="display:flex;flex-direction:column;gap:5px;overflow-y:auto;"></div>
+      </div>
+    </aside>
+  </main>
+
+  <div class="modal-backdrop hidden" id="widgetPassModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="widgetPassModalTitle">
+    <div class="modal" style="max-width:410px;width:92%;">
+      <div class="modal-header">
+        <strong id="widgetPassModalTitle" style="font-size:14px;">🔐 Set Visual Password</strong>
+        <button type="button" class="btn btn-secondary btn-xs" id="btnCloseWidgetPassModal" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="font-size:12px;color:var(--text-muted);line-height:1.45;">
+          Enter the plain-text password below. When you click <strong>Save</strong>, it is hashed with <strong>SHA-256</strong> — plain-text passwords are never saved.
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="inpModalPlainPass">Password (plain text)</label>
+          <div style="display:flex;gap:6px;">
+            <input type="password" id="inpModalPlainPass" class="input input-sm" autocomplete="new-password" placeholder="Enter password" style="flex:1;" />
+            <button type="button" class="btn btn-secondary btn-sm" id="btnToggleModalPass">Show</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="inpModalConfirmPass">Confirm Password</label>
+          <input type="password" id="inpModalConfirmPass" class="input input-sm" autocomplete="new-password" placeholder="Re-enter password" />
+        </div>
+        <div id="modalPassError" style="display:none;color:var(--danger, #f85149);font-size:11.5px;font-weight:600;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" id="btnCancelWidgetPass">Cancel</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btnSaveWidgetPass">Save Hashed Password</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="script-editor/parser.js?v=4"></script>
+  <script src="viz-2d-live.js?v=1"></script>
+  <script src="visualization-2d.js?v=1"></script>
+</body>
+</html>

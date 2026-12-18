@@ -742,6 +742,234 @@ public class DelegateApiClient {
         return Base64.getEncoder().encodeToString(digest);
     }
 
+    public interface VisualStreamListener {
+        void onSnapshot(JSONObject data);
+        void onTelemetry(JSONObject data);
+        void onTopic(JSONObject data);
+        void onStatus(boolean connected);
+        void onDisconnected(String reason, boolean authError);
+    }
+
+    private volatile boolean visualStreamRunning = false;
+    private volatile HttpURLConnection visualStreamConn = null;
+    private Thread visualStreamThread = null;
+
+    public static String sha256Hex(String raw) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest((raw == null ? "" : raw).getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(String.format(Locale.US, "%02x", b & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    public JSONObject loginVisual(String baseUrl, String setName, String username, String passwordHash) throws Exception {
+        String url = normalizeBaseUrl(baseUrl) + "/api/delegate/visual/login";
+        JSONObject body = new JSONObject();
+        body.put("setName", setName == null ? "" : setName.trim());
+        body.put("username", username == null ? "" : username.trim());
+        body.put("passwordHash", passwordHash == null ? "" : passwordHash.trim().toLowerCase(Locale.US));
+        return postJson(url, null, body);
+    }
+
+    public JSONObject getVisualConfig(String baseUrl, String token) throws Exception {
+        String url = normalizeBaseUrl(baseUrl) + "/api/delegate/visual/config";
+        return getJson(url, token);
+    }
+
+    public JSONObject requestVisualRead(String baseUrl, String token) throws Exception {
+        String url = normalizeBaseUrl(baseUrl) + "/api/delegate/visual/read";
+        return postJson(url, token, new JSONObject());
+    }
+
+    public JSONObject writeVisualForceVar(String baseUrl, String token, int nodeIndex, String varName, String value) throws Exception {
+        String url = normalizeBaseUrl(baseUrl) + "/api/delegate/visual/write";
+        JSONObject body = new JSONObject();
+        body.put("nodeIndex", nodeIndex);
+        body.put("varName", varName);
+        body.put("value", value);
+        return postJson(url, token, body);
+    }
+
+    public void logoutVisual(String baseUrl, String token) {
+        if (baseUrl == null || baseUrl.trim().isEmpty() || token == null || token.isEmpty()) {
+            return;
+        }
+        try {
+            String url = normalizeBaseUrl(baseUrl) + "/api/delegate/visual/logout";
+            postJson(url, token, new JSONObject());
+        } catch (Exception ignored) {
+        }
+    }
+
+    public byte[] fetchVisualImageBytes(String baseUrl, String token, String imageUrlOrFilename) throws Exception {
+        if (imageUrlOrFilename == null || imageUrlOrFilename.trim().isEmpty()) {
+            throw new Exception("Empty image path");
+        }
+        String raw = imageUrlOrFilename.trim();
+        String targetUrl;
+        boolean attachToken = true;
+        int imgMarker = raw.indexOf("/images/");
+        if (raw.startsWith("/api/visualizations/2d/images/") || raw.startsWith("/api/delegate/visual/images/")) {
+            String fn = raw.substring(imgMarker + "/images/".length());
+            targetUrl = normalizeBaseUrl(baseUrl) + "/api/delegate/visual/images/" + URLEncoder.encode(fn, StandardCharsets.UTF_8.name());
+        } else if (raw.startsWith("http://") || raw.startsWith("https://")) {
+            if (imgMarker >= 0 && raw.contains("/api/visualizations/2d/images/")) {
+                String fn = raw.substring(imgMarker + "/images/".length());
+                targetUrl = normalizeBaseUrl(baseUrl) + "/api/delegate/visual/images/" + URLEncoder.encode(fn, StandardCharsets.UTF_8.name());
+            } else {
+                targetUrl = raw;
+                attachToken = false;
+            }
+        } else if (!raw.contains("/")) {
+            targetUrl = normalizeBaseUrl(baseUrl) + "/api/delegate/visual/images/" + URLEncoder.encode(raw, StandardCharsets.UTF_8.name());
+        } else if (raw.startsWith("/")) {
+            targetUrl = normalizeBaseUrl(baseUrl) + raw;
+        } else {
+            targetUrl = normalizeBaseUrl(baseUrl) + "/" + raw;
+        }
+
+        HttpURLConnection conn = openConnection(targetUrl);
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(20000);
+        if (attachToken && token != null && !token.isEmpty()) {
+            conn.setRequestProperty("Authorization", "Bearer " + token);
+        }
+        try {
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new ApiHttpException(code, "Image load failed (HTTP " + code + ")");
+            }
+            try (InputStream is = new BufferedInputStream(conn.getInputStream());
+                 ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = is.read(buf)) != -1) {
+                    baos.write(buf, 0, n);
+                }
+                return baos.toByteArray();
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    public synchronized void startVisualStream(String baseUrl, String token, VisualStreamListener listener) {
+        stopVisualStream();
+        visualStreamRunning = true;
+        final String streamUrl = normalizeBaseUrl(baseUrl) + "/api/delegate/visual/stream";
+        Thread t = new Thread(() -> {
+            while (visualStreamRunning) {
+                HttpURLConnection conn = null;
+                try {
+                    conn = openConnection(streamUrl);
+                    visualStreamConn = conn;
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(10000);
+                    conn.setReadTimeout(0);
+                    conn.setRequestProperty("Accept", "text/event-stream");
+                    if (token != null && !token.isEmpty()) {
+                        conn.setRequestProperty("Authorization", "Bearer " + token);
+                    }
+                    int code = conn.getResponseCode();
+                    if (code == 401 || code == 403) {
+                        visualStreamRunning = false;
+                        if (listener != null) {
+                            listener.onDisconnected("Unauthorized", true);
+                        }
+                        break;
+                    }
+                    if (code < 200 || code >= 300) {
+                        if (listener != null) {
+                            listener.onDisconnected("Stream HTTP " + code, false);
+                        }
+                    } else {
+                        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                            String line;
+                            String eventName = "message";
+                            StringBuilder dataBuf = new StringBuilder();
+                            while (visualStreamRunning && (line = br.readLine()) != null) {
+                                if (line.isEmpty()) {
+                                    if (dataBuf.length() > 0) {
+                                        dispatchVisualSseEvent(eventName, dataBuf.toString(), listener);
+                                        dataBuf.setLength(0);
+                                    }
+                                    eventName = "message";
+                                } else if (line.startsWith("event:")) {
+                                    eventName = line.substring(6).trim();
+                                } else if (line.startsWith("data:")) {
+                                    if (dataBuf.length() > 0) dataBuf.append('\n');
+                                    dataBuf.append(line.substring(5).trim());
+                                }
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    if (visualStreamRunning && listener != null) {
+                        listener.onDisconnected(e.getMessage() != null ? e.getMessage() : "Disconnected", false);
+                    }
+                } finally {
+                    if (conn != null) {
+                        try { conn.disconnect(); } catch (Exception ignored) {}
+                    }
+                    visualStreamConn = null;
+                }
+                if (visualStreamRunning) {
+                    try {
+                        Thread.sleep(2500);
+                    } catch (InterruptedException ignored) {
+                        break;
+                    }
+                }
+            }
+        }, "fn-visual-sse");
+        t.setDaemon(true);
+        visualStreamThread = t;
+        t.start();
+    }
+
+    public synchronized void stopVisualStream() {
+        visualStreamRunning = false;
+        HttpURLConnection conn = visualStreamConn;
+        visualStreamConn = null;
+        if (conn != null) {
+            new Thread(() -> {
+                try { conn.disconnect(); } catch (Exception ignored) {}
+            }).start();
+        }
+        Thread t = visualStreamThread;
+        visualStreamThread = null;
+        if (t != null) {
+            t.interrupt();
+        }
+    }
+
+    private void dispatchVisualSseEvent(String eventName, String rawData, VisualStreamListener listener) {
+        if (listener == null || rawData == null || rawData.trim().isEmpty()) {
+            return;
+        }
+        try {
+            JSONObject obj = new JSONObject(rawData);
+            String type = obj.optString("type", eventName);
+            if ("snapshot".equals(type) || "snapshot".equals(eventName)) {
+                listener.onSnapshot(obj);
+            } else if ("telemetry".equals(type) || "telemetry".equals(eventName)) {
+                listener.onTelemetry(obj);
+            } else if ("topic".equals(type) || "topic".equals(eventName)) {
+                listener.onTopic(obj);
+            } else if ("status".equals(type) || "status".equals(eventName)) {
+                listener.onStatus(obj.optBoolean("connected", false));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private JSONObject getJson(String urlStr, String token) throws Exception {
         HttpURLConnection conn = openConnection(urlStr);
         conn.setRequestMethod("GET");

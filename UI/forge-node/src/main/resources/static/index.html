@@ -6,6 +6,7 @@
   <title>Forge Node Dashboard</title>
   <link rel="icon" type="image/png" href="Forge Node Studio Icon.png" />
   <link rel="stylesheet" href="script-editor/styles.css" />
+  <link rel="stylesheet" href="viz-2d.css?v=1" />
   <script src="/theme.js?v=2"></script>
   <style>
     body {
@@ -99,11 +100,151 @@
       gap: 16px;
       align-items: stretch;
     }
+    .span-3 {
+      grid-column: 1 / -1;
+    }
     .span-2 {
       grid-column: span 2;
     }
     .span-1 {
       grid-column: span 1;
+    }
+    .viz-cards-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 780px) {
+      .viz-cards-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .viz-item-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: var(--fn-radius-sm, 8px);
+      border: 1px solid var(--border);
+      background: var(--bg-app);
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+    .viz-item-card:hover {
+      border-color: var(--primary);
+    }
+    .viz-map-widget-stage-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .viz-map-widget-link {
+      position: relative;
+      display: block;
+      width: 640px;
+      height: 480px;
+      max-width: 100%;
+      border-radius: var(--fn-radius-md, 12px);
+      border: 1px solid var(--border-strong, var(--border));
+      overflow: hidden;
+      text-decoration: none;
+      background-color: var(--bg-app);
+      background-image:
+        radial-gradient(circle at 50% 45%, rgba(47, 129, 247, 0.10) 0%, rgba(137, 87, 229, 0.06) 42%, transparent 72%),
+        linear-gradient(rgba(47, 129, 247, 0.06) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(47, 129, 247, 0.06) 1px, transparent 1px);
+      background-size: 100% 100%, 32px 32px, 32px 32px;
+      box-shadow: inset 0 0 0 1px rgba(47, 129, 247, 0.08);
+      transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+      cursor: pointer;
+    }
+    .viz-map-widget-link:hover {
+      border-color: var(--primary);
+      box-shadow: 0 8px 26px rgba(47, 129, 247, 0.22);
+      transform: translateY(-1px);
+    }
+    .viz-widget-half .viz-map-widget-link {
+      width: 100%;
+      max-width: 640px;
+      height: auto;
+      aspect-ratio: 4 / 3;
+    }
+    .viz-map-widget-link svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      user-select: none;
+      pointer-events: none;
+    }
+    .viz-map-widget-cta {
+      position: absolute;
+      right: 12px;
+      bottom: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-strong, var(--border));
+      color: var(--text-main);
+      font-size: 11px;
+      font-weight: 600;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      pointer-events: none;
+      box-shadow: var(--fn-shadow-btn, 0 2px 8px rgba(0, 0, 0, 0.2));
+    }
+    .viz-map-legend {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--text-muted);
+      padding-top: 2px;
+    }
+    .viz-legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .viz-legend-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+    .viz-legend-swatch {
+      width: 12px;
+      height: 9px;
+      border-radius: 3px;
+      border: 1.5px solid currentColor;
+      box-sizing: border-box;
+    }
+    .spark-frame-pulse {
+      animation: sparkPulse 3.4s ease-in-out infinite;
+    }
+    @keyframes sparkPulse {
+      0%, 100% { stroke-opacity: 0.55; }
+      50% { stroke-opacity: 0.95; }
+    }
+    .edge-flow {
+      stroke-dasharray: 6 6;
+      animation: dashFlow 1.6s linear infinite;
+    }
+    .edge-internal-flow {
+      stroke-dasharray: 4 4;
+      animation: dashFlow 1.3s linear infinite;
+    }
+    .edge-remote-flow {
+      stroke-dasharray: 10 5 3 5;
+      animation: dashFlow 1.05s linear infinite;
+    }
+    @keyframes dashFlow {
+      from { stroke-dashoffset: 36; }
+      to { stroke-dashoffset: 0; }
     }
     .aau-status-pill {
       display: inline-flex;
@@ -321,8 +462,16 @@
       #hubCardBody {
         grid-template-columns: 1fr 1fr;
       }
+      .span-3,
       .span-2 {
         grid-column: 1 / -1;
+      }
+    }
+    @media (max-width: 700px) {
+      .viz-map-widget-link {
+        width: 100%;
+        height: auto;
+        aspect-ratio: 4 / 3;
       }
     }
     @media (max-width: 640px) {
@@ -331,6 +480,7 @@
       #localMqttDetailsList {
         grid-template-columns: 1fr !important;
       }
+      .span-3,
       .span-2,
       .span-1 {
         grid-column: 1 / -1 !important;
@@ -406,6 +556,101 @@
       </div>
     </div>
     <div class="card-body" id="hubCardBody">
+      <div class="subcard span-3" id="visualizationSectionCard">
+        <div class="subcard-top">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="card-title"><span data-fn-icon="map">🕸️</span> Visualization</span>
+            <span style="font-size:12px;color:var(--text-muted);">Live interactive visualizations &amp; dashboard widgets</span>
+          </div>
+          <span class="subcard-badge badge-valCondition">Visualization</span>
+        </div>
+        <div class="viz-cards-grid" id="visualizationCardsGrid">
+          <div class="viz-item-card" id="vizCardNodeMap">
+            <a href="script-editor/node-map.html" style="text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:6px;">
+              <div class="subcard-top">
+                <span class="card-title"><span data-fn-icon="map">🕸️</span> Node Map</span>
+                <span class="subcard-badge badge-switch">FNN Studio</span>
+              </div>
+              <p style="color:var(--text-muted);font-size:12px;line-height:1.5;margin:0;">
+                Shortcut to the live Spark topology &amp; <code>.fn</code> node map from FNN Studio, or pin it directly on the Main Dashboard.
+              </p>
+            </a>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px dashed var(--border);">
+              <a href="script-editor/node-map.html" class="btn btn-secondary btn-sm" style="text-decoration:none;">
+                <span data-fn-icon="map">🕸️</span><span>Open Node Map</span>
+              </a>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <select id="selNodeMapWidgetSize" class="select select-sm" title="Node Map Dashboard Size" style="min-width:96px;">
+                  <option value="full">Full Size</option>
+                  <option value="half">Half Size</option>
+                </select>
+                <button type="button" class="btn btn-primary btn-sm" id="btnAddNodeMapWidget">
+                  <span data-fn-icon="plus">＋</span><span>Add Node Map Widget</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="viz-item-card" id="vizCard2dStudio">
+            <a href="visualization-2d.html" style="text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:6px;">
+              <div class="subcard-top">
+                <span class="card-title"><span>🖼️</span> 2D Visualization</span>
+                <span class="subcard-badge badge-valCondition" id="viz2dSummaryBadge">2D Studio</span>
+              </div>
+              <p style="color:var(--text-muted);font-size:12px;line-height:1.5;margin:0;">
+                Manage multiple 2D blueprints, 3D renders, or maps with live sensors &amp; switches, and choose Full or Half size in 2D Studio.
+              </p>
+            </a>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px dashed var(--border);">
+              <a href="visualization-2d.html" class="btn btn-secondary btn-sm" style="text-decoration:none;">
+                <span>✏️</span><span>Open 2D Studio</span>
+              </a>
+              <a href="visualization-2d.html?new=1" class="btn btn-primary btn-sm" style="text-decoration:none;" id="btnCreate2dWidget">
+                <span data-fn-icon="plus">＋</span><span>Create 2D Widget</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="dashboardWidgetsGrid" class="span-3 viz-widgets-grid hidden">
+        <div class="subcard viz-widget-full hidden" id="nodeMapWidgetCard">
+          <div class="subcard-top">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span class="card-title"><span data-fn-icon="map">🕸️</span> Node Map</span>
+              <span id="widgetMapSubtitle" style="font-size:11.5px;color:var(--text-muted);font-family:var(--font-mono);">Scanning active script &amp; Spark topology…</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="subcard-badge badge-valCondition" id="nodeMapWidgetSizeBadge">Full · 640×480</span>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnToggleNodeMapSize" title="Switch between Full Size and Half Size">Half Size</button>
+              <a href="script-editor/node-map.html" class="btn btn-secondary btn-sm btn-icon-action" style="text-decoration:none;" data-tooltip="Open Full Node Map" aria-label="Open Full Node Map">
+                <span data-fn-icon="map">🕸️</span>
+              </a>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action" id="btnRemoveNodeMapWidget" data-tooltip="Remove Node Map Widget" aria-label="Remove Node Map Widget">
+                <span data-fn-icon="close">✕</span>
+              </button>
+            </div>
+          </div>
+          <div class="viz-map-widget-stage-wrap">
+            <a href="script-editor/node-map.html" class="viz-map-widget-link" id="nodeMapWidgetLink" title="Click to open full Spark Node Map">
+              <svg id="widgetMapSvg" viewBox="0 0 1400 920" preserveAspectRatio="xMidYMid meet"></svg>
+              <span class="viz-map-widget-cta">Click to open Node Map →</span>
+            </a>
+            <div class="viz-map-legend">
+              <span class="viz-legend-item"><span class="viz-legend-swatch" style="color:var(--orange);background:rgba(217,107,39,0.18);"></span>Spark Module</span>
+              <span class="viz-legend-item"><span class="viz-legend-swatch" style="color:var(--primary);background:rgba(47,129,247,0.16);"></span>External Module</span>
+              <span class="viz-legend-item"><span class="viz-legend-dot" style="background:#2ea043;"></span>MASTER</span>
+              <span class="viz-legend-item"><span class="viz-legend-dot" style="background:#d96b27;"></span>SLAVE</span>
+              <span class="viz-legend-item"><span class="viz-legend-dot" style="background:#c68611;"></span>SHUNT</span>
+              <span class="viz-legend-item"><span class="viz-legend-dot" style="background:#1b9aaa;"></span>BRIDGE</span>
+              <span class="viz-legend-item"><span class="viz-legend-dot" style="background:#8957e5;"></span>DELEGATE</span>
+              <span class="viz-legend-item"><span class="viz-legend-dot" style="background:#2f81f7;"></span>STREAM</span>
+              <span class="viz-legend-item"><span class="viz-legend-dot" style="background:#e5484d;"></span>Remote / Offline</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="subcard span-1" style="display:flex;flex-direction:column;justify-content:space-between;">
         <a href="script-editor/index.html" style="text-decoration:none;color:inherit;cursor:pointer;display:flex;flex-direction:column;gap:8px;flex:1;">
           <div class="subcard-top">
@@ -3722,6 +3967,370 @@
     }
 
     refreshBasicInstructionsStatus();
+  </script>
+  <script src="script-editor/parser.js?v=4"></script>
+  <script src="script-editor/node-map-core.js?v=1"></script>
+  <script src="viz-2d-live.js?v=1"></script>
+  <script>
+    (function () {
+      const WIDGET_STORAGE_KEY = "forge_node_dashboard_nodemap_widget_v1";
+      const WIDGET_SIZE_KEY = "forge_node_dashboard_nodemap_size_v1";
+      const dashboardWidgetsGrid = document.getElementById("dashboardWidgetsGrid");
+      const btnAddNodeMapWidget = document.getElementById("btnAddNodeMapWidget");
+      const selNodeMapWidgetSize = document.getElementById("selNodeMapWidgetSize");
+      const btnToggleNodeMapSize = document.getElementById("btnToggleNodeMapSize");
+      const nodeMapWidgetSizeBadge = document.getElementById("nodeMapWidgetSizeBadge");
+      const btnRemoveNodeMapWidget = document.getElementById("btnRemoveNodeMapWidget");
+      const nodeMapWidgetCard = document.getElementById("nodeMapWidgetCard");
+      const widgetMapSvg = document.getElementById("widgetMapSvg");
+      const widgetMapSubtitle = document.getElementById("widgetMapSubtitle");
+      const viz2dSummaryBadge = document.getElementById("viz2dSummaryBadge");
+
+      let widgetController = null;
+      let widgetActive = false;
+      let nodeMapSize = "full";
+      let saved2dWidgets = [];
+      let live2dStore = null;
+      let live2dCanvases = new Map(); // widgetId -> { widget, canvasEl, mqttPill, mqttLabel }
+      const activePageByWidget = new Map(); // widgetId -> active page index
+
+      try {
+        widgetActive = localStorage.getItem(WIDGET_STORAGE_KEY) === "1";
+        nodeMapSize = localStorage.getItem(WIDGET_SIZE_KEY) === "half" ? "half" : "full";
+      } catch (_) {}
+
+      function syncWidgetsGridVisibility() {
+        if (!dashboardWidgetsGrid) return;
+        const hasPinned2d = saved2dWidgets.some((w) => w.pinnedToDashboard);
+        dashboardWidgetsGrid.classList.toggle("hidden", !widgetActive && !hasPinned2d);
+      }
+
+      function syncNodeMapSizeUi() {
+        if (nodeMapWidgetCard) {
+          nodeMapWidgetCard.classList.toggle("viz-widget-full", nodeMapSize !== "half");
+          nodeMapWidgetCard.classList.toggle("viz-widget-half", nodeMapSize === "half");
+        }
+        if (selNodeMapWidgetSize) selNodeMapWidgetSize.value = nodeMapSize;
+        if (nodeMapWidgetSizeBadge) {
+          nodeMapWidgetSizeBadge.textContent = nodeMapSize === "half" ? "Half · 4:3 Live" : "Full · 640×480";
+        }
+        if (btnToggleNodeMapSize) {
+          btnToggleNodeMapSize.textContent = nodeMapSize === "half" ? "Full Size" : "Half Size";
+        }
+      }
+
+      function setNodeMapSize(nextSize) {
+        nodeMapSize = nextSize === "half" ? "half" : "full";
+        try {
+          localStorage.setItem(WIDGET_SIZE_KEY, nodeMapSize);
+        } catch (_) {}
+        syncNodeMapSizeUi();
+      }
+
+      function syncWidgetButtonUi() {
+        if (!btnAddNodeMapWidget) return;
+        btnAddNodeMapWidget.classList.toggle("btn-primary", !widgetActive);
+        btnAddNodeMapWidget.classList.toggle("btn-secondary", widgetActive);
+        btnAddNodeMapWidget.innerHTML = widgetActive
+          ? '<span data-fn-icon="close">✕</span><span>Remove Node Map</span>'
+          : '<span data-fn-icon="plus">＋</span><span>Add Node Map Widget</span>';
+      }
+
+      function startWidgetMap() {
+        if (!widgetMapSvg || !window.ForgeNodeMap) return;
+        if (widgetController) {
+          widgetController.refresh();
+          return;
+        }
+        widgetController = window.ForgeNodeMap.createNodeMapController({
+          svg: widgetMapSvg,
+          interactive: false,
+          autoFitViewBox: true,
+          idPrefix: "dash-widget-",
+          pollMs: 4000,
+          onStateUpdate: ({ nodes, sys }) => {
+            if (!widgetMapSubtitle) return;
+            const inSpark = ["UI"];
+            if (sys.aauLocal) inSpark.push("AAU");
+            if (sys.mqttLocal) inSpark.push("MQTT");
+            if (sys.auLocal) inSpark.push("AU");
+            widgetMapSubtitle.textContent = `Spark hosts [${inSpark.join(", ")}] · ${nodes.length} active node(s)`;
+          },
+        });
+        widgetController.start();
+      }
+
+      function stopWidgetMap() {
+        if (widgetController) {
+          widgetController.destroy();
+          widgetController = null;
+        }
+      }
+
+      function setWidgetEnabled(enabled, showFeedback = false) {
+        widgetActive = Boolean(enabled);
+        try {
+          localStorage.setItem(WIDGET_STORAGE_KEY, widgetActive ? "1" : "0");
+        } catch (_) {}
+        if (nodeMapWidgetCard) {
+          nodeMapWidgetCard.classList.toggle("hidden", !widgetActive);
+        }
+        syncNodeMapSizeUi();
+        syncWidgetButtonUi();
+        syncWidgetsGridVisibility();
+        if (widgetActive) {
+          startWidgetMap();
+          if (showFeedback && typeof showToast === "function") {
+            showToast("Node Map widget added to Main Dashboard");
+          }
+        } else {
+          stopWidgetMap();
+          if (showFeedback && typeof showToast === "function") {
+            showToast("Node Map widget removed from Main Dashboard");
+          }
+        }
+      }
+
+      if (btnAddNodeMapWidget) {
+        btnAddNodeMapWidget.addEventListener("click", () => {
+          setWidgetEnabled(!widgetActive, true);
+        });
+      }
+
+      if (selNodeMapWidgetSize) {
+        selNodeMapWidgetSize.addEventListener("change", () => {
+          setNodeMapSize(selNodeMapWidgetSize.value);
+        });
+      }
+
+      if (btnToggleNodeMapSize) {
+        btnToggleNodeMapSize.addEventListener("click", () => {
+          setNodeMapSize(nodeMapSize === "half" ? "full" : "half");
+        });
+      }
+
+      if (btnRemoveNodeMapWidget) {
+        btnRemoveNodeMapWidget.addEventListener("click", () => {
+          setWidgetEnabled(false, true);
+        });
+      }
+
+      window.addEventListener("pageshow", () => {
+        if (widgetActive && widgetController) {
+          widgetController.refresh();
+        }
+      });
+
+      setWidgetEnabled(widgetActive, false);
+
+      // --- 2D Visualization Widgets on Main Dashboard ---
+      function esc2d(s) {
+        return String(s ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function summarize2dWidget(w) {
+        const pages = window.ForgeNodeViz2d && typeof window.ForgeNodeViz2d.getWidgetPages === "function"
+          ? window.ForgeNodeViz2d.getWidgetPages(w)
+          : [{ items: w.items || [] }];
+        const allItems = [];
+        pages.forEach((p) => {
+          if (Array.isArray(p.items)) allItems.push(...p.items);
+        });
+        const counts = { sensor: 0, switch: 0, variable: 0, element: 0, node: 0 };
+        allItems.forEach((i) => {
+          if (counts[i.kind] !== undefined) counts[i.kind]++;
+        });
+        const parts = [];
+        if (pages.length > 1) parts.push(`${pages.length} sets`);
+        if (counts.sensor) parts.push(`${counts.sensor} sensor${counts.sensor > 1 ? "s" : ""}`);
+        if (counts.switch) parts.push(`${counts.switch} switch${counts.switch > 1 ? "es" : ""}`);
+        if (counts.variable) parts.push(`${counts.variable} var${counts.variable > 1 ? "s" : ""}`);
+        if (counts.element) parts.push(`${counts.element} elem${counts.element > 1 ? "s" : ""}`);
+        if (counts.node) parts.push(`${counts.node} node${counts.node > 1 ? "s" : ""}`);
+        return parts.join(" · ") || `${allItems.length} item(s)`;
+      }
+
+      function ensureLive2dStoreStarted() {
+        if (live2dStore || !window.ForgeNodeViz2d) return;
+        live2dStore = window.ForgeNodeViz2d.createLiveMqttStore({
+          onUpdate: () => renderPinned2dCanvases(),
+          onToast: (msg, err) => {
+            if (typeof showToast === "function") showToast(msg, err);
+          },
+        });
+        live2dStore.start();
+      }
+
+      function stopLive2dStoreIfIdle() {
+        const hasPinned = saved2dWidgets.some((w) => w.pinnedToDashboard);
+        if (!hasPinned && live2dStore) {
+          live2dStore.destroy();
+          live2dStore = null;
+        }
+      }
+
+      async function update2dWidgetPinOrSize(widgetId, nextPinned, nextSize, toastMsg) {
+        try {
+          const payload = { pinned: nextPinned };
+          if (nextSize) payload.displaySize = nextSize;
+          const res = await fetch(`/api/visualizations/2d/${encodeURIComponent(widgetId)}/pin`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            throw new Error(data.error || "Failed to update widget");
+          }
+          saved2dWidgets = Array.isArray(data.widgets) ? data.widgets : saved2dWidgets;
+          render2dSummaryBadge();
+          render2dDashboardWidgets();
+          if (toastMsg && typeof showToast === "function") {
+            showToast(toastMsg);
+          }
+        } catch (err) {
+          if (typeof showToast === "function") showToast(err.message || "Failed to update widget", true);
+        }
+      }
+
+      function render2dSummaryBadge() {
+        if (!viz2dSummaryBadge) return;
+        const total = saved2dWidgets.length;
+        const active = saved2dWidgets.filter((w) => w.pinnedToDashboard).length;
+        viz2dSummaryBadge.textContent = total === 0
+          ? "2D Studio"
+          : `${total} saved · ${active} active`;
+      }
+
+      function renderPinned2dCanvases() {
+        if (!live2dStore || !window.ForgeNodeViz2d) return;
+        const st = live2dStore.getStatus();
+
+        live2dCanvases.forEach(({ widget, canvasEl, mqttPill, mqttLabel }) => {
+          if (mqttPill && mqttLabel) {
+            mqttPill.classList.toggle("connected", st.mqttConnected);
+            mqttPill.classList.toggle("disconnected", !st.mqttConnected);
+            mqttLabel.textContent = st.mqttConnected
+              ? "MQTT Live"
+              : (st.bridgeRunning ? (st.mqttConfigured ? "Connect MQTT" : "MQTT Unconfigured") : "Start Bridge & Connect");
+          }
+          const activeEl = document.activeElement;
+          if (activeEl && canvasEl.contains(activeEl) && activeEl.tagName === "SELECT") {
+            return;
+          }
+          window.ForgeNodeViz2d.render2dCanvas({
+            container: canvasEl,
+            widget,
+            pageIndex: activePageByWidget.get(widget.id) || 0,
+            liveStore: live2dStore,
+            mode: "live",
+            onPageChange: (nextIdx) => {
+              activePageByWidget.set(widget.id, nextIdx);
+              renderPinned2dCanvases();
+            },
+            onWriteVar: (item, targetVar, curVal) => {
+              const next = prompt(`Write value for ${item.label || targetVar} (${targetVar} on Node #${item.nodeIndex}):`, curVal);
+              if (next !== null && next.trim() !== "") {
+                live2dStore.writeVar(item.nodeIndex, targetVar, next.trim());
+              }
+            },
+          });
+        });
+      }
+
+      function render2dDashboardWidgets() {
+        if (!dashboardWidgetsGrid) return;
+        const pinnedList = saved2dWidgets.filter((w) => w.pinnedToDashboard);
+        live2dCanvases.clear();
+        dashboardWidgetsGrid.querySelectorAll(".viz2d-pinned-card").forEach((el) => el.remove());
+
+        syncWidgetsGridVisibility();
+        if (pinnedList.length === 0) {
+          stopLive2dStoreIfIdle();
+          return;
+        }
+
+        ensureLive2dStoreStarted();
+
+        for (const w of pinnedList) {
+          const isHalf = w.displaySize === "half";
+          const card = document.createElement("div");
+          card.className = `subcard viz2d-pinned-card ${isHalf ? "viz-widget-half" : "viz-widget-full"}`;
+          card.id = `viz2dWidgetCard_${w.id}`;
+          card.innerHTML = `
+            <div class="subcard-top">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+                <span class="card-title"><span>🖼️</span> ${esc2d(w.name)}</span>
+                <span style="font-size:11.5px;color:var(--text-muted);font-family:var(--font-mono);">${esc2d(summarize2dWidget(w))}</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="streamer-pill disconnected viz2d-dash-mqtt-pill" style="cursor:pointer;padding:3px 9px;font-size:11px;" title="Live MQTT connection status (click to connect)">
+                  <span class="streamer-pill-dot"></span>
+                  <span class="viz2d-dash-mqtt-lbl">MQTT: Checking…</span>
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm viz2d-dash-size-btn" title="Switch between Full Size and Half Size">${isHalf ? "Full Size" : "Half Size"}</button>
+                <button type="button" class="btn btn-secondary btn-sm btn-icon-action viz2d-dash-refresh" data-tooltip="Poll Variables from Nodes" aria-label="Poll Variables">
+                  <span data-fn-icon="refresh">🔄</span>
+                </button>
+                <a href="visualization-2d.html?id=${encodeURIComponent(w.id)}" class="btn btn-secondary btn-sm btn-icon-action" style="text-decoration:none;" data-tooltip="Edit 2D Widget" aria-label="Edit 2D Widget">
+                  <span>✏️</span>
+                </a>
+                <button type="button" class="btn btn-secondary btn-sm btn-icon-action viz2d-dash-unpin" data-tooltip="Remove 2D Widget from Dashboard" aria-label="Remove 2D Widget from Dashboard">
+                  <span data-fn-icon="close">✕</span>
+                </button>
+              </div>
+            </div>
+            <div class="viz2d-dash-canvas-host"></div>
+          `;
+
+          const canvasEl = card.querySelector(".viz2d-dash-canvas-host");
+          const mqttPill = card.querySelector(".viz2d-dash-mqtt-pill");
+          const mqttLabel = card.querySelector(".viz2d-dash-mqtt-lbl");
+
+          mqttPill.addEventListener("click", () => {
+            if (live2dStore) live2dStore.startBridgeAndConnect();
+          });
+          card.querySelector(".viz2d-dash-size-btn").addEventListener("click", () => {
+            update2dWidgetPinOrSize(w.id, true, isHalf ? "full" : "half", `Switched "${w.name}" to ${isHalf ? "Full" : "Half"} Size`);
+          });
+          card.querySelector(".viz2d-dash-refresh").addEventListener("click", () => {
+            if (live2dStore) {
+              const pages = window.ForgeNodeViz2d.getWidgetPages(w);
+              const idxs = [];
+              pages.forEach((p) => (p.items || []).forEach((i) => idxs.push(i.nodeIndex)));
+              live2dStore.refreshReferencedNodes(idxs);
+            }
+          });
+          card.querySelector(".viz2d-dash-unpin").addEventListener("click", () => {
+            update2dWidgetPinOrSize(w.id, false, null, "2D widget removed from Main Dashboard");
+          });
+
+          dashboardWidgetsGrid.appendChild(card);
+          live2dCanvases.set(w.id, { widget: w, canvasEl, mqttPill, mqttLabel });
+        }
+
+        renderPinned2dCanvases();
+      }
+
+      async function loadSaved2dWidgets() {
+        try {
+          const res = await fetch("/api/visualizations/2d", { cache: "no-store" });
+          if (!res.ok) return;
+          const data = await res.json();
+          saved2dWidgets = Array.isArray(data.widgets) ? data.widgets : [];
+          render2dSummaryBadge();
+          render2dDashboardWidgets();
+        } catch (_) {}
+      }
+
+      window.addEventListener("pageshow", loadSaved2dWidgets);
+      loadSaved2dWidgets();
+    })();
+  </script>
   </script>
 </body>
 </html>

@@ -101,7 +101,48 @@ class ForgeNodeApplicationTests {
 				.andExpect(content().string(containsString("id=\"btnBasicInstructions\"")))
 				.andExpect(content().string(containsString("id=\"basicInstructionsModal\"")))
 				.andExpect(content().string(containsString("btn-basic-guide-pulse")))
-				.andExpect(content().string(containsString("Save Present Forge Node Instance Configuration")));
+				.andExpect(content().string(containsString("Save Present Forge Node Instance Configuration")))
+				.andExpect(content().string(containsString("id=\"visualizationSectionCard\"")))
+				.andExpect(content().string(containsString("id=\"vizCardNodeMap\"")))
+				.andExpect(content().string(containsString("id=\"selNodeMapWidgetSize\"")))
+				.andExpect(content().string(containsString("id=\"btnAddNodeMapWidget\"")))
+				.andExpect(content().string(containsString("Add Node Map Widget")))
+				.andExpect(content().string(containsString("id=\"dashboardWidgetsGrid\"")))
+				.andExpect(content().string(containsString("id=\"nodeMapWidgetCard\"")))
+				.andExpect(content().string(containsString("id=\"btnToggleNodeMapSize\"")))
+				.andExpect(content().string(containsString("id=\"nodeMapWidgetLink\"")))
+				.andExpect(content().string(containsString("id=\"widgetMapSvg\"")))
+				.andExpect(content().string(containsString("script-editor/node-map-core.js")));
+
+		mockMvc.perform(get("/script-editor/node-map.html").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andExpect(content().string(containsString("node-map-core.js")));
+
+		mockMvc.perform(get("/script-editor/node-map-core.js").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andExpect(content().string(containsString("ForgeNodeMap")));
+
+		mockMvc.perform(get("/visualization-2d.html").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andExpect(content().string(containsString("2D Visualization Studio")))
+				.andExpect(content().string(containsString("id=\"leftWidgetsList\"")))
+				.andExpect(content().string(containsString("id=\"widgetSetsList\"")))
+				.andExpect(content().string(containsString("id=\"btnGroupWidget\"")))
+				.andExpect(content().string(containsString("id=\"selWidgetDisplaySize\"")))
+				.andExpect(content().string(containsString("id=\"insShowNodeMeta\"")))
+				.andExpect(content().string(containsString("Show index and type")))
+				.andExpect(content().string(containsString("id=\"insDescription\"")))
+				.andExpect(content().string(containsString("viz-2d-live.js")));
+
+		mockMvc.perform(get("/viz-2d-live.js").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andExpect(content().string(containsString("ForgeNodeViz2d")))
+				.andExpect(content().string(containsString("getWidgetPages")));
+
+		mockMvc.perform(get("/viz-2d.css").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andExpect(content().string(containsString(".viz2d-pin")))
+				.andExpect(content().string(containsString(".viz2d-pages-bar")));
 
 		mockMvc.perform(get("/script-editor/index.html").cookie(tokenCookie))
 				.andExpect(status().isOk())
@@ -1861,6 +1902,363 @@ class ForgeNodeApplicationTests {
 							.cookie(tokenCookie)
 							.contentType(MediaType.APPLICATION_JSON)
 							.content("{\"remoteAau\":" + origRemote + "}"));
+		}
+	}
+
+	@Test
+	void visualization2dWidgetsLifecycleAndImageUpload() throws Exception {
+		mockMvc.perform(get("/api/visualizations/2d"))
+				.andExpect(status().isUnauthorized());
+
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize().getParent().getParent();
+		java.nio.file.Path vizDir = root.resolve("AAU/script/visualizations");
+		java.nio.file.Path widgetsFile = vizDir.resolve("widgets.json");
+		String origWidgetsJson = java.nio.file.Files.exists(widgetsFile) ? java.nio.file.Files.readString(widgetsFile) : null;
+		java.util.List<String> createdWidgetIds = new java.util.ArrayList<>();
+		String uploadedFilename = null;
+
+		try {
+			// Reject unsupported file extensions
+			MockMultipartFile badFile = new MockMultipartFile(
+					"file", "bad.html", "text/html", "<script>alert(1)</script>".getBytes());
+			mockMvc.perform(multipart("/api/visualizations/2d/upload-image").file(badFile).cookie(tokenCookie))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.ok").value(false));
+
+			// Upload valid PNG blueprint image
+			MockMultipartFile pngFile = new MockMultipartFile(
+					"file", "apartment-blueprint.png", "image/png", new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
+			MvcResult uploadRes = mockMvc.perform(multipart("/api/visualizations/2d/upload-image").file(pngFile).cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.imageUrl").isNotEmpty())
+					.andReturn();
+
+			tools.jackson.databind.ObjectMapper mapper = new tools.jackson.databind.ObjectMapper();
+			java.util.Map<?, ?> uploadMap = mapper.readValue(uploadRes.getResponse().getContentAsString(), java.util.Map.class);
+			String imageUrl = String.valueOf(uploadMap.get("imageUrl"));
+			uploadedFilename = String.valueOf(uploadMap.get("filename"));
+
+			// Fetch uploaded image back
+			mockMvc.perform(get(imageUrl).cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Content-Type", "image/png"));
+
+			// Create multiple 2D widgets (apartment blueprint + regional map)
+			java.util.Map<String, Object> blueprintWidget = new java.util.LinkedHashMap<>();
+			blueprintWidget.put("name", "Apartment Blueprint");
+			blueprintWidget.put("description", "Living room temp + kitchen light");
+			blueprintWidget.put("imageUrl", imageUrl);
+			blueprintWidget.put("pinnedToDashboard", true);
+			blueprintWidget.put("displaySize", "half");
+			blueprintWidget.put("items", java.util.List.of(
+					java.util.Map.of(
+							"kind", "sensor",
+							"label", "Living Room Temp",
+							"nodeIndex", 1,
+							"readingVar", "$res01",
+							"unit", "°C",
+							"x", 50.0,
+							"y", 50.0
+					),
+					java.util.Map.of(
+							"kind", "switch",
+							"label", "Kitchen Light",
+							"nodeIndex", 1,
+							"readingVar", "$c1",
+							"forceVar", "$f2",
+							"onValue", "1",
+							"offValue", "0",
+							"x", 32.5,
+							"y", 64.0
+					)
+			));
+
+			MvcResult saveRes1 = mockMvc.perform(post("/api/visualizations/2d")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(mapper.writeValueAsString(blueprintWidget)))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.widget.name").value("Apartment Blueprint"))
+					.andExpect(jsonPath("$.widget.pinnedToDashboard").value(true))
+					.andExpect(jsonPath("$.widget.displaySize").value("half"))
+					.andExpect(jsonPath("$.widget.items[0].readingVar").value("$res01"))
+					.andExpect(jsonPath("$.widget.items[1].forceVar").value("$f2"))
+					.andReturn();
+			String id1 = String.valueOf(((java.util.Map<?, ?>) mapper.readValue(saveRes1.getResponse().getContentAsString(), java.util.Map.class).get("widget")).get("id"));
+			createdWidgetIds.add(id1);
+
+			java.util.Map<String, Object> regionWidget = new java.util.LinkedHashMap<>();
+			regionWidget.put("name", "Building Floors");
+			regionWidget.put("pinnedToDashboard", true);
+			regionWidget.put("pages", java.util.List.of(
+					java.util.Map.of(
+							"name", "Penthouse",
+							"imageUrl", imageUrl,
+							"items", java.util.List.of(
+									java.util.Map.of("kind", "node", "label", "Main Controller", "description", "Hallway box", "showNodeMeta", false, "nodeIndex", 1, "x", 20.0, "y", 30.0)
+							)
+					),
+					java.util.Map.of(
+							"name", "5th Floor",
+							"imageUrl", imageUrl,
+							"items", java.util.List.of(
+									java.util.Map.of("kind", "sensor", "label", "", "nodeIndex", 2, "readingVar", "$res01", "x", 55.0, "y", 45.0)
+							)
+					)
+			));
+
+			MvcResult saveRes2 = mockMvc.perform(post("/api/visualizations/2d")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(mapper.writeValueAsString(regionWidget)))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.widget.name").value("Building Floors"))
+					.andExpect(jsonPath("$.widget.pages[0].name").value("Penthouse"))
+					.andExpect(jsonPath("$.widget.pages[0].items[0].label").value("Main Controller"))
+					.andExpect(jsonPath("$.widget.pages[0].items[0].description").value("Hallway box"))
+					.andExpect(jsonPath("$.widget.pages[0].items[0].showNodeMeta").value(false))
+					.andExpect(jsonPath("$.widget.pages[1].name").value("5th Floor"))
+					.andExpect(jsonPath("$.widget.pages[1].items[0].label").value(""))
+					.andReturn();
+			String id2 = String.valueOf(((java.util.Map<?, ?>) mapper.readValue(saveRes2.getResponse().getContentAsString(), java.util.Map.class).get("widget")).get("id"));
+			createdWidgetIds.add(id2);
+
+			// Pin toggle off and update displaySize to full
+			mockMvc.perform(post("/api/visualizations/2d/" + id1 + "/pin")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"pinned\":false,\"displaySize\":\"full\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.widget.pinnedToDashboard").value(false))
+					.andExpect(jsonPath("$.widget.displaySize").value("full"));
+
+			mockMvc.perform(get("/api/visualizations/2d").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(content().string(containsString("Apartment Blueprint")))
+					.andExpect(content().string(containsString("Building Floors")));
+		} finally {
+			for (String cid : createdWidgetIds) {
+				mockMvc.perform(delete("/api/visualizations/2d/" + cid).cookie(tokenCookie));
+			}
+			if (uploadedFilename != null) {
+				java.nio.file.Files.deleteIfExists(vizDir.resolve("images").resolve(uploadedFilename));
+			}
+			if (origWidgetsJson != null) {
+				java.nio.file.Files.writeString(widgetsFile, origWidgetsJson);
+			} else {
+				java.nio.file.Files.deleteIfExists(widgetsFile);
+			}
+		}
+	}
+
+	@Test
+	void delegateVisualLoginImagesAndForceVarOnlyWrite() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize().getParent().getParent();
+		java.nio.file.Path vizDir = root.resolve("AAU/script/visualizations");
+		java.nio.file.Path widgetsFile = vizDir.resolve("widgets.json");
+		String origWidgetsJson = java.nio.file.Files.exists(widgetsFile) ? java.nio.file.Files.readString(widgetsFile) : null;
+		java.util.List<String> createdWidgetIds = new java.util.ArrayList<>();
+		String uploadedFilename = null;
+
+		try {
+			MockMultipartFile pngFile = new MockMultipartFile(
+					"file", "penthouse.png", "image/png", new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
+			MvcResult uploadRes = mockMvc.perform(multipart("/api/visualizations/2d/upload-image").file(pngFile).cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andReturn();
+
+			tools.jackson.databind.ObjectMapper mapper = new tools.jackson.databind.ObjectMapper();
+			java.util.Map<?, ?> uploadMap = mapper.readValue(uploadRes.getResponse().getContentAsString(), java.util.Map.class);
+			String imageUrl = String.valueOf(uploadMap.get("imageUrl"));
+			uploadedFilename = String.valueOf(uploadMap.get("filename"));
+
+			// 1. Widget with blank username/password -> nobody can log in
+			java.util.Map<String, Object> lockedWidget = new java.util.LinkedHashMap<>();
+			lockedWidget.put("name", "Locked Visual");
+			lockedWidget.put("username", "");
+			lockedWidget.put("password", "");
+			lockedWidget.put("pages", java.util.List.of(
+					java.util.Map.of("name", "Floor 1", "imageUrl", imageUrl, "items", java.util.List.of())
+			));
+			MvcResult lockedRes = mockMvc.perform(post("/api/visualizations/2d")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(mapper.writeValueAsString(lockedWidget)))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.widget.hasPassword").value(false))
+					.andReturn();
+			String lockedId = String.valueOf(((java.util.Map<?, ?>) mapper.readValue(lockedRes.getResponse().getContentAsString(), java.util.Map.class).get("widget")).get("id"));
+			createdWidgetIds.add(lockedId);
+
+			mockMvc.perform(post("/api/delegate/visual/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"setName\":\"Locked Visual\",\"username\":\"anyone\",\"password\":\"anything\"}"))
+					.andExpect(status().isUnauthorized())
+					.andExpect(jsonPath("$.ok").value(false));
+
+			// 2. Multi-set widget with SHA-256 hashed credentials only
+			String secretHash = java.util.HexFormat.of().formatHex(
+					java.security.MessageDigest.getInstance("SHA-256")
+							.digest("secret123".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+			String wrongHash = java.util.HexFormat.of().formatHex(
+					java.security.MessageDigest.getInstance("SHA-256")
+							.digest("wrong".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+			java.util.Map<String, Object> authWidget = new java.util.LinkedHashMap<>();
+			authWidget.put("name", "Penthouse Suite");
+			authWidget.put("username", "alice");
+			authWidget.put("password", "secret123");
+			authWidget.put("pages", java.util.List.of(
+					java.util.Map.of(
+							"name", "Penthouse",
+							"imageUrl", imageUrl,
+							"items", java.util.List.of(
+									java.util.Map.of("kind", "sensor", "label", "Room Temp", "nodeIndex", 3, "readingVar", "$res01", "forceVar", "$e1", "x", 25.0, "y", 30.0),
+									java.util.Map.of("kind", "switch", "label", "Chandelier", "nodeIndex", 3, "readingVar", "$c2", "forceVar", "$f2", "onValue", "1", "offValue", "0", "x", 60.0, "y", 45.0)
+							)
+					),
+					java.util.Map.of(
+							"name", "5th Floor",
+							"imageUrl", imageUrl,
+							"items", java.util.List.of(
+									java.util.Map.of("kind", "element", "elementType", "list", "label", "HVAC Mode", "nodeIndex", 3, "readingVar", "$l1", "forceVar", "$lf1", "x", 50.0, "y", 50.0)
+							)
+					)
+			));
+
+			// Submitting plain-text password must be rejected
+			mockMvc.perform(post("/api/visualizations/2d")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(mapper.writeValueAsString(authWidget)))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.ok").value(false));
+
+			authWidget.remove("password");
+			authWidget.put("passwordHash", secretHash);
+
+			MvcResult savedRes = mockMvc.perform(post("/api/visualizations/2d")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(mapper.writeValueAsString(authWidget)))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.widget.username").value("alice"))
+					.andExpect(jsonPath("$.widget.hasPassword").value(true))
+					.andExpect(jsonPath("$.widget.passwordHashMasked").isNotEmpty())
+					.andReturn();
+			String savedBody = savedRes.getResponse().getContentAsString();
+			org.junit.jupiter.api.Assertions.assertFalse(savedBody.contains("secret123"));
+			org.junit.jupiter.api.Assertions.assertFalse(savedBody.contains(secretHash));
+
+			@SuppressWarnings("unchecked")
+			java.util.Map<String, Object> savedWidgetMap = (java.util.Map<String, Object>) mapper.readValue(savedBody, java.util.Map.class).get("widget");
+			String authId = String.valueOf(savedWidgetMap.get("id"));
+			createdWidgetIds.add(authId);
+
+			// ForceVar policy unit checks: sensor forceVar and switch readingVar must be denied; switch/element forceVar allowed
+			org.junit.jupiter.api.Assertions.assertTrue(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 3, "$f2"));
+			org.junit.jupiter.api.Assertions.assertTrue(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 3, "$lf1"));
+			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 3, "$c2"));
+			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 3, "$res01"));
+			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 3, "$e1"));
+			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 2, "$f2"));
+
+			// Plain-text login rejected; wrong hash rejected
+			mockMvc.perform(post("/api/delegate/visual/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"setName\":\"Penthouse Suite\",\"username\":\"alice\",\"password\":\"secret123\"}"))
+					.andExpect(status().isUnauthorized());
+
+			mockMvc.perform(post("/api/delegate/visual/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"setName\":\"Penthouse Suite\",\"username\":\"alice\",\"passwordHash\":\"" + wrongHash + "\"}"))
+					.andExpect(status().isUnauthorized());
+
+			// Valid delegate visual login with SHA-256 hash and no web cookie
+			MvcResult vLoginRes = mockMvc.perform(post("/api/delegate/visual/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"setName\":\"Penthouse Suite\",\"username\":\"alice\",\"passwordHash\":\"" + secretHash + "\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.token").isNotEmpty())
+					.andExpect(jsonPath("$.visual.name").value("Penthouse Suite"))
+					.andExpect(jsonPath("$.visual.pages.length()").value(2))
+					.andReturn();
+			String visualToken = String.valueOf(mapper.readValue(vLoginRes.getResponse().getContentAsString(), java.util.Map.class).get("token"));
+
+			// Config & image access via bearer token (no web session cookie)
+			mockMvc.perform(get("/api/delegate/visual/config")
+							.header("Authorization", "Bearer " + visualToken))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.visual.pages[1].name").value("5th Floor"));
+
+			mockMvc.perform(get("/api/delegate/visual/images/" + uploadedFilename)
+							.header("Authorization", "Bearer " + visualToken))
+					.andExpect(status().isOk())
+					.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Content-Type", "image/png"));
+
+			// Attempting to write readingVar or sensor var must return 403 Forbidden
+			mockMvc.perform(post("/api/delegate/visual/write")
+							.header("Authorization", "Bearer " + visualToken)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"nodeIndex\":3,\"varName\":\"$c2\",\"value\":\"1\"}"))
+					.andExpect(status().isForbidden())
+					.andExpect(jsonPath("$.ok").value(false));
+
+			mockMvc.perform(post("/api/delegate/visual/write")
+							.header("Authorization", "Bearer " + visualToken)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"nodeIndex\":3,\"varName\":\"$res01\",\"value\":\"25\"}"))
+					.andExpect(status().isForbidden());
+
+			// Clearing credentials disables existing visual token immediately
+			authWidget.put("id", authId);
+			authWidget.put("username", "");
+			authWidget.remove("passwordHash");
+			authWidget.put("clearPassword", true);
+			mockMvc.perform(post("/api/visualizations/2d")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(mapper.writeValueAsString(authWidget)))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.widget.hasPassword").value(false));
+
+			mockMvc.perform(get("/api/delegate/visual/config")
+							.header("Authorization", "Bearer " + visualToken))
+					.andExpect(status().isUnauthorized());
+		} finally {
+			for (String cid : createdWidgetIds) {
+				mockMvc.perform(delete("/api/visualizations/2d/" + cid).cookie(tokenCookie));
+			}
+			if (uploadedFilename != null) {
+				java.nio.file.Files.deleteIfExists(vizDir.resolve("images").resolve(uploadedFilename));
+			}
+			if (origWidgetsJson != null) {
+				java.nio.file.Files.writeString(widgetsFile, origWidgetsJson);
+			} else {
+				java.nio.file.Files.deleteIfExists(widgetsFile);
+			}
 		}
 	}
 }

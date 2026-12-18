@@ -36,8 +36,23 @@ def main():
     parser.add_argument("--user", default="")
     parser.add_argument("--password", default="")
     parser.add_argument("--ca", default="")
-    parser.add_argument("--topic", required=True)
+    parser.add_argument("--topic", default="")
+    parser.add_argument("--topics", default="")
     args = parser.parse_args()
+
+    topics = []
+    if args.topics:
+        for raw_t in args.topics.split(","):
+            t = raw_t.strip()
+            if t and t not in topics:
+                topics.append(t)
+    if args.topic:
+        t = args.topic.strip()
+        if t and t not in topics:
+            topics.insert(0, t)
+    if not topics:
+        raise SystemExit("Either --topic or --topics must be provided")
+    default_topic = topics[0]
 
     client = mqttClient.Client()
     if args.user:
@@ -60,7 +75,8 @@ def main():
 
     def on_connect(c, userdata, flags, rc):
         if rc == 0:
-            c.subscribe(args.topic)
+            for t in topics:
+                c.subscribe(t)
             connected_event.set()
             emit({"type": "status", "connected": True, "rc": rc})
         else:
@@ -92,7 +108,17 @@ def main():
             if payload:
                 if not connected_event.is_set():
                     connected_event.wait(timeout=3.0)
-                client.publish(args.topic, payload)
+                target_topic = default_topic
+                out_payload = payload
+                if payload.startswith("{"):
+                    try:
+                        obj = json.loads(payload)
+                        if isinstance(obj, dict) and "topic" in obj and "payload" in obj:
+                            target_topic = str(obj["topic"])
+                            out_payload = str(obj["payload"])
+                    except Exception:
+                        pass
+                client.publish(target_topic, out_payload)
     except Exception:
         pass
     finally:

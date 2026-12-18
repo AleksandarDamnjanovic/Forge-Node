@@ -28,6 +28,7 @@ public class DelegateSession {
     public static final class DelegateProfile {
         public static final String TYPE_DELEGATE = "delegate";
         public static final String TYPE_STREAM = "stream";
+        public static final String TYPE_VISUAL = "visual";
 
         public String id;
         public String profileType;
@@ -45,6 +46,8 @@ public class DelegateSession {
         public String password;
         public String token;
         public String delegateJson;
+        public String visualSetName;
+        public String visualJson;
         public String iconKey;
 
         public DelegateProfile() {
@@ -64,6 +67,8 @@ public class DelegateSession {
             this.password = "";
             this.token = "";
             this.delegateJson = "";
+            this.visualSetName = "";
+            this.visualJson = "";
             this.iconKey = DelegateIcons.DEFAULT_KEY;
         }
 
@@ -71,7 +76,20 @@ public class DelegateSession {
             return TYPE_STREAM.equalsIgnoreCase(profileType);
         }
 
+        public boolean isVisualProfile() {
+            return TYPE_VISUAL.equalsIgnoreCase(profileType);
+        }
+
         public String getDisplayTitle() {
+            if (isVisualProfile()) {
+                if (visualSetName != null && !visualSetName.trim().isEmpty()) {
+                    return visualSetName.trim();
+                }
+                if (delegateName != null && !delegateName.trim().isEmpty()) {
+                    return delegateName.trim();
+                }
+                return "2D Visual";
+            }
             if (isStreamProfile()) {
                 if (delegateName != null && !delegateName.trim().isEmpty()) {
                     return delegateName.trim();
@@ -148,7 +166,10 @@ public class DelegateSession {
             JSONObject obj = new JSONObject();
             try {
                 obj.put("id", id == null ? UUID.randomUUID().toString() : id);
-                obj.put("profileType", isStreamProfile() ? TYPE_STREAM : TYPE_DELEGATE);
+                String resolvedType = isStreamProfile()
+                        ? TYPE_STREAM
+                        : (isVisualProfile() ? TYPE_VISUAL : TYPE_DELEGATE);
+                obj.put("profileType", resolvedType);
                 obj.put("serverUrl", serverUrl == null ? "" : serverUrl);
                 obj.put("streamerUrl", streamerUrl == null ? "" : streamerUrl);
                 obj.put("delegateTopicOrName", delegateTopicOrName == null ? "" : delegateTopicOrName);
@@ -163,6 +184,8 @@ public class DelegateSession {
                 obj.put("password", password == null ? "" : password);
                 obj.put("token", token == null ? "" : token);
                 obj.put("delegateJson", delegateJson == null ? "" : delegateJson);
+                obj.put("visualSetName", visualSetName == null ? "" : visualSetName);
+                obj.put("visualJson", visualJson == null ? "" : visualJson);
                 obj.put("iconKey", DelegateIcons.resolve(iconKey).key);
             } catch (Exception ignored) {
             }
@@ -193,6 +216,8 @@ public class DelegateSession {
             p.password = obj.optString("password", "");
             p.token = obj.optString("token", "");
             p.delegateJson = obj.optString("delegateJson", "");
+            p.visualSetName = obj.optString("visualSetName", "");
+            p.visualJson = obj.optString("visualJson", "");
             p.iconKey = DelegateIcons.resolve(obj.optString("iconKey", "")).key;
             if (p.delegateName.isEmpty() && !p.delegateJson.isEmpty()) {
                 p.applyDelegateJson(p.delegateJson);
@@ -292,7 +317,7 @@ public class DelegateSession {
     public synchronized DelegateProfile findDuplicate(String rawServerUrl, int delegateIndex, String topicOrName, String excludeProfileId) {
         String normalizedUrl = DelegateApiClient.normalizeBaseUrl(rawServerUrl);
         for (DelegateProfile p : getProfiles()) {
-            if (p.isStreamProfile()) {
+            if (p.isStreamProfile() || p.isVisualProfile()) {
                 continue;
             }
             if (excludeProfileId != null && excludeProfileId.equals(p.id)) {
@@ -328,6 +353,27 @@ public class DelegateSession {
             String pVar = p.streamVarName == null ? "" : p.streamVarName.trim().replaceFirst("^\\$", "");
             if (cleanTopic.equals(p.streamTopic == null ? "" : p.streamTopic.trim())
                     && cleanVar.equals(pVar)) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    public synchronized DelegateProfile findDuplicateVisual(String rawServerUrl, String setName, String excludeProfileId) {
+        String normalizedUrl = DelegateApiClient.normalizeBaseUrl(rawServerUrl);
+        String cleanSet = setName == null ? "" : setName.trim().toLowerCase(java.util.Locale.ROOT);
+        for (DelegateProfile p : getProfiles()) {
+            if (!p.isVisualProfile()) {
+                continue;
+            }
+            if (excludeProfileId != null && excludeProfileId.equals(p.id)) {
+                continue;
+            }
+            if (!normalizedUrl.equalsIgnoreCase(DelegateApiClient.normalizeBaseUrl(p.serverUrl))) {
+                continue;
+            }
+            String pSet = p.visualSetName == null ? "" : p.visualSetName.trim().toLowerCase(java.util.Locale.ROOT);
+            if (!cleanSet.isEmpty() && cleanSet.equals(pSet)) {
                 return p;
             }
         }
