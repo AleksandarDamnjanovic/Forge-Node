@@ -65,7 +65,7 @@ def refresh(targetNodes=None, now=None):
 
         for node in waveNodes:
             node.clearDueNow()
-            node.processPrograms()
+            node.processPrograms(now=nowTs)
             executed.append(node)
 
         for itemRef, oldVal in remoteSnapshots.items():
@@ -84,8 +84,9 @@ def refresh(targetNodes=None, now=None):
 
     for node in executed:
         node.processOutputs()
-        if node.getNextRunAt() <= 0.0 or nowTs >= node.getNextRunAt():
-            node.setNextRunAt(nowTs + node.getNodeEpoh())
+        candidateNext = nowTs + node.getNodeEpoh()
+        if node.getNextRunAt() <= 0.0 or nowTs >= node.getNextRunAt() or candidateNext < node.getNextRunAt():
+            node.setNextRunAt(candidateNext)
 
     return executed
 
@@ -246,6 +247,36 @@ def addValConditionProgram(index, valConditionProgram):
     except Exception as e:
         text= f"Error with updating value condition program {valConditionProgram.getName()} in node with index {index}"
         logit(text, 2)
+        return "ERROR"
+
+# 📎 removes phase program by its functional variable name ($ff) from node with provided index
+def removePhaseProgram(index, funName):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        if funName in n.getFunctionNames():
+            n.removeFunctionNames(funName)
+        result = n.removePhaseProgram(funName)
+        if result:
+            return "UPDATED"
+        else:
+            return "ERROR"
+    except Exception as e:
+        logit(f"Error in function removePhaseProgram in script.py. Error text: {e}", 2)
+        return "ERROR"
+
+# 📎 adds provided phase program to the node with provided index and registers its functional variable
+def addPhaseProgram(index, phaseProgram):
+    try:
+        n = support.factory.getNodeByIndex(int(index))
+        result = n.addPhaseProgram(phaseProgram)
+        if result:
+            if phaseProgram.getFunName() != None:
+                n.addFunctionName(phaseProgram.getFunName())
+            return "UPDATED"
+        else:
+            return "ERROR"
+    except Exception as e:
+        logit(f"Error with updating phase program in node with index {index}: {e}", 2)
         return "ERROR"
 
 # 📎 this function removes variable in node with provided index

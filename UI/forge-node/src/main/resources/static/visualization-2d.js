@@ -63,6 +63,27 @@
   const grpShowNodeMeta = document.getElementById("grpShowNodeMeta");
   const insNodeSelect = document.getElementById("insNodeSelect");
   const insNodeIndex = document.getElementById("insNodeIndex");
+  const grpNodeRow = document.getElementById("grpNodeRow");
+  const grpSourceSelect = document.getElementById("grpSourceSelect");
+  const lblSourceSelect = document.getElementById("lblSourceSelect");
+  const insSourceSelect = document.getElementById("insSourceSelect");
+  const grpMembersSection = document.getElementById("grpMembersSection");
+  const grpMemberKindRow = document.getElementById("grpMemberKindRow");
+  const insMemberKind = document.getElementById("insMemberKind");
+  const lblMembersHeader = document.getElementById("lblMembersHeader");
+  const membersListHost = document.getElementById("membersListHost");
+  const insAddMemberKindRow = document.getElementById("insAddMemberKindRow");
+  const insAddArrayKind = document.getElementById("insAddArrayKind");
+  const insAddMemberNode = document.getElementById("insAddMemberNode");
+  const insAddMemberSource = document.getElementById("insAddMemberSource");
+  const btnAddMember = document.getElementById("btnAddMember");
+  const grpAddGroupToArray = document.getElementById("grpAddGroupToArray");
+  const insExistingGroupSelect = document.getElementById("insExistingGroupSelect");
+  const btnLinkExistingGroup = document.getElementById("btnLinkExistingGroup");
+  const inpNewNestedGroupName = document.getElementById("inpNewNestedGroupName");
+  const selNewNestedGroupKind = document.getElementById("selNewNestedGroupKind");
+  const btnAddNestedGroup = document.getElementById("btnAddNestedGroup");
+  const lblReadingVar = document.getElementById("lblReadingVar");
   const insReadingVar = document.getElementById("insReadingVar");
   const insForceVar = document.getElementById("insForceVar");
   const insOnValue = document.getElementById("insOnValue");
@@ -527,6 +548,10 @@
       color: tpl.color || def.color,
       size: "md",
       writable: Boolean(tpl.writable),
+      memberKind: tpl.memberKind || (tpl.kind === "group" ? "switch" : ""),
+      members: Array.isArray(tpl.members)
+        ? JSON.parse(JSON.stringify(tpl.members))
+        : ((tpl.kind === "group" || tpl.kind === "array") ? [] : undefined),
       x: xPct,
       y: yPct,
     };
@@ -541,10 +566,15 @@
 
   function defaultLabelForKind(kind) {
     switch (kind) {
+      case "signal": return "Signal";
       case "switch": return "Light Switch";
+      case "trigger": return "Trigger";
+      case "list": return "List";
       case "variable": return "Variable";
       case "element": return "Element";
       case "node": return "Node";
+      case "group": return "Sync Group";
+      case "array": return "Element Array";
       default: return "Sensor";
     }
   }
@@ -598,17 +628,18 @@
       chips.className = "viz2d-script-chips";
 
       for (const s of sensors) {
+        const isSig = s.senType === "signal";
         const b = document.createElement("button");
         b.type = "button";
         b.className = "viz2d-script-chip";
-        b.textContent = `🌡 ${s.name} (${s.readings})`;
-        b.title = `Place sensor "${s.name}" (reading: ${s.readings})`;
+        b.textContent = `${isSig ? "📶" : "🌡"} ${s.name} (${s.readings})`;
+        b.title = `Place ${isSig ? "signal" : "sensor"} "${s.name}" (reading: ${s.readings})`;
         b.addEventListener("click", () => {
           const lowerName = (s.name || "").toLowerCase();
-          const autoUnit = lowerName.includes("temp") ? "°C" : (lowerName.includes("moist") || lowerName.includes("hum") ? "%" : "");
-          const autoIcon = lowerName.includes("moist") || lowerName.includes("hum") ? "💧" : "🌡️";
+          const autoUnit = !isSig ? (lowerName.includes("temp") ? "°C" : (lowerName.includes("moist") || lowerName.includes("hum") ? "%" : "")) : "";
+          const autoIcon = isSig ? "📶" : (lowerName.includes("moist") || lowerName.includes("hum") ? "💧" : "🌡️");
           setArmedTemplate({
-            kind: "sensor",
+            kind: isSig ? "signal" : "sensor",
             label: s.name,
             nodeIndex: n.index,
             readingVar: s.readings,
@@ -621,24 +652,29 @@
       }
 
       for (const el of elements) {
-        const isSwitch = el.elType === "switch";
-        const readVar = el.elType === "list" ? el.state : el.value;
+        const elType = el.elType || "element";
+        const isSwitch = elType === "switch";
+        const isTrigger = elType === "trigger";
+        const isList = elType === "list";
+        const readVar = isList ? el.state : el.value;
+        const ico = isSwitch ? "💡" : (isTrigger ? "🎯" : (isList ? "📋" : "⚡"));
+        const targetKind = isSwitch ? "switch" : (isTrigger ? "trigger" : (isList ? "list" : "element"));
         const b = document.createElement("button");
         b.type = "button";
         b.className = "viz2d-script-chip";
-        b.textContent = `${isSwitch ? "💡" : "⚡"} ${el.name} (${readVar}/${el.force})`;
-        b.title = `Place ${el.elType} "${el.name}" (reading: ${readVar}, force: ${el.force})`;
+        b.textContent = `${ico} ${el.name} (${readVar}/${el.force})`;
+        b.title = `Place ${elType} "${el.name}" (control: ${readVar}, force: ${el.force})`;
         b.addEventListener("click", () => {
           setArmedTemplate({
-            kind: isSwitch ? "switch" : "element",
-            elementType: el.elType,
+            kind: targetKind,
+            elementType: elType,
             label: el.name,
             nodeIndex: n.index,
             readingVar: readVar,
             forceVar: el.force,
             onValue: "1",
             offValue: "0",
-            icon: isSwitch ? "💡" : "⚡",
+            icon: ico,
           });
           if (getActivePage().imageUrl) createItemFromArmed(50, 50);
         });
@@ -684,12 +720,15 @@
       row.className = "viz2d-placed-row" + (item.id === selectedItemId ? " selected" : "");
       const hasLabel = String(item.label ?? "").trim() !== "";
       const listLabel = hasLabel ? escapeHtml(item.label) : `<span style="color:var(--text-muted);font-style:italic;">(no text)</span>`;
+      const metaRight = (item.kind === "group" || item.kind === "array")
+        ? `${Array.isArray(item.members) ? item.members.length : 0} ${item.kind === "group" ? (item.memberKind || "switch") : "item"}(s)`
+        : `#${item.nodeIndex} ${escapeHtml(item.readingVar || item.kind)}`;
       row.innerHTML = `
         <span style="display:flex;align-items:center;gap:6px;min-width:0;">
           <span>${escapeHtml(item.icon || def.icon)}</span>
           <span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${listLabel}</span>
         </span>
-        <span style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-muted);">#${item.nodeIndex} ${escapeHtml(item.readingVar || item.kind)}</span>
+        <span style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-muted);">${metaRight}</span>
       `;
       row.addEventListener("click", () => {
         selectedItemId = item.id;
@@ -709,6 +748,439 @@
       const opt = document.createElement("option");
       opt.value = v.name;
       nodeVarsDatalist.appendChild(opt);
+    }
+  }
+
+  function getSourceEntriesForNodeAndKind(node, k) {
+    if (!node) return { title: "Source (from Node)", emptyText: "— Select a script node first —", options: [] };
+    if (k === "sensor") {
+      const sensors = (Array.isArray(node.sensors) ? node.sensors : []).filter((s) => s.senType !== "signal");
+      return {
+        title: "Select Sensor (from Node)",
+        emptyText: sensors.length ? `— Choose sensor (${sensors.length} available) —` : "— No sensors on this node —",
+        options: sensors.map((s, idx) => ({
+          value: `sen:${idx}`,
+          label: `${s.name || "Sensor"} (#${s.index} · ${s.readings || "—"})`,
+          match: (it) => Boolean(it.readingVar && it.readingVar === s.readings),
+          raw: s,
+        })),
+      };
+    }
+    if (k === "signal") {
+      const signals = (Array.isArray(node.sensors) ? node.sensors : []).filter((s) => s.senType === "signal");
+      return {
+        title: "Select Signal (from Node)",
+        emptyText: signals.length ? `— Choose signal (${signals.length} available) —` : "— No signals on this node —",
+        options: signals.map((s, idx) => ({
+          value: `sig:${idx}`,
+          label: `${s.name || "Signal"} (#${s.index} · ${s.readings || "—"})`,
+          match: (it) => Boolean(it.readingVar && it.readingVar === s.readings),
+          raw: s,
+        })),
+      };
+    }
+    if (k === "switch") {
+      const switches = (Array.isArray(node.elements) ? node.elements : []).filter((e) => e.elType === "switch");
+      return {
+        title: "Select Switch (from Node)",
+        emptyText: switches.length ? `— Choose switch (${switches.length} available) —` : "— No switches on this node —",
+        options: switches.map((el, idx) => ({
+          value: `sw:${idx}`,
+          label: `${el.name || "Switch"} (#${el.index} · ${el.value || "—"} / ${el.force || "—"})`,
+          match: (it) => Boolean(it.readingVar && it.readingVar === el.value && (!it.forceVar || it.forceVar === (el.force || ""))),
+          raw: el,
+        })),
+      };
+    }
+    if (k === "trigger") {
+      const triggers = (Array.isArray(node.elements) ? node.elements : []).filter((e) => e.elType === "trigger");
+      return {
+        title: "Select Trigger (from Node)",
+        emptyText: triggers.length ? `— Choose trigger (${triggers.length} available) —` : "— No triggers on this node —",
+        options: triggers.map((el, idx) => ({
+          value: `trg:${idx}`,
+          label: `${el.name || "Trigger"} (#${el.index} · ${el.value || "—"} / ${el.force || "—"})`,
+          match: (it) => Boolean(it.readingVar && it.readingVar === el.value && (!it.forceVar || it.forceVar === (el.force || ""))),
+          raw: el,
+        })),
+      };
+    }
+    if (k === "list") {
+      const lists = (Array.isArray(node.elements) ? node.elements : []).filter((e) => e.elType === "list");
+      return {
+        title: "Select List (from Node)",
+        emptyText: lists.length ? `— Choose list (${lists.length} available) —` : "— No lists on this node —",
+        options: lists.map((el, idx) => ({
+          value: `lst:${idx}`,
+          label: `${el.name || "List"} (#${el.index} · ${el.state || "—"} / ${el.force || "—"})`,
+          match: (it) => Boolean(it.readingVar && it.readingVar === el.state && (!it.forceVar || it.forceVar === (el.force || ""))),
+          raw: el,
+        })),
+      };
+    }
+    if (k === "element") {
+      const others = (Array.isArray(node.elements) ? node.elements : []).filter((e) => e.elType !== "switch");
+      return {
+        title: "Select Element (from Node)",
+        emptyText: others.length ? `— Choose element (${others.length} available) —` : "— No triggers/lists on this node —",
+        options: others.map((el, idx) => {
+          const readVar = el.elType === "list" ? (el.state || "") : (el.value || "");
+          return {
+            value: `el:${idx}`,
+            label: `${el.name || el.elType} [${el.elType}] (#${el.index} · ${readVar || "—"} / ${el.force || "—"})`,
+            match: (it) => Boolean(it.readingVar && it.readingVar === readVar),
+            raw: el,
+          };
+        }),
+      };
+    }
+    if (k === "variable") {
+      const vars = (Array.isArray(node.variables) ? node.variables : []).filter((v) => v.type !== "array");
+      return {
+        title: "Select Variable (from Node)",
+        emptyText: vars.length ? `— Choose variable (${vars.length} available) —` : "— No variables on this node —",
+        options: vars.map((v, idx) => ({
+          value: `var:${idx}`,
+          label: `${v.name} (${v.type})`,
+          match: (it) => Boolean(it.readingVar && it.readingVar === v.name),
+          raw: v,
+        })),
+      };
+    }
+    return { title: "Source (from Node)", emptyText: "— None —", options: [] };
+  }
+
+  function extractPatchFromSourceValue(node, sourceVal) {
+    if (!node || !sourceVal) return null;
+    const colon = sourceVal.indexOf(":");
+    if (colon < 0) return null;
+    const kindKey = sourceVal.slice(0, colon);
+    const idx = parseInt(sourceVal.slice(colon + 1), 10);
+    if (isNaN(idx)) return null;
+
+    if (kindKey === "sen") {
+      const s = (Array.isArray(node.sensors) ? node.sensors : []).filter((x) => x.senType !== "signal")[idx];
+      if (!s) return null;
+      const lowerName = (s.name || "").toLowerCase();
+      let unit = "";
+      if (lowerName.includes("temp")) unit = "°C";
+      else if (lowerName.includes("moist") || lowerName.includes("hum")) unit = "%";
+      return { kind: "sensor", label: s.name || "Sensor", readingVar: s.readings || "", forceVar: "", unit };
+    }
+    if (kindKey === "sig") {
+      const s = (Array.isArray(node.sensors) ? node.sensors : []).filter((x) => x.senType === "signal")[idx];
+      if (!s) return null;
+      return { kind: "signal", label: s.name || "Signal", readingVar: s.readings || "", forceVar: "" };
+    }
+    if (kindKey === "sw") {
+      const el = (Array.isArray(node.elements) ? node.elements : []).filter((x) => x.elType === "switch")[idx];
+      if (!el) return null;
+      return { kind: "switch", label: el.name || "Switch", readingVar: el.value || "", forceVar: el.force || "", elementType: "switch", onValue: "1", offValue: "0" };
+    }
+    if (kindKey === "trg") {
+      const el = (Array.isArray(node.elements) ? node.elements : []).filter((x) => x.elType === "trigger")[idx];
+      if (!el) return null;
+      return { kind: "trigger", label: el.name || "Trigger", readingVar: el.value || "", forceVar: el.force || "", elementType: "trigger" };
+    }
+    if (kindKey === "lst") {
+      const el = (Array.isArray(node.elements) ? node.elements : []).filter((x) => x.elType === "list")[idx];
+      if (!el) return null;
+      return { kind: "list", label: el.name || "List", readingVar: el.state || "", forceVar: el.force || "", elementType: "list" };
+    }
+    if (kindKey === "el") {
+      const el = (Array.isArray(node.elements) ? node.elements : []).filter((x) => x.elType !== "switch")[idx];
+      if (!el) return null;
+      return { kind: "element", label: el.name || el.elType || "Element", readingVar: el.elType === "list" ? (el.state || "") : (el.value || ""), forceVar: el.force || "", elementType: el.elType || "" };
+    }
+    if (kindKey === "var") {
+      const v = (Array.isArray(node.variables) ? node.variables : []).filter((x) => x.type !== "array")[idx];
+      if (!v) return null;
+      return { kind: "variable", label: v.name || "Variable", readingVar: v.name || "", writable: true };
+    }
+    return null;
+  }
+
+  function populateSourceSelectElement(selectEl, node, k, matchItem) {
+    if (!selectEl) return;
+    const spec = getSourceEntriesForNodeAndKind(node, k);
+    selectEl.innerHTML = "";
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = spec.emptyText;
+    selectEl.appendChild(placeholder);
+    for (const o of spec.options) {
+      const opt = document.createElement("option");
+      opt.value = o.value;
+      opt.textContent = o.label;
+      if (matchItem && o.match(matchItem)) opt.selected = true;
+      selectEl.appendChild(opt);
+    }
+    return spec;
+  }
+
+  function populateSourceSelectForItem(item) {
+    if (!grpSourceSelect || !insSourceSelect || !item) return;
+    const k = item.kind || "sensor";
+    if (k === "node" || k === "group" || k === "array") {
+      grpSourceSelect.style.display = "none";
+      insSourceSelect.innerHTML = "";
+      return;
+    }
+
+    grpSourceSelect.style.display = "flex";
+    const node = liveStore.getNode(item.nodeIndex);
+    const spec = populateSourceSelectElement(insSourceSelect, node, k, item);
+    if (lblSourceSelect && spec) lblSourceSelect.textContent = spec.title;
+  }
+
+  function populateNodeSelectOptions(selectEl, selectedIdx) {
+    if (!selectEl) return;
+    selectEl.innerHTML = "";
+    const nodes = liveStore.getNodes();
+    if (!nodes.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "No nodes";
+      selectEl.appendChild(opt);
+      return;
+    }
+    for (const n of nodes) {
+      const opt = document.createElement("option");
+      opt.value = String(n.index);
+      opt.textContent = `#${n.index} ${n.name}`;
+      if (selectedIdx != null && Number(n.index) === Number(selectedIdx)) opt.selected = true;
+      selectEl.appendChild(opt);
+    }
+  }
+
+  function refreshAddMemberPickerSources(item) {
+    if (!insAddMemberNode || !insAddMemberSource || !item) return;
+    const targetKind = item.kind === "group"
+      ? (item.memberKind || "switch")
+      : (insAddArrayKind ? insAddArrayKind.value : "switch");
+    const nodeIdx = Number(insAddMemberNode.value);
+    const node = liveStore.getNode(nodeIdx);
+    populateSourceSelectElement(insAddMemberSource, node, targetKind, null);
+  }
+
+  function createMemberFromPicker(nodeIndexStr, sourceVal) {
+    const nodeIdx = Number(nodeIndexStr);
+    const node = liveStore.getNode(nodeIdx);
+    const patch = extractPatchFromSourceValue(node, sourceVal);
+    if (!patch) return null;
+    const def = KIND_DEFAULTS[patch.kind] || KIND_DEFAULTS.sensor;
+    return {
+      id: makeItemId(),
+      kind: patch.kind,
+      label: patch.label || defaultLabelForKind(patch.kind),
+      nodeIndex: nodeIdx,
+      readingVar: patch.readingVar || "",
+      forceVar: patch.forceVar || "",
+      elementType: patch.elementType || "",
+      onValue: patch.onValue || "1",
+      offValue: patch.offValue || "0",
+      unit: patch.unit || "",
+      icon: def.icon,
+      color: def.color,
+      size: "md",
+      writable: Boolean(patch.writable),
+    };
+  }
+
+  function renderMemberRowCard(sub, idx, siblingsArr, parentKind) {
+    const card = document.createElement("div");
+    card.style.cssText = "border:1px solid var(--border);border-radius:5px;padding:5px 6px;background:var(--bg-card);display:flex;flex-direction:column;gap:4px;";
+
+    if (sub.kind === "group") {
+      if (!Array.isArray(sub.members)) sub.members = [];
+      sub.memberKind = sub.memberKind || "switch";
+
+      const head = document.createElement("div");
+      head.style.cssText = "display:flex;align-items:center;gap:4px;";
+      const iconSpan = document.createElement("span");
+      iconSpan.textContent = KIND_DEFAULTS.group.icon;
+      const nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.className = "input input-sm";
+      nameInput.style.cssText = "flex:1;min-width:0;font-weight:600;padding:2px 6px;height:24px;";
+      nameInput.value = sub.label || "";
+      nameInput.placeholder = "Group name";
+      nameInput.addEventListener("input", () => {
+        sub.label = nameInput.value;
+        markDirty(true);
+        renderCanvasOnly();
+      });
+
+      const kindBadge = document.createElement("span");
+      kindBadge.style.cssText = "font-size:10px;color:var(--text-muted);font-family:var(--font-mono);white-space:nowrap;";
+      kindBadge.textContent = `${sub.memberKind}(${sub.members.length})`;
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-secondary btn-sm";
+      delBtn.style.cssText = "padding:1px 6px;height:22px;font-size:11px;color:#ef4444;";
+      delBtn.textContent = "✕";
+      delBtn.title = "Remove group from array";
+      delBtn.addEventListener("click", () => {
+        siblingsArr.splice(idx, 1);
+        markDirty(true);
+        renderInspector();
+        renderPlacedList();
+        renderCanvasOnly();
+      });
+      head.append(iconSpan, nameInput, kindBadge, delBtn);
+      card.appendChild(head);
+
+      const nestedList = document.createElement("div");
+      nestedList.style.cssText = "padding-left:10px;display:flex;flex-direction:column;gap:3px;";
+      sub.members.forEach((leaf, leafIdx) => {
+        nestedList.appendChild(renderMemberRowCard(leaf, leafIdx, sub.members, "group"));
+      });
+      card.appendChild(nestedList);
+
+      const inlineAdd = document.createElement("div");
+      inlineAdd.style.cssText = "display:flex;gap:3px;padding-left:10px;margin-top:2px;";
+      const nSel = document.createElement("select");
+      nSel.className = "select select-sm";
+      nSel.style.cssText = "flex:0.85;min-width:0;height:24px;font-size:11px;";
+      populateNodeSelectOptions(nSel, liveStore.getNodes()[0]?.index);
+      const sSel = document.createElement("select");
+      sSel.className = "select select-sm";
+      sSel.style.cssText = "flex:1.15;min-width:0;height:24px;font-size:11px;";
+      const syncNestedSrc = () => populateSourceSelectElement(sSel, liveStore.getNode(Number(nSel.value)), sub.memberKind, null);
+      nSel.addEventListener("change", syncNestedSrc);
+      syncNestedSrc();
+      const addNestedBtn = document.createElement("button");
+      addNestedBtn.type = "button";
+      addNestedBtn.className = "btn btn-secondary btn-sm";
+      addNestedBtn.style.cssText = "padding:1px 6px;height:24px;font-size:11px;";
+      addNestedBtn.textContent = "＋";
+      addNestedBtn.title = `Add ${sub.memberKind} to group`;
+      addNestedBtn.addEventListener("click", () => {
+        const nextLeaf = createMemberFromPicker(nSel.value, sSel.value);
+        if (!nextLeaf) {
+          showToast("Choose a script source first", true);
+          return;
+        }
+        sub.members.push(nextLeaf);
+        markDirty(true);
+        renderInspector();
+        renderPlacedList();
+        renderCanvasOnly();
+      });
+      inlineAdd.append(nSel, sSel, addNestedBtn);
+      card.appendChild(inlineAdd);
+      return card;
+    }
+
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;align-items:center;gap:4px;";
+    const def = KIND_DEFAULTS[sub.kind] || KIND_DEFAULTS.sensor;
+    const iconSpan = document.createElement("span");
+    iconSpan.textContent = sub.icon || def.icon;
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "input input-sm";
+    nameInput.style.cssText = "flex:1;min-width:0;padding:2px 6px;height:24px;font-size:11.5px;";
+    nameInput.value = sub.label || "";
+    nameInput.placeholder = defaultLabelForKind(sub.kind);
+    nameInput.addEventListener("input", () => {
+      sub.label = nameInput.value;
+      markDirty(true);
+      renderCanvasOnly();
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-secondary btn-sm";
+    delBtn.style.cssText = "padding:1px 6px;height:22px;font-size:11px;color:#ef4444;";
+    delBtn.textContent = "✕";
+    delBtn.title = "Remove member";
+    delBtn.addEventListener("click", () => {
+      siblingsArr.splice(idx, 1);
+      markDirty(true);
+      renderInspector();
+      renderPlacedList();
+      renderCanvasOnly();
+    });
+
+    row.append(iconSpan, nameInput, delBtn);
+    card.appendChild(row);
+
+    const varInfo = document.createElement("div");
+    varInfo.style.cssText = "font-family:var(--font-mono);font-size:10px;color:var(--text-muted);padding-left:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+    varInfo.textContent = `#${sub.nodeIndex} [${sub.kind}] ${sub.readingVar || "—"}${sub.forceVar ? " / " + sub.forceVar : ""}`;
+    card.appendChild(varInfo);
+    return card;
+  }
+
+  function renderMembersSection(item) {
+    if (!grpMembersSection || !item) return;
+    const isGroup = item.kind === "group";
+    const isArray = item.kind === "array";
+    if (!isGroup && !isArray) {
+      grpMembersSection.style.display = "none";
+      return;
+    }
+    if (!Array.isArray(item.members)) item.members = [];
+    if (isGroup && !item.memberKind) item.memberKind = "switch";
+
+    grpMembersSection.style.display = "flex";
+    if (grpMemberKindRow) grpMemberKindRow.style.display = isGroup ? "flex" : "none";
+    if (insMemberKind && isGroup) insMemberKind.value = item.memberKind || "switch";
+    if (insAddMemberKindRow) insAddMemberKindRow.style.display = isArray ? "flex" : "none";
+    if (grpAddGroupToArray) grpAddGroupToArray.style.display = isArray ? "flex" : "none";
+
+    if (lblMembersHeader) {
+      lblMembersHeader.textContent = isGroup
+        ? `Synchronized Members (${item.members.length})`
+        : `Array Elements (${item.members.length})`;
+    }
+
+    if (membersListHost) {
+      membersListHost.innerHTML = "";
+      if (item.members.length === 0) {
+        const empty = document.createElement("div");
+        empty.style.cssText = "font-size:11px;color:var(--text-muted);font-style:italic;";
+        empty.textContent = isGroup
+          ? "No members yet — add elements below so changing this group updates all of them together."
+          : "No elements yet — add independent elements or nested Sync Groups below.";
+        membersListHost.appendChild(empty);
+      } else {
+        item.members.forEach((sub, idx) => {
+          membersListHost.appendChild(renderMemberRowCard(sub, idx, item.members, item.kind));
+        });
+      }
+    }
+
+    const prevNodeVal = insAddMemberNode ? insAddMemberNode.value : "";
+    populateNodeSelectOptions(insAddMemberNode, prevNodeVal !== "" ? Number(prevNodeVal) : liveStore.getNodes()[0]?.index);
+    refreshAddMemberPickerSources(item);
+
+    if (isArray && insExistingGroupSelect) {
+      insExistingGroupSelect.innerHTML = "";
+      const pages = getWidgetPages(currentWidget);
+      const existingGroups = [];
+      for (const pg of pages) {
+        for (const it of (pg.items || [])) {
+          if (it.kind === "group" && it.id !== item.id) {
+            existingGroups.push({ pageName: pg.name, item: it });
+          }
+        }
+      }
+      const blank = document.createElement("option");
+      blank.value = "";
+      blank.textContent = existingGroups.length
+        ? `— Copy existing Group (${existingGroups.length}) —`
+        : "— No standalone Sync Groups in widget —";
+      insExistingGroupSelect.appendChild(blank);
+      existingGroups.forEach((entry, idx) => {
+        const opt = document.createElement("option");
+        opt.value = entry.item.id;
+        const mCount = Array.isArray(entry.item.members) ? entry.item.members.length : 0;
+        opt.textContent = `${entry.item.label || "Sync Group"} [${entry.item.memberKind || "switch"} · ${mCount}]`;
+        insExistingGroupSelect.appendChild(opt);
+      });
     }
   }
 
@@ -742,6 +1214,7 @@
     }
     insNodeIndex.value = item.nodeIndex ?? 1;
     populateNodeVarsDatalist(item.nodeIndex);
+    populateSourceSelectForItem(item);
 
     insReadingVar.value = item.readingVar || "";
     insForceVar.value = item.forceVar || "";
@@ -758,13 +1231,21 @@
     insY.value = item.y ?? 50;
 
     const k = item.kind || "sensor";
+    const isContainer = k === "group" || k === "array";
+    if (lblReadingVar) {
+      if (k === "signal") lblReadingVar.textContent = "Signal Reading Variable";
+      else if (k === "switch" || k === "trigger" || k === "list" || k === "element") lblReadingVar.textContent = "Control / Reading Variable";
+      else lblReadingVar.textContent = "Reading Variable";
+    }
+    if (grpNodeRow) grpNodeRow.style.display = isContainer ? "none" : "grid";
     if (grpItemDesc) grpItemDesc.style.display = k === "node" ? "flex" : "none";
     if (grpShowNodeMeta) grpShowNodeMeta.style.display = k === "node" ? "block" : "none";
-    grpReadingVar.style.display = k === "node" ? "none" : "flex";
-    grpForceVar.style.display = (k === "switch" || k === "element" || k === "variable") ? "flex" : "none";
+    grpReadingVar.style.display = (k === "node" || isContainer) ? "none" : "flex";
+    grpForceVar.style.display = (k === "switch" || k === "trigger" || k === "list" || k === "element" || k === "variable") ? "flex" : "none";
     grpSwitchVals.style.display = k === "switch" ? "grid" : "none";
-    grpUnit.style.display = (k === "sensor" || k === "variable") ? "flex" : "none";
+    grpUnit.style.display = (k === "sensor" || k === "signal" || k === "variable") ? "flex" : "none";
     grpWritable.style.display = k === "variable" ? "block" : "none";
+    renderMembersSection(item);
   }
 
   function updateSelectedItem(patch, reRenderInspector = false) {
@@ -1177,13 +1658,134 @@
   });
 
   viz2dMqttPill.addEventListener("click", () => liveStore.startBridgeAndConnect());
+  function collectNodeIndicesRecursive(items, outSet) {
+    for (const it of items || []) {
+      if (!it) continue;
+      if (it.kind !== "group" && it.kind !== "array" && it.nodeIndex != null) {
+        outSet.add(Number(it.nodeIndex));
+      }
+      if (Array.isArray(it.members)) {
+        collectNodeIndicesRecursive(it.members, outSet);
+      }
+    }
+  }
+
   btnRefreshLiveVars.addEventListener("click", () => {
-    const idxs = (getActivePage().items || []).map((i) => i.nodeIndex);
-    liveStore.refreshReferencedNodes(idxs);
+    const idxs = new Set();
+    collectNodeIndicesRecursive(getActivePage().items || [], idxs);
+    liveStore.refreshReferencedNodes(Array.from(idxs));
   });
 
   // Inspector bindings
-  insKind.addEventListener("change", () => updateSelectedItem({ kind: insKind.value }, true));
+  insKind.addEventListener("change", () => {
+    const nextKind = insKind.value;
+    const activePage = getActivePage();
+    const cur = (activePage.items || []).find((i) => i.id === selectedItemId);
+    const patch = { kind: nextKind };
+    if (nextKind === "group" || nextKind === "array") {
+      patch.members = Array.isArray(cur?.members) ? cur.members : [];
+      if (nextKind === "group") patch.memberKind = cur?.memberKind || "switch";
+      const curDefIcon = cur && KIND_DEFAULTS[cur.kind]?.icon;
+      const curDefColor = cur && KIND_DEFAULTS[cur.kind]?.color;
+      if (!cur?.icon || cur.icon === curDefIcon) patch.icon = KIND_DEFAULTS[nextKind]?.icon || cur?.icon;
+      if (!cur?.color || cur.color === curDefColor) patch.color = KIND_DEFAULTS[nextKind]?.color || cur?.color;
+      if (!cur?.label || cur.label === defaultLabelForKind(cur.kind)) patch.label = defaultLabelForKind(nextKind);
+    }
+    updateSelectedItem(patch, true);
+  });
+
+  if (insMemberKind) {
+    insMemberKind.addEventListener("change", () => {
+      updateSelectedItem({ memberKind: insMemberKind.value || "switch" }, true);
+    });
+  }
+  if (insAddArrayKind) {
+    insAddArrayKind.addEventListener("change", () => {
+      const cur = (getActivePage().items || []).find((i) => i.id === selectedItemId);
+      if (cur) refreshAddMemberPickerSources(cur);
+    });
+  }
+  if (insAddMemberNode) {
+    insAddMemberNode.addEventListener("change", () => {
+      const cur = (getActivePage().items || []).find((i) => i.id === selectedItemId);
+      if (cur) refreshAddMemberPickerSources(cur);
+    });
+  }
+  if (btnAddMember) {
+    btnAddMember.addEventListener("click", () => {
+      const cur = (getActivePage().items || []).find((i) => i.id === selectedItemId);
+      if (!cur) return;
+      if (!Array.isArray(cur.members)) cur.members = [];
+      const member = createMemberFromPicker(insAddMemberNode?.value, insAddMemberSource?.value);
+      if (!member) {
+        showToast("Select a valid source from the node first", true);
+        return;
+      }
+      cur.members.push(member);
+      markDirty(true);
+      renderInspector();
+      renderPlacedList();
+      renderCanvasOnly();
+    });
+  }
+  if (btnLinkExistingGroup) {
+    btnLinkExistingGroup.addEventListener("click", () => {
+      const cur = (getActivePage().items || []).find((i) => i.id === selectedItemId);
+      if (!cur || cur.kind !== "array") return;
+      const srcId = insExistingGroupSelect?.value || "";
+      if (!srcId) return;
+      let srcGroup = null;
+      for (const pg of getWidgetPages(currentWidget)) {
+        const found = (pg.items || []).find((it) => it.id === srcId && it.kind === "group");
+        if (found) {
+          srcGroup = found;
+          break;
+        }
+      }
+      if (!srcGroup) return;
+      if (!Array.isArray(cur.members)) cur.members = [];
+      const clonedMembers = (srcGroup.members || []).map((m) => ({
+        ...JSON.parse(JSON.stringify(m)),
+        id: makeItemId(),
+      }));
+      cur.members.push({
+        id: makeItemId(),
+        kind: "group",
+        label: srcGroup.label || "Sync Group",
+        memberKind: srcGroup.memberKind || "switch",
+        icon: srcGroup.icon || KIND_DEFAULTS.group.icon,
+        color: srcGroup.color || KIND_DEFAULTS.group.color,
+        members: clonedMembers,
+      });
+      markDirty(true);
+      renderInspector();
+      renderPlacedList();
+      renderCanvasOnly();
+    });
+  }
+  if (btnAddNestedGroup) {
+    btnAddNestedGroup.addEventListener("click", () => {
+      const cur = (getActivePage().items || []).find((i) => i.id === selectedItemId);
+      if (!cur || cur.kind !== "array") return;
+      if (!Array.isArray(cur.members)) cur.members = [];
+      const gName = (inpNewNestedGroupName?.value || "").trim() || `Group ${cur.members.length + 1}`;
+      const gKind = selNewNestedGroupKind?.value || "switch";
+      cur.members.push({
+        id: makeItemId(),
+        kind: "group",
+        label: gName,
+        memberKind: gKind,
+        icon: KIND_DEFAULTS.group.icon,
+        color: KIND_DEFAULTS.group.color,
+        members: [],
+      });
+      if (inpNewNestedGroupName) inpNewNestedGroupName.value = "";
+      markDirty(true);
+      renderInspector();
+      renderPlacedList();
+      renderCanvasOnly();
+    });
+  }
   insLabel.addEventListener("input", () => updateSelectedItem({ label: insLabel.value }));
   if (insDescription) insDescription.addEventListener("input", () => updateSelectedItem({ description: insDescription.value }));
   if (insShowNodeMeta) insShowNodeMeta.addEventListener("change", () => updateSelectedItem({ showNodeMeta: insShowNodeMeta.checked }));
@@ -1191,17 +1793,149 @@
     if (insNodeSelect.value !== "") {
       const idx = parseInt(insNodeSelect.value, 10);
       insNodeIndex.value = idx;
-      populateNodeVarsDatalist(idx);
-      updateSelectedItem({ nodeIndex: idx });
+      updateSelectedItem({ nodeIndex: idx }, true);
     }
   });
   insNodeIndex.addEventListener("input", () => {
     const idx = parseInt(insNodeIndex.value, 10);
     if (!isNaN(idx)) {
       populateNodeVarsDatalist(idx);
-      updateSelectedItem({ nodeIndex: idx });
+      const activePage = getActivePage();
+      const item = (activePage.items || []).find((i) => i.id === selectedItemId);
+      if (item) {
+        item.nodeIndex = idx;
+        for (const opt of insNodeSelect.options) {
+          opt.selected = opt.value !== "" && Number(opt.value) === idx;
+        }
+        populateSourceSelectForItem(item);
+        markDirty(true);
+        renderPlacedList();
+        renderCanvasOnly();
+      }
     }
   });
+  if (insSourceSelect) {
+    insSourceSelect.addEventListener("change", () => {
+      const val = insSourceSelect.value || "";
+      const activePage = getActivePage();
+      const item = (activePage.items || []).find((i) => i.id === selectedItemId);
+      if (!item || !val) return;
+      const node = liveStore.getNode(item.nodeIndex);
+      if (!node) return;
+
+      const colon = val.indexOf(":");
+      if (colon < 0) return;
+      const kindKey = val.slice(0, colon);
+      const idx = parseInt(val.slice(colon + 1), 10);
+      if (isNaN(idx)) return;
+
+      const curLabel = String(item.label ?? "");
+      const defLabel = defaultLabelForKind(item.kind);
+      const canAutoLabel = curLabel === defLabel || (item._autoSourceLabel && curLabel === item._autoSourceLabel);
+
+      if (kindKey === "sen") {
+        const sensors = (Array.isArray(node.sensors) ? node.sensors : []).filter((s) => s.senType !== "signal");
+        const s = sensors[idx];
+        if (!s) return;
+        const lowerName = (s.name || "").toLowerCase();
+        const patch = {
+          readingVar: s.readings || "",
+          forceVar: "",
+        };
+        if (canAutoLabel && s.name) {
+          patch.label = s.name;
+          patch._autoSourceLabel = s.name;
+        }
+        if (!item.unit) {
+          if (lowerName.includes("temp")) patch.unit = "°C";
+          else if (lowerName.includes("moist") || lowerName.includes("hum")) patch.unit = "%";
+        }
+        updateSelectedItem(patch, true);
+      } else if (kindKey === "sig") {
+        const signals = (Array.isArray(node.sensors) ? node.sensors : []).filter((s) => s.senType === "signal");
+        const s = signals[idx];
+        if (!s) return;
+        const patch = {
+          readingVar: s.readings || "",
+          forceVar: "",
+        };
+        if (canAutoLabel && s.name) {
+          patch.label = s.name;
+          patch._autoSourceLabel = s.name;
+        }
+        updateSelectedItem(patch, true);
+      } else if (kindKey === "sw") {
+        const switches = (Array.isArray(node.elements) ? node.elements : []).filter((e) => e.elType === "switch");
+        const el = switches[idx];
+        if (!el) return;
+        const patch = {
+          readingVar: el.value || "",
+          forceVar: el.force || "",
+          elementType: "switch",
+        };
+        if (canAutoLabel && el.name) {
+          patch.label = el.name;
+          patch._autoSourceLabel = el.name;
+        }
+        updateSelectedItem(patch, true);
+      } else if (kindKey === "trg") {
+        const triggers = (Array.isArray(node.elements) ? node.elements : []).filter((e) => e.elType === "trigger");
+        const el = triggers[idx];
+        if (!el) return;
+        const patch = {
+          readingVar: el.value || "",
+          forceVar: el.force || "",
+          elementType: "trigger",
+        };
+        if (canAutoLabel && el.name) {
+          patch.label = el.name;
+          patch._autoSourceLabel = el.name;
+        }
+        updateSelectedItem(patch, true);
+      } else if (kindKey === "lst") {
+        const lists = (Array.isArray(node.elements) ? node.elements : []).filter((e) => e.elType === "list");
+        const el = lists[idx];
+        if (!el) return;
+        const patch = {
+          readingVar: el.state || "",
+          forceVar: el.force || "",
+          elementType: "list",
+        };
+        if (canAutoLabel && el.name) {
+          patch.label = el.name;
+          patch._autoSourceLabel = el.name;
+        }
+        updateSelectedItem(patch, true);
+      } else if (kindKey === "el") {
+        const others = (Array.isArray(node.elements) ? node.elements : []).filter((e) => e.elType !== "switch");
+        const el = others[idx];
+        if (!el) return;
+        const readVar = el.elType === "list" ? (el.state || "") : (el.value || "");
+        const patch = {
+          readingVar: readVar,
+          forceVar: el.force || "",
+          elementType: el.elType || "",
+        };
+        if (canAutoLabel && el.name) {
+          patch.label = el.name;
+          patch._autoSourceLabel = el.name;
+        }
+        updateSelectedItem(patch, true);
+      } else if (kindKey === "var") {
+        const vars = (Array.isArray(node.variables) ? node.variables : []).filter((v) => v.type !== "array");
+        const v = vars[idx];
+        if (!v) return;
+        const patch = {
+          readingVar: v.name || "",
+        };
+        if (canAutoLabel && v.name) {
+          patch.label = v.name;
+          patch._autoSourceLabel = v.name;
+        }
+        updateSelectedItem(patch, true);
+      }
+    });
+  }
   insReadingVar.addEventListener("input", () => updateSelectedItem({ readingVar: insReadingVar.value.trim() }));
   insForceVar.addEventListener("input", () => updateSelectedItem({ forceVar: insForceVar.value.trim() }));
   insOnValue.addEventListener("input", () => updateSelectedItem({ onValue: insOnValue.value }));

@@ -94,6 +94,35 @@ class valCondition():
     def getFunName(self):
         return self.__funName
 
+class phase():
+    def __init__(self, funName, statements):
+        self.__funName = funName
+        self.__statements = statements if statements is not None else list()
+        self.__stepIndex = 0
+        self.__waitUntil = None
+
+    def getFunName(self):
+        return self.__funName
+
+    def getStatements(self):
+        return self.__statements
+
+    def getStepIndex(self):
+        return self.__stepIndex
+
+    def setStepIndex(self, idx):
+        self.__stepIndex = idx
+
+    def getWaitUntil(self):
+        return self.__waitUntil
+
+    def setWaitUntil(self, ts):
+        self.__waitUntil = ts
+
+    def resetExecution(self):
+        self.__stepIndex = 0
+        self.__waitUntil = None
+
 class statement:
     def __init__(self, leftSide, leftType, rightSide, rightType, case):
         self.__leftSide = leftSide

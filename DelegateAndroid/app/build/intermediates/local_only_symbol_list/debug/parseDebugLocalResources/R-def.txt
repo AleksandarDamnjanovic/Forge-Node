@@ -66,12 +66,18 @@ drawable ic_papirus_cpu
 drawable ic_papirus_desktop
 drawable ic_papirus_disconnect
 drawable ic_papirus_download
+drawable ic_papirus_ev
+drawable ic_papirus_fan_vent
 drawable ic_papirus_file
 drawable ic_papirus_file_manager
 drawable ic_papirus_folder_open
 drawable ic_papirus_forge_node
+drawable ic_papirus_garden
+drawable ic_papirus_gate
 drawable ic_papirus_github
+drawable ic_papirus_greenhouse
 drawable ic_papirus_harddisk
+drawable ic_papirus_heater
 drawable ic_papirus_home
 drawable ic_papirus_light
 drawable ic_papirus_list
@@ -91,6 +97,9 @@ drawable ic_papirus_open_studio
 drawable ic_papirus_pause
 drawable ic_papirus_play
 drawable ic_papirus_plus
+drawable ic_papirus_pool
+drawable ic_papirus_pump
+drawable ic_papirus_radiator
 drawable ic_papirus_refresh
 drawable ic_papirus_restore
 drawable ic_papirus_robot
@@ -107,6 +116,7 @@ drawable ic_papirus_shield
 drawable ic_papirus_signal
 drawable ic_papirus_snow
 drawable ic_papirus_solar
+drawable ic_papirus_sprinkler
 drawable ic_papirus_star
 drawable ic_papirus_stop
 drawable ic_papirus_streamer_disconnected

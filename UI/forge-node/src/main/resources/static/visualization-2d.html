@@ -6,7 +6,7 @@
   <title>Forge Node — 2D Visualization Studio</title>
   <link rel="icon" type="image/png" href="Forge Node Studio Icon.png" />
   <link rel="stylesheet" href="script-editor/styles.css?v=7" />
-  <link rel="stylesheet" href="viz-2d.css?v=1" />
+  <link rel="stylesheet" href="viz-2d.css?v=5" />
   <script src="/theme.js?v=2"></script>
   <style>
     body {
@@ -165,17 +165,20 @@
       font-size: 11px;
     }
     .viz2d-icon-presets {
-      display: flex;
-      flex-wrap: wrap;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(28px, 1fr));
       gap: 4px;
+      margin-top: 4px;
     }
     .viz2d-icon-preset-btn {
       border: 1px solid var(--border);
       background: var(--bg-app);
       border-radius: 5px;
-      padding: 2px 6px;
+      padding: 3px 0;
+      text-align: center;
       cursor: pointer;
-      font-size: 13px;
+      font-size: 14px;
+      line-height: 1.2;
     }
     .viz2d-icon-preset-btn:hover {
       border-color: var(--primary);
@@ -334,10 +337,14 @@
         </div>
         <div class="viz2d-tool-grid">
           <button type="button" class="btn btn-secondary btn-sm viz2d-tool-btn armed" data-arm-kind="sensor">🌡️ Sensor</button>
+          <button type="button" class="btn btn-secondary btn-sm viz2d-tool-btn" data-arm-kind="signal">📶 Signal</button>
           <button type="button" class="btn btn-secondary btn-sm viz2d-tool-btn" data-arm-kind="switch">💡 Switch</button>
+          <button type="button" class="btn btn-secondary btn-sm viz2d-tool-btn" data-arm-kind="trigger">🎯 Trigger</button>
+          <button type="button" class="btn btn-secondary btn-sm viz2d-tool-btn" data-arm-kind="list">📋 List</button>
           <button type="button" class="btn btn-secondary btn-sm viz2d-tool-btn" data-arm-kind="variable">𝑥 Variable</button>
-          <button type="button" class="btn btn-secondary btn-sm viz2d-tool-btn" data-arm-kind="element">⚡ Element</button>
           <button type="button" class="btn btn-secondary btn-sm viz2d-tool-btn" data-arm-kind="node">📡 Node</button>
+          <button type="button" class="btn btn-secondary btn-sm viz2d-tool-btn" data-arm-kind="group">🔗 Group</button>
+          <button type="button" class="btn btn-secondary btn-sm viz2d-tool-btn" data-arm-kind="array">📦 Array</button>
           <button type="button" class="btn btn-primary btn-sm" id="btnAddAtCenter" style="justify-content:center;">＋ Drop Center</button>
         </div>
       </div>
@@ -383,10 +390,15 @@
             <label class="field-label" for="insKind">Item Type</label>
             <select id="insKind" class="select select-sm">
               <option value="sensor">Sensor (Reading Variable)</option>
-              <option value="switch">Switch (Reading + Force Variables)</option>
+              <option value="signal">Signal (Signal Reading Variable)</option>
+              <option value="switch">Switch (Control + Force Variables)</option>
+              <option value="trigger">Trigger (Textual Value · Control + Force)</option>
+              <option value="list">List (Names → Index · Control + Force)</option>
               <option value="variable">Variable (Live Read / Optional Write)</option>
-              <option value="element">Element (Trigger / List)</option>
+              <option value="element">Element (Legacy Trigger / List)</option>
               <option value="node">Node Marker</option>
+              <option value="group">Sync Group (Meta Group)</option>
+              <option value="array">Element Array (Grouped Items / Groups)</option>
             </select>
           </div>
           <div class="field-group">
@@ -397,7 +409,7 @@
             <label class="field-label" for="insDescription">Description (optional)</label>
             <input type="text" id="insDescription" class="input input-sm" placeholder="e.g. Hallway controller" />
           </div>
-          <div style="display:grid;grid-template-columns:1.3fr 0.7fr;gap:6px;">
+          <div id="grpNodeRow" style="display:grid;grid-template-columns:1.3fr 0.7fr;gap:6px;">
             <div class="field-group">
               <label class="field-label" for="insNodeSelect">Node (from script)</label>
               <select id="insNodeSelect" class="select select-sm"></select>
@@ -410,8 +422,13 @@
 
           <datalist id="nodeVarsDatalist"></datalist>
 
+          <div class="field-group" id="grpSourceSelect">
+            <label class="field-label" id="lblSourceSelect" for="insSourceSelect">Select Sensor (from Node)</label>
+            <select id="insSourceSelect" class="select select-sm"></select>
+          </div>
+
           <div class="field-group" id="grpReadingVar">
-            <label class="field-label" for="insReadingVar">Reading Variable</label>
+            <label class="field-label" id="lblReadingVar" for="insReadingVar">Reading Variable</label>
             <input type="text" id="insReadingVar" list="nodeVarsDatalist" class="input input-sm input-mono" placeholder="$res01 or $c1" />
           </div>
 
@@ -460,21 +477,103 @@
             </label>
           </div>
 
+          <div id="grpMembersSection" style="display:none;flex-direction:column;gap:8px;padding:8px;border:1px solid var(--border);border-radius:6px;background:rgba(255,255,255,0.02);">
+            <div class="field-group" id="grpMemberKindRow" style="display:none;">
+              <label class="field-label" for="insMemberKind">Synchronized Member Kind</label>
+              <select id="insMemberKind" class="select select-sm">
+                <option value="switch">Switches (Synchronized Toggle)</option>
+                <option value="trigger">Triggers (Synchronized Text)</option>
+                <option value="list">Lists (Synchronized Option / Index)</option>
+                <option value="sensor">Sensors (Read-Only Group)</option>
+                <option value="signal">Signals (Read-Only Group)</option>
+                <option value="variable">Variables (Read / Sync Force)</option>
+              </select>
+            </div>
+            <div>
+              <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);margin-bottom:4px;" id="lblMembersHeader">Members</div>
+              <div id="membersListHost" style="display:flex;flex-direction:column;gap:4px;max-height:240px;overflow-y:auto;"></div>
+            </div>
+            <div style="border-top:1px solid var(--border);padding-top:6px;display:flex;flex-direction:column;gap:5px;">
+              <div style="font-size:11px;font-weight:600;color:var(--text-muted);">Add Element</div>
+              <div class="field-group" id="insAddMemberKindRow" style="display:none;">
+                <select id="insAddArrayKind" class="select select-sm">
+                  <option value="switch">Switch</option>
+                  <option value="sensor">Sensor</option>
+                  <option value="signal">Signal</option>
+                  <option value="trigger">Trigger</option>
+                  <option value="list">List</option>
+                  <option value="variable">Variable</option>
+                </select>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+                <select id="insAddMemberNode" class="select select-sm"></select>
+                <select id="insAddMemberSource" class="select select-sm"></select>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnAddMember" style="justify-content:center;">＋ Add Element</button>
+            </div>
+            <div id="grpAddGroupToArray" style="display:none;flex-direction:column;gap:5px;border-top:1px solid var(--border);padding-top:6px;">
+              <div style="font-size:11px;font-weight:600;color:var(--text-muted);">Add Group to Array</div>
+              <div style="display:flex;gap:4px;">
+                <select id="insExistingGroupSelect" class="select select-sm" style="flex:1;"></select>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnLinkExistingGroup">＋ Copy Group</button>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 0.9fr;gap:4px;">
+                <input type="text" id="inpNewNestedGroupName" class="input input-sm" placeholder="New group name..." />
+                <select id="selNewNestedGroupKind" class="select select-sm">
+                  <option value="switch">Switches</option>
+                  <option value="trigger">Triggers</option>
+                  <option value="list">Lists</option>
+                  <option value="sensor">Sensors</option>
+                  <option value="signal">Signals</option>
+                </select>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="btnAddNestedGroup" style="justify-content:center;">🔗 ＋ New Group in Array</button>
+            </div>
+          </div>
+
           <div class="field-group">
             <label class="field-label" for="insIcon">Icon</label>
-            <div style="display:flex;gap:6px;align-items:center;">
-              <input type="text" id="insIcon" class="input input-sm" style="width:68px;" placeholder="🌡️" />
-              <div class="viz2d-icon-presets">
-                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🌡️">🌡️</button>
-                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="💧">💧</button>
-                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="💡">💡</button>
-                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🔌">🔌</button>
-                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🔥">🔥</button>
-                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="❄️">❄️</button>
-                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="⚡">⚡</button>
-                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="📡">📡</button>
-                <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="📍">📍</button>
-              </div>
+            <input type="text" id="insIcon" class="input input-sm" placeholder="🌡️" />
+            <div class="viz2d-icon-presets">
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🌡️" title="Temperature">🌡️</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🔥" title="Heater / Furnace">🔥</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="♨️" title="Radiator / Floor Heating">♨️</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="❄️" title="AC / Cooling">❄️</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="💨" title="Fan / Ventilation">💨</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="💧" title="Humidity / Moisture">💧</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🚰" title="Water Pump / Valve">🚰</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🚿" title="Boiler / Hot Water">🚿</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🌊" title="Pool / Water Level">🌊</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🌧️" title="Rain / Irrigation">🌧️</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🌱" title="Garden / Sprinkler">🌱</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🪴" title="Plant / Greenhouse">🪴</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🌳" title="Yard / Trees">🌳</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🌾" title="Lawn / Soil">🌾</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="☀️" title="Solar / Brightness">☀️</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="⛅" title="Outdoor Weather">⛅</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="💡" title="Ceiling Light">💡</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🔦" title="Floodlight / Spot">🔦</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🕯️" title="Ambient Lamp">🕯️</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🔌" title="Power Outlet">🔌</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="⚡" title="Breaker / Power">⚡</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🔋" title="Battery / UPS">🔋</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🚪" title="Door / Entry">🚪</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🚧" title="Gate / Barrier">🚧</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🚗" title="Garage / EV Charger">🚗</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🪟" title="Window / Blinds">🪟</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🔒" title="Smart Lock">🔒</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🔔" title="Alarm / Doorbell">🔔</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="📷" title="Camera / CCTV">📷</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="📺" title="TV / Display">📺</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🔊" title="Speaker / Audio">🔊</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🍳" title="Stove / Oven">🍳</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🧺" title="Laundry / Washer">🧺</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🧊" title="Fridge / Freezer">🧊</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="⚙️" title="Motor / Actuator">⚙️</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="📡" title="Microcontroller / Node">📡</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="🧪" title="Water Quality / Sensor">🧪</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="⏱️" title="Timer / Schedule">⏱️</button>
+              <button type="button" class="viz2d-icon-preset-btn" data-icon-pick="📍" title="Location / Pin">📍</button>
             </div>
           </div>
 
@@ -542,8 +641,8 @@
 
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="script-editor/parser.js?v=4"></script>
-  <script src="viz-2d-live.js?v=1"></script>
-  <script src="visualization-2d.js?v=1"></script>
+  <script src="script-editor/parser.js?v=5"></script>
+  <script src="viz-2d-live.js?v=6"></script>
+  <script src="visualization-2d.js?v=4"></script>
 </body>
 </html>

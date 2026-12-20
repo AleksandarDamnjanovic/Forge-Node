@@ -5,10 +5,15 @@
 (function (global) {
   const KIND_DEFAULTS = {
     sensor: { icon: "🌡️", color: "#2f81f7" },
+    signal: { icon: "📶", color: "#0891b2" },
     switch: { icon: "💡", color: "#2ea043" },
+    trigger: { icon: "🎯", color: "#c68611" },
+    list: { icon: "📋", color: "#0d9488" },
     variable: { icon: "𝑥", color: "#8957e5" },
     element: { icon: "⚡", color: "#c68611" },
     node: { icon: "📡", color: "#1b9aaa" },
+    group: { icon: "🔗", color: "#2563eb" },
+    array: { icon: "📦", color: "#7c3aed" },
   };
 
   function formatTime(date) {
@@ -420,8 +425,12 @@
       const valStr = String(rawValue ?? "").trim();
       const ok = await publishMessage("admin", `writeVar(${Number(nodeIndex)}, ${normalizedVar}, ${valStr})`);
       if (ok) {
-        setVarValue(nodeIndex, normalizedVar, valStr.toLowerCase() === "null" ? "" : valStr, true);
+        const cleared = valStr === "" || valStr.toLowerCase() === "null";
+        setVarValue(nodeIndex, normalizedVar, cleared ? "" : valStr, true);
         onUpdate();
+        if (cleared) {
+          setTimeout(() => refreshReferencedNodes([nodeIndex]), 260);
+        }
       }
       return ok;
     }
@@ -481,7 +490,15 @@
       const nameVar = (node.variables || []).find((v) => v.name === el.listNames);
       const vals = valVar ? parseArrayTokens(valVar.value) : [];
       const names = nameVar ? parseArrayTokens(nameVar.value) : [];
-      return vals.map((v, i) => ({ value: v, label: names[i] ?? v }));
+      const optCount = Math.max(names.length, vals.length);
+      const opts = [];
+      for (let i = 0; i < optCount; i++) {
+        opts.push({
+          value: String(i),
+          label: names[i] !== undefined ? String(names[i]) : (vals[i] !== undefined ? String(vals[i]) : String(i)),
+        });
+      }
+      return opts;
     }
 
     async function start() {
@@ -533,6 +550,448 @@
     };
   }
 
+  function collectLeafMembers(groupItem) {
+    const out = [];
+    const seen = new Set();
+    const walk = (arr, depth) => {
+      if (!Array.isArray(arr) || depth > 4) return;
+      for (const m of arr) {
+        if (!m || typeof m !== "object") continue;
+        if (m.kind === "group" || m.kind === "array") {
+          walk(m.members, depth + 1);
+        } else if (!seen.has(m)) {
+          seen.add(m);
+          out.push(m);
+        }
+      }
+    };
+    walk(groupItem && groupItem.members, 0);
+    return out;
+  }
+
+  function isNumericRangeListOpts(listOpts) {
+    return Array.isArray(listOpts) && listOpts.length > 10 && listOpts.every((o) => {
+      const lbl = String(o.label ?? "").trim();
+      return lbl !== "" && /^-?[0-9]+(\.[0-9]+)?$/.test(lbl) && /^-?[0-9]+(\.[0-9]+)?$/.test(String(o.value ?? "").trim());
+    });
+  }
+
+  function writeMembersForceVar(liveStore, members, value) {
+    if (!liveStore || !Array.isArray(members)) return;
+    for (const m of members) {
+      if (m && m.forceVar) {
+        liveStore.writeVar(m.nodeIndex, m.forceVar, value);
+      }
+    }
+  }
+
+  function buildListControlNodes(host, opts) {
+    const { container, liveStore, listOpts, curVal, isForced, onSelectValue, onRelease } = opts;
+    const matchedOpt = listOpts.find((o) => String(o.value) === String(curVal));
+    if (isNumericRangeListOpts(listOpts)) {
+      const parsedCur = parseInt(curVal, 10);
+      const safeIdx = (!isNaN(parsedCur) && parsedCur >= 0 && parsedCur < listOpts.length) ? parsedCur : 0;
+
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.className = "viz2d-pin-slider";
+      slider.min = "0";
+      slider.max = String(listOpts.length - 1);
+      slider.step = "1";
+      slider.value = String(safeIdx);
+
+      const valSpan = document.createElement("span");
+      valSpan.className = "viz2d-pin-val";
+      valSpan.textContent = matchedOpt ? matchedOpt.label : (listOpts[safeIdx]?.label ?? "0");
+
+      slider.addEventListener("pointerdown", (e) => {
+        e.stopPropagation();
+        if (container && container.dataset) container.dataset.viz2dSliding = "1";
+      });
+      slider.addEventListener("click", (e) => e.stopPropagation());
+      slider.addEventListener("input", (e) => {
+        e.stopPropagation();
+        if (container && container.dataset) container.dataset.viz2dSliding = "1";
+        const idx = Math.max(0, Math.min(listOpts.length - 1, parseInt(slider.value, 10) || 0));
+        valSpan.textContent = listOpts[idx]?.label ?? String(idx);
+      });
+      const commitSlider = () => {
+        if (container && container.dataset) container.dataset.viz2dSliding = "";
+        const idx = Math.max(0, Math.min(listOpts.length - 1, parseInt(slider.value, 10) || 0));
+        onSelectValue(String(idx));
+      };
+      slider.addEventListener("change", commitSlider);
+      slider.addEventListener("pointerup", () => {
+        if (container && container.dataset) container.dataset.viz2dSliding = "";
+      });
+      slider.addEventListener("blur", () => {
+        if (container && container.dataset) container.dataset.viz2dSliding = "";
+      });
+      host.appendChild(slider);
+      host.appendChild(valSpan);
+    } else {
+      const sel = document.createElement("select");
+      sel.className = "viz2d-pin-select";
+      if (!matchedOpt) {
+        const emptyOpt = document.createElement("option");
+        emptyOpt.value = "";
+        emptyOpt.textContent = curVal || "— Select —";
+        emptyOpt.selected = true;
+        sel.appendChild(emptyOpt);
+      }
+      for (const opt of listOpts) {
+        const oEl = document.createElement("option");
+        oEl.value = opt.value;
+        oEl.textContent = opt.label;
+        if (String(opt.value) === String(curVal)) oEl.selected = true;
+        sel.appendChild(oEl);
+      }
+      sel.addEventListener("click", (e) => e.stopPropagation());
+      sel.addEventListener("change", () => {
+        if (sel.value !== "") {
+          onSelectValue(sel.value);
+        }
+      });
+      host.appendChild(sel);
+    }
+    if (isForced) {
+      const fTag = document.createElement("span");
+      fTag.className = "viz2d-pin-force-tag";
+      fTag.textContent = "FORCED";
+      host.appendChild(fTag);
+
+      const relBtn = document.createElement("button");
+      relBtn.type = "button";
+      relBtn.className = "viz2d-pin-release-btn";
+      relBtn.title = "Release force (null)";
+      relBtn.textContent = "↺";
+      relBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        onRelease();
+      });
+      host.appendChild(relBtn);
+    }
+  }
+
+  function appendGroupControls(targetEl, groupItem, ctx) {
+    const { container, liveStore, mode, opts, asPin } = ctx;
+    const members = collectLeafMembers(groupItem);
+    const inferredKind = groupItem.memberKind || (members[0] && members[0].kind) || "switch";
+
+    if (members.length === 0) {
+      const emptyVal = document.createElement("span");
+      emptyVal.className = "viz2d-pin-val";
+      emptyVal.textContent = "0 items";
+      targetEl.appendChild(emptyVal);
+      if (asPin) targetEl.title = `${groupItem.label || "Sync Group"} (no members)`;
+      return;
+    }
+
+    if (inferredKind === "switch") {
+      const states = members.map((m) => (liveStore
+        ? liveStore.getSwitchState(m)
+        : { isOn: false, isForced: false, isLive: false, onVal: m.onValue || "1", offVal: m.offValue || "0" }));
+      const onCount = states.filter((s) => s.isOn).length;
+      const allOn = onCount === states.length;
+      const anyOn = onCount > 0;
+      const anyForced = states.some((s) => s.isForced);
+      const anyLive = states.some((s) => s.isLive);
+
+      if (asPin) {
+        targetEl.classList.add(allOn ? "switch-on" : "switch-off");
+        if (anyLive) targetEl.classList.add("is-live");
+      }
+
+      const statusText = `${allOn ? "ON" : (anyOn ? `MIX ${onCount}/${states.length}` : "OFF")}${anyLive ? "" : "*"}`;
+      const clickable = mode === "live" && members.some((m) => Boolean(m.forceVar));
+
+      const applyGroupSwitchClick = (e) => {
+        if (e && e.target && e.target.closest && e.target.closest(".viz2d-pin-release-btn")) return;
+        if (!liveStore) return;
+        for (let i = 0; i < members.length; i++) {
+          const m = members[i];
+          const st = states[i];
+          if (!m.forceVar) continue;
+          const nextVal = (allOn && anyForced) ? "null" : (allOn ? st.offVal : st.onVal);
+          liveStore.writeVar(m.nodeIndex, m.forceVar, nextVal);
+        }
+      };
+
+      if (asPin) {
+        const valSpan = document.createElement("span");
+        valSpan.className = "viz2d-pin-val";
+        valSpan.textContent = statusText;
+        targetEl.appendChild(valSpan);
+        if (anyForced) {
+          const fTag = document.createElement("span");
+          fTag.className = "viz2d-pin-force-tag";
+          fTag.textContent = "FORCED";
+          targetEl.appendChild(fTag);
+        }
+        if (clickable) {
+          targetEl.classList.add("interactive-switch");
+          targetEl.title = `Sync Group (${members.length} switches) · click to toggle all`;
+          targetEl.addEventListener("click", applyGroupSwitchClick);
+        }
+      } else {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "viz2d-array-subbtn " + (allOn ? "on" : (anyOn ? "mixed" : "off"));
+        btn.textContent = `${statusText}${anyForced ? " ⚡" : ""}`;
+        btn.disabled = !clickable;
+        if (clickable) {
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            applyGroupSwitchClick(e);
+          });
+        }
+        targetEl.appendChild(btn);
+      }
+
+      if (mode === "live" && anyForced && clickable) {
+        const relBtn = document.createElement("button");
+        relBtn.type = "button";
+        relBtn.className = "viz2d-pin-release-btn";
+        relBtn.title = "Release all force overrides in group";
+        relBtn.textContent = "↺";
+        relBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          writeMembersForceVar(liveStore, members, "null");
+        });
+        targetEl.appendChild(relBtn);
+      }
+      return;
+    }
+
+    if (inferredKind === "list") {
+      let listOpts = [];
+      for (const m of members) {
+        const found = liveStore ? liveStore.getListMetaForItem(m) : null;
+        if (found && found.length) {
+          listOpts = found;
+          break;
+        }
+      }
+      const memberStates = members.map((m) => {
+        const r = liveStore ? liveStore.getVarState(m.nodeIndex, m.readingVar) : { value: "", isLive: false };
+        const f = (liveStore && m.forceVar) ? liveStore.getVarState(m.nodeIndex, m.forceVar) : { value: "", isLive: false };
+        const fTrim = String(f.value ?? "").trim();
+        const forced = Boolean(m.forceVar) && fTrim !== "" && fTrim.toLowerCase() !== "null";
+        return { curVal: forced ? fTrim : String(r.value ?? "").trim(), isForced: forced, isLive: r.isLive || f.isLive };
+      });
+      const anyForced = memberStates.some((s) => s.isForced);
+      const anyLive = memberStates.some((s) => s.isLive);
+      if (asPin && anyLive) targetEl.classList.add("is-live");
+      const firstVal = memberStates[0]?.curVal ?? "";
+      const allSame = memberStates.every((s) => s.curVal === firstVal);
+      const curVal = allSame ? firstVal : "";
+      const anyWritable = members.some((m) => Boolean(m.forceVar));
+
+      if (mode === "live" && anyWritable && listOpts.length > 0) {
+        buildListControlNodes(targetEl, {
+          container,
+          liveStore,
+          listOpts,
+          curVal: allSame ? curVal : (memberStates[0]?.curVal ?? "0"),
+          isForced: anyForced,
+          onSelectValue: (val) => writeMembersForceVar(liveStore, members, val),
+          onRelease: () => writeMembersForceVar(liveStore, members, "null"),
+        });
+      } else {
+        const matched = listOpts.find((o) => String(o.value) === firstVal);
+        const valSpan = document.createElement("span");
+        valSpan.className = "viz2d-pin-val";
+        valSpan.textContent = allSame ? (matched ? matched.label : (firstVal || "—")) : `MIX (${members.length})`;
+        targetEl.appendChild(valSpan);
+      }
+      if (asPin) targetEl.title = `Sync Group (${members.length} lists)`;
+      return;
+    }
+
+    // sensor, signal, trigger, variable
+    const isTrigger = inferredKind === "trigger";
+    const memberReads = members.map((m) => {
+      const r = liveStore ? liveStore.getVarState(m.nodeIndex, m.readingVar) : { value: "", isLive: false };
+      const f = (liveStore && m.forceVar) ? liveStore.getVarState(m.nodeIndex, m.forceVar) : { value: "", isLive: false };
+      const fTrim = String(f.value ?? "").trim();
+      const forced = Boolean(m.forceVar) && fTrim !== "" && fTrim.toLowerCase() !== "null";
+      return {
+        raw: forced ? fTrim : String(r.value ?? "").trim(),
+        isForced: forced,
+        isLive: Boolean(r.isLive || f.isLive),
+        unit: m.unit || "",
+      };
+    });
+    const anyForced = memberReads.some((x) => x.isForced);
+    const anyLive = memberReads.some((x) => x.isLive);
+    if (asPin && anyLive) targetEl.classList.add("is-live");
+
+    const nonEmpty = memberReads.map((x) => x.raw).filter((v) => v !== "");
+    const firstRaw = nonEmpty[0] || "";
+    const allEqual = memberReads.length > 0 && memberReads.every((x) => x.raw === firstRaw);
+    const unitSuffix = memberReads[0]?.unit ? ` ${memberReads[0].unit}` : "";
+    const summary = allEqual && firstRaw !== ""
+      ? `${firstRaw}${unitSuffix}`
+      : (nonEmpty.length > 0 ? nonEmpty.slice(0, 2).map((v) => `${v}${unitSuffix}`).join(" · ") + (nonEmpty.length > 2 ? ` (+${nonEmpty.length - 2})` : "") : "—");
+
+    const valSpan = document.createElement("span");
+    valSpan.className = "viz2d-pin-val";
+    valSpan.textContent = summary;
+    targetEl.appendChild(valSpan);
+
+    if (anyForced) {
+      const fTag = document.createElement("span");
+      fTag.className = "viz2d-pin-force-tag";
+      fTag.textContent = "FORCED";
+      targetEl.appendChild(fTag);
+    }
+
+    const canSyncWrite = mode === "live" && (isTrigger || inferredKind === "variable") && members.some((m) => Boolean(m.forceVar));
+    if (canSyncWrite) {
+      const setBtn = document.createElement("button");
+      setBtn.type = "button";
+      setBtn.className = "viz2d-pin-write-btn";
+      setBtn.textContent = "Set";
+      setBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!liveStore) return;
+        const promptLabel = isTrigger ? "textual value" : "value";
+        const next = prompt(`Enter ${promptLabel} for all ${members.length} members of "${groupItem.label || "Sync Group"}":`, firstRaw);
+        if (next !== null && next.trim() !== "") {
+          writeMembersForceVar(liveStore, members, next.trim());
+        }
+      });
+      targetEl.appendChild(setBtn);
+
+      if (anyForced) {
+        const relBtn = document.createElement("button");
+        relBtn.type = "button";
+        relBtn.className = "viz2d-pin-release-btn";
+        relBtn.title = "Release all forced members (null)";
+        relBtn.textContent = "↺";
+        relBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          writeMembersForceVar(liveStore, members, "null");
+        });
+        targetEl.appendChild(relBtn);
+      }
+    }
+    if (asPin) targetEl.title = `Sync Group (${members.length} ${inferredKind}s)`;
+  }
+
+  function appendArrayRowControl(ctrlHost, subItem, ctx) {
+    const { container, liveStore, mode, opts } = ctx;
+    if (subItem.kind === "group") {
+      appendGroupControls(ctrlHost, subItem, { container, liveStore, mode, opts, asPin: false });
+      return;
+    }
+
+    const k = subItem.kind || "sensor";
+    if (k === "switch") {
+      const sw = liveStore
+        ? liveStore.getSwitchState(subItem)
+        : { isOn: false, isForced: false, isLive: false, onVal: subItem.onValue || "1", offVal: subItem.offValue || "0" };
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "viz2d-array-subbtn " + (sw.isOn ? "on" : "off");
+      btn.textContent = (sw.isOn ? "ON" : "OFF") + (sw.isForced ? " ⚡" : "");
+      btn.disabled = !(mode === "live" && subItem.forceVar && liveStore);
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!liveStore || !subItem.forceVar) return;
+        const nextVal = (sw.isForced && sw.isOn) ? "null" : (sw.isOn ? sw.offVal : sw.onVal);
+        liveStore.writeVar(subItem.nodeIndex, subItem.forceVar, nextVal);
+      });
+      ctrlHost.appendChild(btn);
+      if (mode === "live" && sw.isForced && subItem.forceVar) {
+        const relBtn = document.createElement("button");
+        relBtn.type = "button";
+        relBtn.className = "viz2d-pin-release-btn";
+        relBtn.textContent = "↺";
+        relBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          liveStore.writeVar(subItem.nodeIndex, subItem.forceVar, "null");
+        });
+        ctrlHost.appendChild(relBtn);
+      }
+      return;
+    }
+
+    if (k === "list" || (k === "element" && liveStore && liveStore.getListMetaForItem(subItem))) {
+      const listOpts = (liveStore && liveStore.getListMetaForItem(subItem)) || [];
+      const rState = liveStore ? liveStore.getVarState(subItem.nodeIndex, subItem.readingVar) : { value: "" };
+      const fState = (liveStore && subItem.forceVar) ? liveStore.getVarState(subItem.nodeIndex, subItem.forceVar) : { value: "" };
+      const fTrim = String(fState.value ?? "").trim();
+      const isForced = Boolean(subItem.forceVar) && fTrim !== "" && fTrim.toLowerCase() !== "null";
+      const curVal = isForced ? fTrim : String(rState.value ?? "").trim();
+
+      if (mode === "live" && subItem.forceVar && listOpts.length > 0) {
+        buildListControlNodes(ctrlHost, {
+          container,
+          liveStore,
+          listOpts,
+          curVal,
+          isForced,
+          onSelectValue: (val) => liveStore.writeVar(subItem.nodeIndex, subItem.forceVar, val),
+          onRelease: () => liveStore.writeVar(subItem.nodeIndex, subItem.forceVar, "null"),
+        });
+      } else {
+        const matched = listOpts.find((o) => String(o.value) === curVal);
+        const valSpan = document.createElement("span");
+        valSpan.className = "viz2d-pin-val";
+        valSpan.textContent = matched ? matched.label : (curVal || "—");
+        ctrlHost.appendChild(valSpan);
+      }
+      return;
+    }
+
+    // sensor, signal, trigger, variable
+    const isTrigger = k === "trigger" || (k === "element" && subItem.elementType === "trigger");
+    const rState = liveStore ? liveStore.getVarState(subItem.nodeIndex, subItem.readingVar) : { value: "" };
+    const fState = (liveStore && subItem.forceVar) ? liveStore.getVarState(subItem.nodeIndex, subItem.forceVar) : { value: "" };
+    const fTrim = String(fState.value ?? "").trim();
+    const isForced = Boolean(subItem.forceVar) && fTrim !== "" && fTrim.toLowerCase() !== "null";
+    const displayRaw = isForced ? fTrim : String(rState.value ?? "");
+    const unitSuffix = subItem.unit ? ` ${subItem.unit}` : "";
+
+    const valSpan = document.createElement("span");
+    valSpan.className = "viz2d-pin-val";
+    valSpan.textContent = (displayRaw !== "" ? `${displayRaw}${unitSuffix}` : "—") + (isForced ? " ⚡" : "");
+    ctrlHost.appendChild(valSpan);
+
+    const targetVar = isTrigger ? subItem.forceVar : (subItem.forceVar || subItem.readingVar);
+    if (mode === "live" && (isTrigger ? subItem.forceVar : (subItem.writable && targetVar))) {
+      const setBtn = document.createElement("button");
+      setBtn.type = "button";
+      setBtn.className = "viz2d-pin-write-btn";
+      setBtn.textContent = "Set";
+      setBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (typeof opts.onWriteVar === "function") {
+          opts.onWriteVar(subItem, targetVar, displayRaw);
+        } else if (liveStore) {
+          const next = prompt(`Enter value for ${subItem.label || targetVar}:`, displayRaw);
+          if (next !== null && next.trim() !== "") {
+            liveStore.writeVar(subItem.nodeIndex, targetVar, next.trim());
+          }
+        }
+      });
+      ctrlHost.appendChild(setBtn);
+
+      if (isForced && subItem.forceVar) {
+        const relBtn = document.createElement("button");
+        relBtn.type = "button";
+        relBtn.className = "viz2d-pin-release-btn";
+        relBtn.textContent = "↺";
+        relBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (liveStore) liveStore.writeVar(subItem.nodeIndex, subItem.forceVar, "null");
+        });
+        ctrlHost.appendChild(relBtn);
+      }
+    }
+  }
+
   function getWidgetPages(widget) {
     if (widget && Array.isArray(widget.pages) && widget.pages.length > 0) {
       return widget.pages;
@@ -561,6 +1020,23 @@
     const activePage = pages[safePageIndex] || { imageUrl: "", items: [] };
 
     if (!container) return;
+    if (container.dataset && container.dataset.viz2dSliding === "1" && container._viz2dRenderedPage === safePageIndex) {
+      return;
+    }
+    container._viz2dRenderedPage = safePageIndex;
+    if (!(container._viz2dOpenArrays instanceof Set)) {
+      container._viz2dOpenArrays = new Set();
+    }
+    if (container._viz2dResizeObserver) {
+      try {
+        container._viz2dResizeObserver.disconnect();
+      } catch (_) {}
+      container._viz2dResizeObserver = null;
+    }
+    const prevLayer = container.querySelector(".viz2d-pins-layer");
+    const cachedScale = (prevLayer && prevLayer.style.getPropertyValue("--pin-scale"))
+      || container._viz2dLastScale
+      || (container.closest && container.closest(".viz-widget-half") ? "0.52" : "");
     container.innerHTML = "";
 
     const outer = document.createElement("div");
@@ -591,7 +1067,29 @@
 
     const layer = document.createElement("div");
     layer.className = "viz2d-pins-layer" + (showGrid ? " show-grid" : "");
+    if (cachedScale) {
+      layer.style.setProperty("--pin-scale", cachedScale);
+    }
     box.appendChild(layer);
+
+    const REF_IMAGE_WIDTH = 920;
+    const MIN_PIN_SCALE = studioSize ? 0.55 : 0.36;
+    const updatePinScale = () => {
+      const rect = box.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = rect.width / REF_IMAGE_WIDTH;
+      const clamped = Math.max(MIN_PIN_SCALE, Math.min(1, Math.round(ratio * 1000) / 1000));
+      const nextScale = String(clamped);
+      layer.style.setProperty("--pin-scale", nextScale);
+      container._viz2dLastScale = nextScale;
+    };
+    img.addEventListener("load", updatePinScale);
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(updatePinScale);
+      ro.observe(box);
+      container._viz2dResizeObserver = ro;
+    }
+    requestAnimationFrame(updatePinScale);
 
     if (mode === "edit" && typeof opts.onCanvasClick === "function") {
       layer.addEventListener("click", (e) => {
@@ -671,10 +1169,11 @@
 
         if (mode === "live" && item.forceVar) {
           pin.classList.add("interactive-switch");
-          pin.title = `Node #${item.nodeIndex} · reading: ${item.readingVar || "—"} · force: ${item.forceVar} (click to toggle)`;
+          const releaseOnOff = sw.isForced && sw.isOn;
+          pin.title = `Node #${item.nodeIndex} · reading: ${item.readingVar || "—"} · force: ${item.forceVar} (${releaseOnOff ? "click to release force" : "click to toggle"})`;
           pin.addEventListener("click", (e) => {
             if (e.target.closest(".viz2d-pin-release-btn")) return;
-            const nextVal = sw.isOn ? sw.offVal : sw.onVal;
+            const nextVal = (sw.isForced && sw.isOn) ? "null" : (sw.isOn ? sw.offVal : sw.onVal);
             if (typeof opts.onToggleSwitch === "function") {
               opts.onToggleSwitch(item, nextVal);
             } else if (liveStore) {
@@ -719,31 +1218,168 @@
         pin.title = node
           ? `Node #${node.index} "${node.name}" [${node.type}] · topic: ${node.topic}${rawDesc ? " · " + rawDesc : ""}`
           : `Node #${item.nodeIndex}${rawDesc ? " · " + rawDesc : ""}`;
-      } else if (item.kind === "element" && liveStore && liveStore.getListMetaForItem(item)) {
-        const listOpts = liveStore.getListMetaForItem(item);
-        const rState = liveStore.getVarState(item.nodeIndex, item.readingVar);
-        const fState = item.forceVar ? liveStore.getVarState(item.nodeIndex, item.forceVar) : { value: "" };
+      } else if (item.kind === "group") {
+        appendGroupControls(pin, item, { container, liveStore, mode, opts, asPin: true });
+      } else if (item.kind === "array") {
+        pin.classList.add("array-pin");
+        const arrMembers = Array.isArray(item.members) ? item.members : [];
+        const badge = document.createElement("span");
+        badge.className = "viz2d-pin-count-pill";
+        badge.textContent = `${arrMembers.length} item${arrMembers.length === 1 ? "" : "s"}`;
+        pin.appendChild(badge);
+        pin.title = `${item.label || "Element Array"} (${arrMembers.length} items) · click to expand`;
+
+        const isOpen = mode === "live" && container._viz2dOpenArrays.has(item.id);
+        if (isOpen) {
+          pin.classList.add("array-open");
+          const pop = document.createElement("div");
+          pop.className = "viz2d-array-popover";
+          pop.addEventListener("click", (e) => e.stopPropagation());
+
+          const popHead = document.createElement("div");
+          popHead.className = "viz2d-array-pop-head";
+          const popTitle = document.createElement("span");
+          popTitle.textContent = `${displayIcon ? displayIcon + " " : ""}${rawLabel || "Element Array"}`;
+          const popClose = document.createElement("button");
+          popClose.type = "button";
+          popClose.className = "viz2d-array-pop-close";
+          popClose.textContent = "✕";
+          popClose.addEventListener("click", (e) => {
+            e.stopPropagation();
+            container._viz2dOpenArrays.delete(item.id);
+            render2dCanvas(opts);
+          });
+          popHead.append(popTitle, popClose);
+          pop.appendChild(popHead);
+
+          const rowsHost = document.createElement("div");
+          rowsHost.className = "viz2d-array-rows";
+          if (arrMembers.length === 0) {
+            const emptyRow = document.createElement("div");
+            emptyRow.style.cssText = "font-size:11px;color:var(--text-muted);padding:4px 2px;";
+            emptyRow.textContent = "Empty array — add items or groups in 2D Studio.";
+            rowsHost.appendChild(emptyRow);
+          } else {
+            for (const sub of arrMembers) {
+              const r = document.createElement("div");
+              r.className = "viz2d-array-row";
+              const rDef = KIND_DEFAULTS[sub.kind] || KIND_DEFAULTS.sensor;
+              const rLbl = document.createElement("span");
+              rLbl.className = "viz2d-array-row-label";
+              const rIco = document.createElement("span");
+              rIco.textContent = sub.icon || rDef.icon;
+              const rTxt = document.createElement("span");
+              rTxt.textContent = sub.label || sub.kind || "Item";
+              rLbl.append(rIco, rTxt);
+
+              const rCtrl = document.createElement("div");
+              rCtrl.className = "viz2d-array-row-ctrl";
+              appendArrayRowControl(rCtrl, sub, { container, liveStore, mode, opts });
+              r.append(rLbl, rCtrl);
+              rowsHost.appendChild(r);
+            }
+          }
+          pop.appendChild(rowsHost);
+          pin.appendChild(pop);
+        }
+
+        if (mode === "live") {
+          pin.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (container._viz2dOpenArrays.has(item.id)) {
+              container._viz2dOpenArrays.delete(item.id);
+            } else {
+              container._viz2dOpenArrays.add(item.id);
+            }
+            render2dCanvas(opts);
+          });
+        }
+      } else if (item.kind === "list" || (item.kind === "element" && liveStore && liveStore.getListMetaForItem(item))) {
+        const listOpts = (liveStore && liveStore.getListMetaForItem(item)) || [];
+        const rState = liveStore ? liveStore.getVarState(item.nodeIndex, item.readingVar) : { value: "", isLive: false };
+        const fState = (liveStore && item.forceVar) ? liveStore.getVarState(item.nodeIndex, item.forceVar) : { value: "", isLive: false };
         const fTrim = String(fState.value ?? "").trim();
         const isForced = Boolean(item.forceVar) && fTrim !== "" && fTrim.toLowerCase() !== "null";
-        const curVal = isForced ? fTrim : String(rState.value ?? "");
+        const curVal = isForced ? fTrim : String(rState.value ?? "").trim();
         const matchedOpt = listOpts.find((o) => String(o.value) === curVal);
         if (rState.isLive || fState.isLive) pin.classList.add("is-live");
 
-        if (mode === "live" && item.forceVar) {
-          const sel = document.createElement("select");
-          sel.className = "viz2d-pin-select";
-          for (const opt of listOpts) {
-            const oEl = document.createElement("option");
-            oEl.value = opt.value;
-            oEl.textContent = opt.label;
-            if (String(opt.value) === curVal) oEl.selected = true;
-            sel.appendChild(oEl);
-          }
-          sel.addEventListener("change", () => {
-            liveStore.writeVar(item.nodeIndex, item.forceVar, sel.value);
+        if (mode === "live" && item.forceVar && listOpts.length > 0) {
+          const isNumericRange = listOpts.length > 10 && listOpts.every((o) => {
+            const lbl = String(o.label ?? "").trim();
+            return lbl !== "" && /^-?[0-9]+(\.[0-9]+)?$/.test(lbl) && /^-?[0-9]+(\.[0-9]+)?$/.test(String(o.value ?? "").trim());
           });
-          pin.appendChild(sel);
+          if (isNumericRange) {
+            const parsedCur = parseInt(curVal, 10);
+            const safeIdx = (!isNaN(parsedCur) && parsedCur >= 0 && parsedCur < listOpts.length) ? parsedCur : 0;
+
+            const slider = document.createElement("input");
+            slider.type = "range";
+            slider.className = "viz2d-pin-slider";
+            slider.min = "0";
+            slider.max = String(listOpts.length - 1);
+            slider.step = "1";
+            slider.value = String(safeIdx);
+
+            const valSpan = document.createElement("span");
+            valSpan.className = "viz2d-pin-val";
+            valSpan.textContent = matchedOpt ? matchedOpt.label : (listOpts[safeIdx]?.label ?? "0");
+
+            slider.addEventListener("pointerdown", (e) => {
+              e.stopPropagation();
+              if (container.dataset) container.dataset.viz2dSliding = "1";
+            });
+            slider.addEventListener("input", (e) => {
+              e.stopPropagation();
+              if (container.dataset) container.dataset.viz2dSliding = "1";
+              const idx = Math.max(0, Math.min(listOpts.length - 1, parseInt(slider.value, 10) || 0));
+              valSpan.textContent = listOpts[idx]?.label ?? String(idx);
+            });
+            const commitSlider = () => {
+              if (container.dataset) container.dataset.viz2dSliding = "";
+              const idx = Math.max(0, Math.min(listOpts.length - 1, parseInt(slider.value, 10) || 0));
+              liveStore.writeVar(item.nodeIndex, item.forceVar, String(idx));
+            };
+            slider.addEventListener("change", commitSlider);
+            slider.addEventListener("pointerup", () => {
+              if (container.dataset) container.dataset.viz2dSliding = "";
+            });
+            slider.addEventListener("blur", () => {
+              if (container.dataset) container.dataset.viz2dSliding = "";
+            });
+
+            pin.appendChild(slider);
+            pin.appendChild(valSpan);
+          } else {
+            const sel = document.createElement("select");
+            sel.className = "viz2d-pin-select";
+            if (!matchedOpt) {
+              const emptyOpt = document.createElement("option");
+              emptyOpt.value = "";
+              emptyOpt.textContent = curVal || "— Select —";
+              emptyOpt.selected = true;
+              sel.appendChild(emptyOpt);
+            }
+            for (const opt of listOpts) {
+              const oEl = document.createElement("option");
+              oEl.value = opt.value;
+              oEl.textContent = opt.label;
+              if (String(opt.value) === curVal) oEl.selected = true;
+              sel.appendChild(oEl);
+            }
+            sel.addEventListener("change", () => {
+              if (sel.value !== "") {
+                liveStore.writeVar(item.nodeIndex, item.forceVar, sel.value);
+              }
+            });
+            pin.appendChild(sel);
+          }
           if (isForced) {
+            const fTag = document.createElement("span");
+            fTag.className = "viz2d-pin-force-tag";
+            fTag.textContent = "FORCED";
+            pin.appendChild(fTag);
+
             const relBtn = document.createElement("button");
             relBtn.type = "button";
             relBtn.className = "viz2d-pin-release-btn";
@@ -761,8 +1397,10 @@
           valSpan.textContent = matchedOpt ? matchedOpt.label : (curVal || "—");
           pin.appendChild(valSpan);
         }
+        pin.title = `Node #${item.nodeIndex} · control: ${item.readingVar || "—"}${item.forceVar ? " · force: " + item.forceVar : ""}`;
       } else {
-        // sensor, variable, or trigger element
+        // sensor, signal, variable, or trigger
+        const isTrigger = item.kind === "trigger" || (item.kind === "element" && item.elementType === "trigger");
         const rState = liveStore ? liveStore.getVarState(item.nodeIndex, item.readingVar) : { value: "", isLive: false };
         const fState = (liveStore && item.forceVar) ? liveStore.getVarState(item.nodeIndex, item.forceVar) : { value: "", isLive: false };
         const fTrim = String(fState.value ?? "").trim();
@@ -777,18 +1415,46 @@
         valSpan.textContent = displayRaw !== "" ? `${displayRaw}${unitSuffix}` : "—";
         pin.appendChild(valSpan);
 
-        if (mode === "live" && (item.forceVar || item.writable)) {
-          const targetVar = item.forceVar || item.readingVar;
-          if (item.kind === "element" && item.elementType === "trigger") {
-            const trigBtn = document.createElement("button");
-            trigBtn.type = "button";
-            trigBtn.className = "viz2d-pin-write-btn";
-            trigBtn.textContent = "Trigger";
-            trigBtn.addEventListener("click", (e) => {
+        if (isForced) {
+          const fTag = document.createElement("span");
+          fTag.className = "viz2d-pin-force-tag";
+          fTag.textContent = "FORCED";
+          pin.appendChild(fTag);
+        }
+
+        if (mode === "live" && (isTrigger ? item.forceVar : (item.forceVar || item.writable))) {
+          const targetVar = isTrigger ? item.forceVar : (item.forceVar || item.readingVar);
+          if (isTrigger && item.forceVar) {
+            const setBtn = document.createElement("button");
+            setBtn.type = "button";
+            setBtn.className = "viz2d-pin-write-btn";
+            setBtn.textContent = "Set";
+            const triggerPrompt = (e) => {
               e.stopPropagation();
-              if (liveStore) liveStore.writeVar(item.nodeIndex, targetVar, "1");
-            });
-            pin.appendChild(trigBtn);
+              if (typeof opts.onWriteVar === "function") {
+                opts.onWriteVar(item, item.forceVar, displayRaw);
+              } else if (liveStore) {
+                const next = prompt(`Enter textual value for ${item.label || item.forceVar} (${item.forceVar} on Node #${item.nodeIndex}):`, displayRaw);
+                if (next !== null && next.trim() !== "") {
+                  liveStore.writeVar(item.nodeIndex, item.forceVar, next.trim());
+                }
+              }
+            };
+            setBtn.addEventListener("click", triggerPrompt);
+            pin.appendChild(setBtn);
+
+            if (isForced) {
+              const relBtn = document.createElement("button");
+              relBtn.type = "button";
+              relBtn.className = "viz2d-pin-release-btn";
+              relBtn.title = `Release force (${item.forceVar} = null) — revert to ${item.readingVar || "control"}`;
+              relBtn.textContent = "↺";
+              relBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                if (liveStore) liveStore.writeVar(item.nodeIndex, item.forceVar, "null");
+              });
+              pin.appendChild(relBtn);
+            }
           } else if (item.writable && targetVar) {
             const setBtn = document.createElement("button");
             setBtn.type = "button";

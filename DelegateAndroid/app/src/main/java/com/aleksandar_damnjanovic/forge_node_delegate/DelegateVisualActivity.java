@@ -11,16 +11,19 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -55,10 +58,10 @@ public class DelegateVisualActivity extends AppCompatActivity {
     private final AtomicBoolean reauthInProgress = new AtomicBoolean(false);
     private volatile boolean activityDestroyed = false;
 
-    private LinearLayout headerBar;
-    private ImageView headerIcon;
-    private TextView txtTitle;
-    private TextView txtStatusPill;
+    private FrameLayout rootLayout;
+    private LinearLayout floatingMenuBtn;
+    private View floatingStatusDot;
+    private TextView txtSetToastPill;
     private FrameLayout stageContainer;
     private FrameLayout imageBox;
     private ImageView bgImageView;
@@ -67,12 +70,12 @@ public class DelegateVisualActivity extends AppCompatActivity {
     private TextView txtPlaceholder;
     private ProgressBar loadingSpinner;
 
-    private LinearLayout pagesBar;
-    private Button btnPrevPage;
-    private HorizontalScrollView pagesScroll;
-    private LinearLayout pagesPillRow;
-    private Button btnNextPage;
-    private TextView txtPageCounter;
+    private String visualTitle = "";
+    private String statusSummaryText = "● Connecting...";
+    private String statusColorHex = DelegateTheme.WARNING;
+    private boolean keepScreenFull = true;
+    private final Runnable hideFloatingBtnRunnable = this::hideFloatingMenuButton;
+    private final Runnable hideSetToastRunnable = this::hideSetToastPill;
 
     private JSONObject currentVisualObj;
     private final List<JSONObject> pagesList = new ArrayList<>();
@@ -81,6 +84,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
     private final ConcurrentHashMap<String, JSONObject> topicActivity = new ConcurrentHashMap<>();
     private final Map<String, Bitmap> bitmapCache = new ConcurrentHashMap<>();
     private final Map<String, Boolean> fetchingImages = new ConcurrentHashMap<>();
+    private final List<Runnable> activeDialogRefreshes = new ArrayList<>();
 
     private int activePageIndex = 0;
     private Bitmap activeBitmap = null;
@@ -91,6 +95,11 @@ public class DelegateVisualActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         session = new DelegateSession(this);
         DelegateTheme.applyLightSystemBars(this);
+        if (getWindow() != null) {
+            getWindow().setStatusBarColor(Color.parseColor("#E6ECF7"));
+            getWindow().setNavigationBarColor(Color.parseColor("#E6ECF7"));
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        }
 
         String profileId = getIntent().getStringExtra(EXTRA_PROFILE_ID);
         profile = session.getProfileById(profileId);
@@ -99,6 +108,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
             finish();
             return;
         }
+        visualTitle = profile.getDisplayTitle();
 
         buildUi();
         parseAndApplyVisualJson(profile.visualJson, true);
@@ -108,7 +118,6 @@ public class DelegateVisualActivity extends AppCompatActivity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        updateHeaderDensity();
         stageContainer.post(this::layoutImageBoxToStage);
     }
 
@@ -135,77 +144,18 @@ public class DelegateVisualActivity extends AppCompatActivity {
     }
 
     private void buildUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor(DelegateTheme.BG_APP));
-        root.setLayoutParams(new ViewGroup.LayoutParams(
+        rootLayout = new FrameLayout(this);
+        rootLayout.setBackgroundColor(Color.parseColor("#E6ECF7"));
+        rootLayout.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Header
-        headerBar = new LinearLayout(this);
-        headerBar.setOrientation(LinearLayout.HORIZONTAL);
-        headerBar.setGravity(Gravity.CENTER_VERTICAL);
-        headerBar.setBackgroundColor(Color.parseColor(DelegateTheme.BG_PANEL));
-        headerBar.setElevation(dp(3));
-
-        ImageView btnBack = DelegateTheme.makePapirusIconButton(
-                this, R.drawable.ic_papirus_back, "Back",
-                DelegateTheme.BG_HOVER, DelegateTheme.BORDER, 38, 38, 7);
-        LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(dp(38), dp(38));
-        backLp.rightMargin = dp(10);
-        btnBack.setLayoutParams(backLp);
-        btnBack.setOnClickListener(v -> finish());
-        headerBar.addView(btnBack);
-
-        headerIcon = DelegateIcons.createBadgeView(this, profile.iconKey, 36);
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        iconLp.rightMargin = dp(10);
-        headerIcon.setLayoutParams(iconLp);
-        headerBar.addView(headerIcon);
-
-        LinearLayout titleCol = new LinearLayout(this);
-        titleCol.setOrientation(LinearLayout.VERTICAL);
-        titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        txtTitle = new TextView(this);
-        txtTitle.setText(profile.getDisplayTitle());
-        txtTitle.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
-        txtTitle.setTextSize(15.5f);
-        txtTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        txtTitle.setSingleLine(true);
-        titleCol.addView(txtTitle);
-
-        txtStatusPill = new TextView(this);
-        txtStatusPill.setText("● Connecting...");
-        txtStatusPill.setTextColor(Color.parseColor(DelegateTheme.WARNING));
-        txtStatusPill.setTextSize(11.5f);
-        txtStatusPill.setTypeface(Typeface.DEFAULT_BOLD);
-        titleCol.addView(txtStatusPill);
-
-        headerBar.addView(titleCol);
-
-        ImageView btnRefresh = DelegateTheme.makePapirusIconButton(
-                this, R.drawable.ic_papirus_refresh, "Refresh",
-                DelegateTheme.BG_HOVER, DelegateTheme.BORDER, 38, 38, 7);
-        LinearLayout.LayoutParams refLp = new LinearLayout.LayoutParams(dp(38), dp(38));
-        refLp.leftMargin = dp(8);
-        btnRefresh.setLayoutParams(refLp);
-        btnRefresh.setOnClickListener(v -> {
-            refreshConfigAndPoll();
-            Toast.makeText(this, "Refreshing live values...", Toast.LENGTH_SHORT).show();
-        });
-        headerBar.addView(btnRefresh);
-
-        root.addView(headerBar);
-        updateHeaderDensity();
-
-        // Main stage container - fills remaining space across both portrait and widescreen
-        stageContainer = new FrameLayout(this);
+        // Full-screen stage container - fills entire screen across portrait and landscape while preserving image aspect ratio
+        stageContainer = new StageFrameLayout(this);
         stageContainer.setBackgroundColor(Color.parseColor("#E6ECF7"));
         stageContainer.setClipChildren(false);
         stageContainer.setClipToPadding(false);
-        stageContainer.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        stageContainer.setLayoutParams(new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         stageContainer.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
                 stageContainer.post(this::layoutImageBoxToStage);
@@ -257,71 +207,366 @@ public class DelegateVisualActivity extends AppCompatActivity {
         placeholderOverlay.addView(txtPlaceholder);
 
         stageContainer.addView(placeholderOverlay);
-        root.addView(stageContainer);
+        rootLayout.addView(stageContainer);
 
-        // Bottom set switcher bar (visible when pages.size() > 1)
-        pagesBar = new LinearLayout(this);
-        pagesBar.setOrientation(LinearLayout.HORIZONTAL);
-        pagesBar.setGravity(Gravity.CENTER_VERTICAL);
-        pagesBar.setBackgroundColor(Color.parseColor(DelegateTheme.BG_PANEL));
-        pagesBar.setElevation(dp(4));
-        pagesBar.setPadding(dp(10), dp(6), dp(10), dp(6));
-        pagesBar.setVisibility(View.GONE);
-        pagesBar.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        // Floating Menu button (hidden by default; appears when user taps on screen)
+        floatingMenuBtn = new LinearLayout(this);
+        floatingMenuBtn.setOrientation(LinearLayout.HORIZONTAL);
+        floatingMenuBtn.setGravity(Gravity.CENTER_VERTICAL);
+        floatingMenuBtn.setPadding(dp(14), dp(9), dp(14), dp(9));
+        floatingMenuBtn.setElevation(dp(8));
+        floatingMenuBtn.setVisibility(View.GONE);
+        GradientDrawable floatBg = new GradientDrawable();
+        floatBg.setColor(Color.parseColor("#E0151B26"));
+        floatBg.setCornerRadius(dp(999));
+        floatBg.setStroke(dp(1), Color.parseColor("#475569"));
+        floatingMenuBtn.setBackground(floatBg);
 
-        btnPrevPage = makePagerNavButton("‹");
-        btnPrevPage.setOnClickListener(v -> switchToPage(activePageIndex - 1));
-        pagesBar.addView(btnPrevPage);
+        floatingStatusDot = new View(this);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(Color.parseColor(statusColorHex));
+        floatingStatusDot.setBackground(dotBg);
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(8), dp(8));
+        dotLp.rightMargin = dp(8);
+        floatingStatusDot.setLayoutParams(dotLp);
+        floatingMenuBtn.addView(floatingStatusDot);
 
-        pagesScroll = new HorizontalScrollView(this);
-        pagesScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        scrollLp.leftMargin = dp(6);
-        scrollLp.rightMargin = dp(6);
-        pagesScroll.setLayoutParams(scrollLp);
+        TextView tvMenuLbl = new TextView(this);
+        tvMenuLbl.setText("☰  Menu");
+        tvMenuLbl.setTextColor(Color.parseColor("#FFFFFF"));
+        tvMenuLbl.setTextSize(13.5f);
+        tvMenuLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        floatingMenuBtn.addView(tvMenuLbl);
 
-        pagesPillRow = new LinearLayout(this);
-        pagesPillRow.setOrientation(LinearLayout.HORIZONTAL);
-        pagesPillRow.setGravity(Gravity.CENTER_VERTICAL);
-        pagesScroll.addView(pagesPillRow);
-        pagesBar.addView(pagesScroll);
+        FrameLayout.LayoutParams fbLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END);
+        fbLp.setMargins(dp(14), dp(14), dp(14), dp(14));
+        floatingMenuBtn.setLayoutParams(fbLp);
+        floatingMenuBtn.setOnClickListener(v -> {
+            floatingMenuBtn.removeCallbacks(hideFloatingBtnRunnable);
+            openFloatingMenuDialog();
+        });
+        rootLayout.addView(floatingMenuBtn);
 
-        btnNextPage = makePagerNavButton("›");
-        btnNextPage.setOnClickListener(v -> switchToPage(activePageIndex + 1));
-        pagesBar.addView(btnNextPage);
+        // Transient swipe indicator pill (shown briefly on set swipe, takes zero permanent space)
+        txtSetToastPill = new TextView(this);
+        txtSetToastPill.setTextColor(Color.parseColor("#FFFFFF"));
+        txtSetToastPill.setTextSize(12.5f);
+        txtSetToastPill.setTypeface(Typeface.DEFAULT_BOLD);
+        txtSetToastPill.setPadding(dp(14), dp(7), dp(14), dp(7));
+        txtSetToastPill.setElevation(dp(6));
+        txtSetToastPill.setVisibility(View.GONE);
+        GradientDrawable stBg = new GradientDrawable();
+        stBg.setColor(Color.parseColor("#CC151B26"));
+        stBg.setCornerRadius(dp(999));
+        stBg.setStroke(dp(1), Color.parseColor("#475569"));
+        txtSetToastPill.setBackground(stBg);
+        FrameLayout.LayoutParams stLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        stLp.bottomMargin = dp(18);
+        txtSetToastPill.setLayoutParams(stLp);
+        rootLayout.addView(txtSetToastPill);
 
-        txtPageCounter = new TextView(this);
-        txtPageCounter.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
-        txtPageCounter.setTextSize(12f);
-        txtPageCounter.setTypeface(Typeface.DEFAULT_BOLD);
-        txtPageCounter.setPadding(dp(8), 0, dp(2), 0);
-        pagesBar.addView(txtPageCounter);
-
-        root.addView(pagesBar);
-        setContentView(root);
+        setContentView(rootLayout);
     }
 
-    private void updateHeaderDensity() {
-        boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-        headerBar.setPadding(dp(12), dp(landscape ? 6 : 10), dp(12), dp(landscape ? 6 : 10));
+    private class StageFrameLayout extends FrameLayout {
+        private final int touchSlop;
+        private float downX;
+        private float downY;
+        private boolean interceptingSwipe;
+
+        StageFrameLayout(android.content.Context ctx) {
+            super(ctx);
+            touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downX = ev.getX();
+                downY = ev.getY();
+                interceptingSwipe = false;
+                return false;
+            }
+            if (action == MotionEvent.ACTION_MOVE) {
+                float dx = ev.getX() - downX;
+                float dy = ev.getY() - downY;
+                if (pagesList.size() > 1
+                        && Math.abs(dx) > touchSlop * 1.35f
+                        && Math.abs(dx) > Math.abs(dy) * 1.25f) {
+                    interceptingSwipe = true;
+                    return true;
+                }
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                interceptingSwipe = false;
+            }
+            return false;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downX = ev.getX();
+                downY = ev.getY();
+                return true;
+            }
+            if (action == MotionEvent.ACTION_MOVE) {
+                if (pagesList.size() > 1 && imageBox != null && imageBox.getVisibility() == View.VISIBLE) {
+                    float dx = ev.getX() - downX;
+                    float dy = ev.getY() - downY;
+                    if (interceptingSwipe || (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy))) {
+                        interceptingSwipe = true;
+                        imageBox.setTranslationX(dx * 0.25f);
+                    }
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_UP) {
+                float dx = ev.getX() - downX;
+                float dy = ev.getY() - downY;
+                float swipeThreshold = Math.max(dp(48), Math.max(1, getWidth()) * 0.14f);
+                if (pagesList.size() > 1
+                        && Math.abs(dx) > swipeThreshold
+                        && Math.abs(dx) > Math.abs(dy)) {
+                    if (dx < 0) {
+                        // Swipe right-to-left -> next set
+                        switchToPageWithAnim(activePageIndex + 1, 1);
+                    } else {
+                        // Swipe left-to-right -> previous set
+                        switchToPageWithAnim(activePageIndex - 1, -1);
+                    }
+                } else {
+                    if (imageBox != null) {
+                        imageBox.animate().translationX(0f).setDuration(140).start();
+                    }
+                    if (!interceptingSwipe
+                            && Math.abs(dx) <= touchSlop * 1.5f
+                            && Math.abs(dy) <= touchSlop * 1.5f) {
+                        toggleFloatingMenuButton();
+                    }
+                }
+                interceptingSwipe = false;
+                return true;
+            }
+            if (action == MotionEvent.ACTION_CANCEL) {
+                if (imageBox != null) {
+                    imageBox.animate().translationX(0f).setDuration(140).start();
+                }
+                interceptingSwipe = false;
+                return true;
+            }
+            return super.onTouchEvent(ev);
+        }
     }
 
-    private Button makePagerNavButton(String label) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setTextSize(17f);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
-        b.setAllCaps(false);
-        b.setPadding(0, 0, 0, 0);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor(DelegateTheme.BG_HOVER));
-        bg.setCornerRadius(dp(8));
-        bg.setStroke(dp(1), Color.parseColor(DelegateTheme.BORDER));
-        b.setBackground(bg);
-        b.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(32)));
-        return b;
+    private void toggleFloatingMenuButton() {
+        if (floatingMenuBtn == null) return;
+        floatingMenuBtn.removeCallbacks(hideFloatingBtnRunnable);
+        if (floatingMenuBtn.getVisibility() == View.VISIBLE) {
+            hideFloatingMenuButton();
+        } else {
+            showFloatingMenuButtonTemporarily();
+        }
+    }
+
+    private void showFloatingMenuButtonTemporarily() {
+        if (floatingMenuBtn == null || activityDestroyed) return;
+        floatingMenuBtn.removeCallbacks(hideFloatingBtnRunnable);
+        if (floatingMenuBtn.getVisibility() != View.VISIBLE) {
+            floatingMenuBtn.setAlpha(0f);
+            floatingMenuBtn.setVisibility(View.VISIBLE);
+            floatingMenuBtn.animate().alpha(1f).setDuration(160).start();
+        }
+        floatingMenuBtn.postDelayed(hideFloatingBtnRunnable, 4500);
+    }
+
+    private void hideFloatingMenuButton() {
+        if (floatingMenuBtn == null || activityDestroyed) return;
+        floatingMenuBtn.removeCallbacks(hideFloatingBtnRunnable);
+        if (floatingMenuBtn.getVisibility() == View.VISIBLE) {
+            floatingMenuBtn.animate().alpha(0f).setDuration(160).withEndAction(() -> {
+                if (!activityDestroyed && floatingMenuBtn != null) {
+                    floatingMenuBtn.setVisibility(View.GONE);
+                }
+            }).start();
+        }
+    }
+
+    private void showSetIndicatorBriefly(String prefixNote) {
+        if (txtSetToastPill == null || pagesList.isEmpty() || activityDestroyed) return;
+        txtSetToastPill.removeCallbacks(hideSetToastRunnable);
+        JSONObject p = pagesList.get(activePageIndex);
+        String pageName = p.optString("name", "Set " + (activePageIndex + 1)).trim();
+        if (pageName.isEmpty()) pageName = "Set " + (activePageIndex + 1);
+        String text = (prefixNote != null && !prefixNote.isEmpty() ? prefixNote + " · " : "")
+                + (activePageIndex + 1) + " / " + pagesList.size() + " · " + pageName;
+        txtSetToastPill.setText(text);
+        txtSetToastPill.setAlpha(1f);
+        txtSetToastPill.setVisibility(View.VISIBLE);
+        txtSetToastPill.postDelayed(hideSetToastRunnable, 1800);
+    }
+
+    private void hideSetToastPill() {
+        if (txtSetToastPill == null || activityDestroyed) return;
+        txtSetToastPill.animate().alpha(0f).setDuration(220).withEndAction(() -> {
+            if (!activityDestroyed && txtSetToastPill != null) {
+                txtSetToastPill.setVisibility(View.GONE);
+            }
+        }).start();
+    }
+
+    private void openFloatingMenuDialog() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(18), dp(20), dp(10));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(visualTitle.isEmpty() ? profile.getDisplayTitle() : visualTitle);
+        tvTitle.setTextSize(19f);
+        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvTitle.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
+        body.addView(tvTitle);
+
+        TextView tvStatus = new TextView(this);
+        tvStatus.setText(statusSummaryText);
+        tvStatus.setTextSize(13f);
+        tvStatus.setTypeface(Typeface.DEFAULT_BOLD);
+        tvStatus.setTextColor(Color.parseColor(statusColorHex));
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        stLp.topMargin = dp(4);
+        tvStatus.setLayoutParams(stLp);
+        body.addView(tvStatus);
+
+        if (pagesList.size() > 1 && activePageIndex >= 0 && activePageIndex < pagesList.size()) {
+            String pName = pagesList.get(activePageIndex).optString("name", "Set " + (activePageIndex + 1)).trim();
+            if (pName.isEmpty()) pName = "Set " + (activePageIndex + 1);
+            TextView tvPage = new TextView(this);
+            tvPage.setText("Set " + (activePageIndex + 1) + " / " + pagesList.size() + ": " + pName + "  (swipe left/right)");
+            tvPage.setTextSize(12.5f);
+            tvPage.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
+            LinearLayout.LayoutParams pgLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            pgLp.topMargin = dp(4);
+            tvPage.setLayoutParams(pgLp);
+            body.addView(tvPage);
+        }
+
+        scroll.addView(body);
+        AlertDialog[] dlgHolder = new AlertDialog[1];
+
+        java.util.function.BiConsumer<String, Runnable> addMenuRow = (label, action) -> {
+            Button btn = new Button(this);
+            btn.setText(label);
+            btn.setAllCaps(false);
+            btn.setTextSize(14f);
+            btn.setTypeface(Typeface.DEFAULT_BOLD);
+            btn.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
+            btn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            btn.setPadding(dp(14), dp(10), dp(14), dp(10));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor(DelegateTheme.BG_APP));
+            bg.setCornerRadius(dp(10));
+            bg.setStroke(dp(1), Color.parseColor(DelegateTheme.BORDER));
+            btn.setBackground(bg);
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            bLp.topMargin = dp(10);
+            btn.setLayoutParams(bLp);
+            btn.setOnClickListener(v -> {
+                if (dlgHolder[0] != null) dlgHolder[0].dismiss();
+                action.run();
+            });
+            body.addView(btn);
+        };
+
+        addMenuRow.accept("🔄  Refresh Live Values", () -> {
+            refreshConfigAndPoll();
+            Toast.makeText(this, "Refreshing live values...", Toast.LENGTH_SHORT).show();
+        });
+
+        if (pagesList.size() > 1) {
+            addMenuRow.accept("📑  Switch Set (" + (activePageIndex + 1) + "/" + pagesList.size() + ")", this::openSetPickerDialog);
+        }
+
+        addMenuRow.accept("⚙️  Settings & Connection Info", this::openVisualSettingsDialog);
+        addMenuRow.accept("←  Back to Delegates", this::finish);
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setView(scroll)
+                .setNegativeButton("Close", null)
+                .create();
+        dlgHolder[0] = dlg;
+        dlg.setOnShowListener(d -> DelegateDialogs.applyDarkTheme(dlg, this));
+        dlg.setOnDismissListener(d -> showFloatingMenuButtonTemporarily());
+        dlg.show();
+    }
+
+    private void openSetPickerDialog() {
+        if (pagesList.isEmpty()) return;
+        String[] labels = new String[pagesList.size()];
+        for (int i = 0; i < pagesList.size(); i++) {
+            String n = pagesList.get(i).optString("name", "Set " + (i + 1)).trim();
+            if (n.isEmpty()) n = "Set " + (i + 1);
+            labels[i] = (i + 1) + ". " + n + (i == activePageIndex ? "  ✓" : "");
+        }
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Select Set")
+                .setItems(labels, (d, which) -> switchToPageWithAnim(which, Integer.compare(which, activePageIndex)))
+                .setNegativeButton("Cancel", null)
+                .create();
+        dlg.setOnShowListener(d -> DelegateDialogs.applyDarkTheme(dlg, this));
+        dlg.show();
+    }
+
+    private void openVisualSettingsDialog() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(16), dp(20), dp(10));
+
+        TextView tvInfo = new TextView(this);
+        String infoText = "Visual Set: " + (visualTitle.isEmpty() ? profile.getDisplayTitle() : visualTitle)
+                + "\nServer: " + (profile.serverUrl != null ? profile.serverUrl : "—")
+                + "\nUsername: " + (profile.username != null && !profile.username.isEmpty() ? profile.username : "—")
+                + "\nStatus: " + statusSummaryText
+                + "\nSets: " + Math.max(1, pagesList.size());
+        tvInfo.setText(infoText);
+        tvInfo.setTextSize(13.5f);
+        tvInfo.setLineSpacing(dp(4), 1f);
+        tvInfo.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
+        body.addView(tvInfo);
+        scroll.addView(body);
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Visual Settings & Info")
+                .setView(scroll)
+                .setPositiveButton(keepScreenFull ? "Show Status Bar" : "Hide Status Bar (Fullscreen)", (d, w) -> {
+                    keepScreenFull = !keepScreenFull;
+                    if (getWindow() != null) {
+                        if (keepScreenFull) {
+                            getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                        } else {
+                            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                        }
+                    }
+                    stageContainer.post(this::layoutImageBoxToStage);
+                })
+                .setNeutralButton("Reload Images", (d, w) -> {
+                    bitmapCache.clear();
+                    refreshConfigAndPoll();
+                })
+                .setNegativeButton("Close", null)
+                .create();
+        dlg.setOnShowListener(d -> DelegateDialogs.applyDarkTheme(dlg, this));
+        dlg.show();
     }
 
     private void startConnectionAndLoad() {
@@ -499,14 +744,13 @@ public class DelegateVisualActivity extends AppCompatActivity {
         pagesList.clear();
         nodeMetaByIndex.clear();
         if (jsonStr == null || jsonStr.trim().isEmpty()) {
-            updatePagesBarUi();
             return;
         }
         try {
             currentVisualObj = new JSONObject(jsonStr);
             String title = currentVisualObj.optString("name", "").trim();
             if (!title.isEmpty()) {
-                txtTitle.setText(title);
+                visualTitle = title;
             }
 
             JSONArray nodesArr = currentVisualObj.optJSONArray("nodesMeta");
@@ -550,73 +794,38 @@ public class DelegateVisualActivity extends AppCompatActivity {
             if (resetPageIndex || activePageIndex >= pagesList.size() || activePageIndex < 0) {
                 activePageIndex = 0;
             }
-            updatePagesBarUi();
+            if (resetPageIndex && pagesList.size() > 1) {
+                showSetIndicatorBriefly("Swipe ⇄");
+            }
             renderActivePage();
         } catch (Exception e) {
             txtPlaceholder.setText("Invalid visual data");
             loadingSpinner.setVisibility(View.GONE);
             placeholderOverlay.setVisibility(View.VISIBLE);
+            showFloatingMenuButtonTemporarily();
         }
     }
 
-    private void switchToPage(int idx) {
+    private void switchToPageWithAnim(int idx, int direction) {
         if (pagesList.isEmpty()) return;
         int clamped = Math.max(0, Math.min(pagesList.size() - 1, idx));
-        if (clamped == activePageIndex) return;
-        activePageIndex = clamped;
-        updatePagesBarUi();
-        renderActivePage();
-    }
-
-    private void updatePagesBarUi() {
-        if (pagesList.size() <= 1) {
-            pagesBar.setVisibility(View.GONE);
+        if (clamped == activePageIndex) {
+            if (imageBox != null) {
+                imageBox.animate().translationX(0f).setDuration(140).start();
+            }
+            if (pagesList.size() > 1 && direction != 0) {
+                showSetIndicatorBriefly(direction > 0 ? "Last set" : "First set");
+            }
             return;
         }
-        pagesBar.setVisibility(View.VISIBLE);
-        pagesPillRow.removeAllViews();
-
-        btnPrevPage.setEnabled(activePageIndex > 0);
-        btnPrevPage.setAlpha(activePageIndex > 0 ? 1f : 0.4f);
-        btnNextPage.setEnabled(activePageIndex < pagesList.size() - 1);
-        btnNextPage.setAlpha(activePageIndex < pagesList.size() - 1 ? 1f : 0.4f);
-        txtPageCounter.setText((activePageIndex + 1) + " / " + pagesList.size());
-
-        for (int i = 0; i < pagesList.size(); i++) {
-            final int pageIdx = i;
-            JSONObject page = pagesList.get(i);
-            String pageName = page.optString("name", "Set " + (i + 1)).trim();
-            if (pageName.isEmpty()) pageName = "Set " + (i + 1);
-
-            Button pill = new Button(this);
-            pill.setText(pageName);
-            pill.setAllCaps(false);
-            pill.setTextSize(12.5f);
-            boolean active = (i == activePageIndex);
-            pill.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            pill.setTextColor(Color.parseColor(active ? "#FFFFFF" : DelegateTheme.TEXT_MAIN));
-            pill.setPadding(dp(12), dp(4), dp(12), dp(4));
-
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor(active ? DelegateTheme.PRIMARY : DelegateTheme.BG_HOVER));
-            bg.setCornerRadius(dp(999));
-            bg.setStroke(dp(1), Color.parseColor(active ? DelegateTheme.PRIMARY : DelegateTheme.BORDER));
-            pill.setBackground(bg);
-
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(32));
-            if (i > 0) lp.leftMargin = dp(6);
-            pill.setLayoutParams(lp);
-            pill.setOnClickListener(v -> switchToPage(pageIdx));
-            pagesPillRow.addView(pill);
-
-            if (active) {
-                pill.post(() -> {
-                    int targetX = Math.max(0, pill.getLeft() - dp(32));
-                    pagesScroll.smoothScrollTo(targetX, 0);
-                });
-            }
+        activePageIndex = clamped;
+        if (imageBox != null && direction != 0) {
+            imageBox.setTranslationX(direction > 0 ? dp(48) : -dp(48));
+            imageBox.setAlpha(0.35f);
+            imageBox.animate().translationX(0f).alpha(1f).setDuration(180).start();
         }
+        renderActivePage();
+        showSetIndicatorBriefly(null);
     }
 
     private void renderActivePage() {
@@ -698,6 +907,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
             loadingSpinner.setVisibility(View.GONE);
             txtPlaceholder.setText(msg);
             placeholderOverlay.setVisibility(View.VISIBLE);
+            showFloatingMenuButtonTemporarily();
         });
     }
 
@@ -735,6 +945,11 @@ public class DelegateVisualActivity extends AppCompatActivity {
         if (fitW > 0 && fitH > 0) {
             renderPinsOverlayWithDimensions(fitW, fitH);
         }
+        if (!activeDialogRefreshes.isEmpty()) {
+            for (Runnable r : new ArrayList<>(activeDialogRefreshes)) {
+                r.run();
+            }
+        }
     }
 
     private void renderPinsOverlayWithDimensions(int fitW, int fitH) {
@@ -748,10 +963,15 @@ public class DelegateVisualActivity extends AppCompatActivity {
             return;
         }
 
+        float density = Math.max(1f, getResources().getDisplayMetrics().density);
+        float fitWDp = fitW / density;
+        float fitHDp = fitH / density;
+        float pinScale = Math.max(0.42f, Math.min(1.0f, Math.min(fitWDp / 380f, fitHDp / 460f)));
+
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.optJSONObject(i);
             if (item == null) continue;
-            View pinView = buildPinView(item);
+            View pinView = buildPinView(item, pinScale);
 
             double xPct = clampPercent(item.optDouble("x", 50.0));
             double yPct = clampPercent(item.optDouble("y", 50.0));
@@ -772,11 +992,9 @@ public class DelegateVisualActivity extends AppCompatActivity {
         }
     }
 
-    private View buildPinView(JSONObject item) {
+    private View buildPinView(JSONObject item, float pinScale) {
         String kind = item.optString("kind", "sensor").trim().toLowerCase(Locale.ROOT);
         int nodeIndex = item.optInt("nodeIndex", 0);
-        String label = item.optString("label", "").trim();
-        String description = item.optString("description", "").trim();
         String readingVar = normalizeVarKey(item.optString("readingVar", ""));
         String forceVar = normalizeVarKey(item.optString("forceVar", ""));
         String elementType = item.optString("elementType", "").trim().toLowerCase(Locale.ROOT);
@@ -788,22 +1006,22 @@ public class DelegateVisualActivity extends AppCompatActivity {
         String icon = item.optString("icon", "").trim();
         String colorHex = safeColorHex(item.optString("color", ""), defaultColorForKind(kind));
         String size = item.optString("size", "md").trim().toLowerCase(Locale.ROOT);
-        boolean writable = item.optBoolean("writable", false);
         boolean showNodeMeta = !item.has("showNodeMeta") || item.optBoolean("showNodeMeta", true);
 
         if (icon.isEmpty()) {
             icon = defaultIconForKind(kind);
         }
 
-        float textSize = "sm".equals(size) ? 10.5f : ("lg".equals(size) ? 13.5f : 11.5f);
-        int padH = dp("sm".equals(size) ? 6 : ("lg".equals(size) ? 10 : 8));
-        int padV = dp("sm".equals(size) ? 3 : ("lg".equals(size) ? 6 : 4));
+        float baseTextSp = "sm".equals(size) ? 10.5f : ("lg".equals(size) ? 13.5f : 11.5f);
+        float textSize = Math.max(6.2f, baseTextSp * pinScale);
+        int padH = Math.max(2, scaledDp("sm".equals(size) ? 6f : ("lg".equals(size) ? 10f : 8f), pinScale));
+        int padV = Math.max(1, scaledDp("sm".equals(size) ? 3f : ("lg".equals(size) ? 6f : 4f), pinScale));
 
         LinearLayout pin = new LinearLayout(this);
         pin.setOrientation(LinearLayout.VERTICAL);
         pin.setGravity(Gravity.CENTER_HORIZONTAL);
         pin.setPadding(padH, padV, padH, padV);
-        pin.setElevation(dp(4));
+        pin.setElevation(Math.max(1, scaledDp(4f, pinScale)));
 
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -812,8 +1030,8 @@ public class DelegateVisualActivity extends AppCompatActivity {
         if (!icon.isEmpty()) {
             TextView tvIcon = new TextView(this);
             tvIcon.setText(icon);
-            tvIcon.setTextSize(textSize + 1f);
-            tvIcon.setPadding(0, 0, dp(3), 0);
+            tvIcon.setTextSize(Math.max(6.8f, (baseTextSp + 1f) * pinScale));
+            tvIcon.setPadding(0, 0, Math.max(1, scaledDp(3f, pinScale)), 0);
             topRow.addView(tvIcon);
         }
 
@@ -834,16 +1052,18 @@ public class DelegateVisualActivity extends AppCompatActivity {
             TextView tvState = new TextView(this);
             tvState.setText((isOn ? "ON" : "OFF") + (isForced ? " ⚡" : ""));
             tvState.setTextColor(Color.parseColor("#FFFFFF"));
-            tvState.setTextSize(textSize - 1f);
+            tvState.setTextSize(Math.max(5.6f, (baseTextSp - 1f) * pinScale));
             tvState.setTypeface(Typeface.DEFAULT_BOLD);
-            tvState.setPadding(dp(6), dp(1), dp(6), dp(1));
+            int stPadH = Math.max(3, scaledDp(6f, pinScale));
+            int stPadV = Math.max(1, scaledDp(1f, pinScale));
+            tvState.setPadding(stPadH, stPadV, stPadH, stPadV);
             GradientDrawable badgeBg = new GradientDrawable();
             badgeBg.setColor(Color.parseColor(isOn ? DelegateTheme.SUCCESS : "#64748B"));
             badgeBg.setCornerRadius(dp(999));
             tvState.setBackground(badgeBg);
             topRow.addView(tvState);
 
-            final String nextVal = isOn ? offVal : onVal;
+            final String nextVal = (isForced && isOn) ? "null" : (isOn ? offVal : onVal);
             pin.setOnClickListener(v -> openElementDetailDialog(item));
             if (!forceVar.isEmpty()) {
                 pin.setOnLongClickListener(v -> {
@@ -852,9 +1072,77 @@ public class DelegateVisualActivity extends AppCompatActivity {
                     return true;
                 });
             }
+        } else if ("group".equals(kind)) {
+            List<JSONObject> members = collectLeafMembers(item);
+            String memberKind = resolveGroupMemberKind(item, members);
+            if ("switch".equals(memberKind) && !members.isEmpty()) {
+                int onCount = 0;
+                boolean anyForced = false;
+                for (JSONObject m : members) {
+                    if (isMemberSwitchOn(m)) onCount++;
+                    if (isMemberForced(m)) anyForced = true;
+                }
+                boolean allOn = onCount == members.size();
+                boolean anyOn = onCount > 0;
+                strokeColor = allOn ? DelegateTheme.SUCCESS : (anyOn ? DelegateTheme.WARNING : colorHex);
+                bgColor = allOn ? "#F0DCFCE7" : "#F0FFFFFF";
+
+                TextView tvState = new TextView(this);
+                tvState.setText((allOn ? "ON" : (anyOn ? ("MIX " + onCount + "/" + members.size()) : "OFF"))
+                        + (anyForced ? " ⚡" : ""));
+                tvState.setTextColor(Color.parseColor("#FFFFFF"));
+                tvState.setTextSize(Math.max(5.6f, (baseTextSp - 1f) * pinScale));
+                tvState.setTypeface(Typeface.DEFAULT_BOLD);
+                int stPadH = Math.max(3, scaledDp(6f, pinScale));
+                int stPadV = Math.max(1, scaledDp(1f, pinScale));
+                tvState.setPadding(stPadH, stPadV, stPadH, stPadV);
+                GradientDrawable badgeBg = new GradientDrawable();
+                badgeBg.setColor(Color.parseColor(allOn ? DelegateTheme.SUCCESS : (anyOn ? DelegateTheme.WARNING : "#64748B")));
+                badgeBg.setCornerRadius(dp(999));
+                tvState.setBackground(badgeBg);
+                topRow.addView(tvState);
+
+                pin.setOnClickListener(v -> openElementDetailDialog(item));
+                pin.setOnLongClickListener(v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    toggleGroupSwitches(members, null);
+                    return true;
+                });
+            } else {
+                String summary = formatGroupPinSummary(members, memberKind);
+                boolean anyForced = anyMemberForced(members);
+                TextView tvVal = new TextView(this);
+                tvVal.setText(summary + (anyForced ? " ⚡" : ""));
+                tvVal.setTextColor(Color.parseColor(anyForced ? DelegateTheme.WARNING : DelegateTheme.TEXT_MAIN));
+                tvVal.setTextSize(textSize);
+                tvVal.setTypeface(Typeface.DEFAULT_BOLD);
+                topRow.addView(tvVal);
+                pin.setOnClickListener(v -> openElementDetailDialog(item));
+            }
+        } else if ("array".equals(kind)) {
+            JSONArray rawMembers = item.optJSONArray("members");
+            int count = rawMembers != null ? rawMembers.length() : 0;
+            boolean anyForced = anyMemberForced(collectLeafMembers(item));
+            if (anyForced) strokeColor = DelegateTheme.WARNING;
+
+            TextView tvCount = new TextView(this);
+            tvCount.setText(count + "×" + (anyForced ? " ⚡" : ""));
+            tvCount.setTextColor(Color.parseColor("#FFFFFF"));
+            tvCount.setTextSize(Math.max(5.6f, (baseTextSp - 1f) * pinScale));
+            tvCount.setTypeface(Typeface.DEFAULT_BOLD);
+            int stPadH = Math.max(3, scaledDp(6f, pinScale));
+            int stPadV = Math.max(1, scaledDp(1f, pinScale));
+            tvCount.setPadding(stPadH, stPadV, stPadH, stPadV);
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setColor(Color.parseColor(anyForced ? DelegateTheme.WARNING : colorHex));
+            badgeBg.setCornerRadius(dp(999));
+            tvCount.setBackground(badgeBg);
+            topRow.addView(tvCount);
+            pin.setOnClickListener(v -> openElementDetailDialog(item));
         } else if ("node".equals(kind)) {
             JSONObject nodeMeta = nodeMetaByIndex.get(nodeIndex);
             String nodeTopic = nodeMeta != null ? nodeMeta.optString("topic", "") : "";
+            String nodeType = nodeMeta != null ? nodeMeta.optString("type", "").trim() : "";
             JSONObject act = nodeTopic.isEmpty() ? null : topicActivity.get(nodeTopic);
             boolean activeTopic = act != null && act.optInt("count", 0) > 0;
             if (activeTopic) {
@@ -862,7 +1150,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
             }
             if (showNodeMeta) {
                 TextView tvMeta = new TextView(this);
-                tvMeta.setText("#" + nodeIndex);
+                tvMeta.setText("#" + nodeIndex + (nodeType.isEmpty() ? "" : (" " + nodeType)));
                 tvMeta.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
                 tvMeta.setTextSize(textSize);
                 tvMeta.setTypeface(Typeface.DEFAULT_BOLD);
@@ -873,21 +1161,24 @@ public class DelegateVisualActivity extends AppCompatActivity {
             dotBg.setShape(GradientDrawable.OVAL);
             dotBg.setColor(Color.parseColor(activeTopic ? DelegateTheme.SUCCESS : colorHex));
             dot.setBackground(dotBg);
-            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(7), dp(7));
-            dLp.leftMargin = dp(4);
+            int dotPx = Math.max(3, scaledDp(7f, pinScale));
+            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dotPx, dotPx);
+            dLp.leftMargin = Math.max(2, scaledDp(4f, pinScale));
             dot.setLayoutParams(dLp);
             topRow.addView(dot);
 
             pin.setOnClickListener(v -> openElementDetailDialog(item));
-        } else if ("element".equals(kind)) {
+        } else if ("element".equals(kind) || "list".equals(kind) || "trigger".equals(kind)) {
             List<Map.Entry<String, String>> listOpts = findListOptions(nodeIndex, readingVar, forceVar);
+            boolean isTrigger = "trigger".equals(kind) || "trigger".equals(elementType);
+            boolean isList = "list".equals(kind) || (!listOpts.isEmpty());
             String rVal = readingVar.isEmpty() ? "" : liveValues.getOrDefault(nodeIndex + ":" + readingVar, "");
             String fVal = forceVar.isEmpty() ? "" : liveValues.getOrDefault(nodeIndex + ":" + forceVar, "");
             String fTrim = fVal.trim();
             boolean isForced = !forceVar.isEmpty() && !fTrim.isEmpty() && !"null".equalsIgnoreCase(fTrim);
             String activeVal = isForced ? fTrim : rVal.trim();
 
-            if (!listOpts.isEmpty()) {
+            if (isList && !listOpts.isEmpty()) {
                 String displayLabel = activeVal.isEmpty() ? "—" : activeVal;
                 for (Map.Entry<String, String> opt : listOpts) {
                     if (opt.getKey().equals(activeVal)) {
@@ -901,11 +1192,11 @@ public class DelegateVisualActivity extends AppCompatActivity {
                 tvVal.setTextSize(textSize);
                 tvVal.setTypeface(Typeface.DEFAULT_BOLD);
                 topRow.addView(tvVal);
-            } else if ("trigger".equals(elementType)) {
+            } else if (isTrigger) {
                 TextView tvVal = new TextView(this);
                 String unitSuffix = unit.isEmpty() ? "" : (" " + unit);
-                tvVal.setText(activeVal.isEmpty() ? "⚡" : (activeVal + unitSuffix));
-                tvVal.setTextColor(Color.parseColor(DelegateTheme.PRIMARY));
+                tvVal.setText((activeVal.isEmpty() ? "—" : (activeVal + unitSuffix)) + (isForced ? " ⚡" : ""));
+                tvVal.setTextColor(Color.parseColor(isForced ? DelegateTheme.WARNING : DelegateTheme.PRIMARY));
                 tvVal.setTextSize(textSize);
                 tvVal.setTypeface(Typeface.DEFAULT_BOLD);
                 topRow.addView(tvVal);
@@ -942,15 +1233,27 @@ public class DelegateVisualActivity extends AppCompatActivity {
 
         GradientDrawable cardBg = new GradientDrawable();
         cardBg.setColor(Color.parseColor(bgColor));
-        cardBg.setCornerRadius(dp(12));
-        cardBg.setStroke(dp(2), Color.parseColor(strokeColor));
+        cardBg.setCornerRadius(Math.max(4, scaledDp(12f, pinScale)));
+        cardBg.setStroke(Math.max(1, scaledDp(1.6f, pinScale)), Color.parseColor(strokeColor));
         pin.setBackground(cardBg);
 
         return pin;
     }
 
+    private int scaledDp(float baseDp, float scale) {
+        return Math.max(1, Math.round(baseDp * scale * getResources().getDisplayMetrics().density));
+    }
+
     private void openElementDetailDialog(JSONObject item) {
         String kind = item.optString("kind", "sensor").trim().toLowerCase(Locale.ROOT);
+        if ("group".equals(kind)) {
+            openGroupDetailDialog(item, null);
+            return;
+        }
+        if ("array".equals(kind)) {
+            openArrayDetailDialog(item);
+            return;
+        }
         int nodeIndex = item.optInt("nodeIndex", 0);
         String rawLabel = item.optString("label", "").trim();
         String description = item.optString("description", "").trim();
@@ -1103,11 +1406,11 @@ public class DelegateVisualActivity extends AppCompatActivity {
         } else {
             String unitSuffix = unit.isEmpty() ? "" : (" " + unit);
             String shown = activeVal.isEmpty() ? "—" : (activeVal + unitSuffix);
-            if ("element".equals(kind)) {
+            if ("element".equals(kind) || "list".equals(kind)) {
                 List<Map.Entry<String, String>> listOpts = findListOptions(nodeIndex, readingVar, forceVar);
                 for (Map.Entry<String, String> opt : listOpts) {
                     if (opt.getKey().equals(activeVal)) {
-                        shown = opt.getValue() + " (" + activeVal + ")";
+                        shown = opt.getValue() + " (#" + activeVal + ")";
                         break;
                     }
                 }
@@ -1117,6 +1420,78 @@ public class DelegateVisualActivity extends AppCompatActivity {
             tvBigVal.setTextColor(Color.parseColor(isForced ? DelegateTheme.WARNING : DelegateTheme.TEXT_MAIN));
         }
         valBox.addView(tvBigVal);
+
+        boolean listSliderEmbedded = false;
+        if ("element".equals(kind) || "list".equals(kind)) {
+            List<Map.Entry<String, String>> sliderOpts = findListOptions(nodeIndex, readingVar, forceVar);
+            if (!forceVar.isEmpty() && isNumericRangeList(sliderOpts)) {
+                listSliderEmbedded = true;
+                int curIdx = 0;
+                try {
+                    int parsed = Integer.parseInt(activeVal);
+                    if (parsed >= 0 && parsed < sliderOpts.size()) {
+                        curIdx = parsed;
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+
+                SeekBar seekBar = new SeekBar(this);
+                seekBar.setMax(Math.max(0, sliderOpts.size() - 1));
+                seekBar.setProgress(curIdx);
+                LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                sbLp.topMargin = dp(10);
+                seekBar.setLayoutParams(sbLp);
+                valBox.addView(seekBar);
+
+                LinearLayout boundsRow = new LinearLayout(this);
+                boundsRow.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                brLp.topMargin = dp(2);
+                boundsRow.setLayoutParams(brLp);
+
+                TextView tvMin = new TextView(this);
+                tvMin.setText(sliderOpts.get(0).getValue());
+                tvMin.setTextSize(11f);
+                tvMin.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
+                tvMin.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                boundsRow.addView(tvMin);
+
+                TextView tvMax = new TextView(this);
+                tvMax.setText(sliderOpts.get(sliderOpts.size() - 1).getValue());
+                tvMax.setTextSize(11f);
+                tvMax.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
+                tvMax.setGravity(Gravity.END);
+                tvMax.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                boundsRow.addView(tvMax);
+                valBox.addView(boundsRow);
+
+                seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                        if (fromUser && progress >= 0 && progress < sliderOpts.size()) {
+                            Map.Entry<String, String> opt = sliderOpts.get(progress);
+                            tvBigVal.setText(opt.getValue() + " (#" + opt.getKey() + ")");
+                            tvBigVal.setTextColor(Color.parseColor(DelegateTheme.WARNING));
+                        }
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(SeekBar sb) {
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(SeekBar sb) {
+                        int p = Math.max(0, Math.min(sliderOpts.size() - 1, sb.getProgress()));
+                        String idxStr = sliderOpts.get(p).getKey();
+                        sendForceWrite(nodeIndex, forceVar, idxStr);
+                        tvBigVal.setText(sliderOpts.get(p).getValue() + " (#" + idxStr + ")  (FORCED)");
+                        tvBigVal.setTextColor(Color.parseColor(DelegateTheme.WARNING));
+                    }
+                });
+            }
+        }
 
         StringBuilder techSb = new StringBuilder();
         if (!nodeTopic.isEmpty()) {
@@ -1150,17 +1525,25 @@ public class DelegateVisualActivity extends AppCompatActivity {
 
         if ("switch".equals(kind) && !forceVar.isEmpty()) {
             boolean isOn = activeVal.equals(onVal);
-            final String nextVal = isOn ? offVal : onVal;
-            builder.setPositiveButton(isOn ? "Turn OFF" : "Turn ON",
+            final String nextVal = (isForced && isOn) ? "null" : (isOn ? offVal : onVal);
+            String actionLabel = (isForced && isOn) ? "Turn OFF (Release)" : (isOn ? "Turn OFF" : "Turn ON");
+            builder.setPositiveButton(actionLabel,
                     (d, w) -> sendForceWrite(nodeIndex, forceVar, nextVal));
-            if (isForced) {
+            if (isForced && !isOn) {
                 builder.setNeutralButton("↺ Release Force",
                         (d, w) -> sendForceWrite(nodeIndex, forceVar, "null"));
             }
             builder.setNegativeButton("Close", null);
-        } else if ("element".equals(kind)) {
+        } else if ("element".equals(kind) || "list".equals(kind) || "trigger".equals(kind)) {
             List<Map.Entry<String, String>> listOpts = findListOptions(nodeIndex, readingVar, forceVar);
-            if (!listOpts.isEmpty() && !forceVar.isEmpty()) {
+            boolean isTrigger = "trigger".equals(kind) || "trigger".equals(elementType);
+            if (listSliderEmbedded) {
+                if (isForced) {
+                    builder.setNeutralButton("↺ Release Force",
+                            (d, w) -> sendForceWrite(nodeIndex, forceVar, "null"));
+                }
+                builder.setPositiveButton("Close", null);
+            } else if (!listOpts.isEmpty() && !forceVar.isEmpty()) {
                 builder.setPositiveButton("Select Option",
                         (d, w) -> openListPickerDialog(displayTitle, nodeIndex, forceVar, activeVal, isForced, listOpts));
                 if (isForced) {
@@ -1168,9 +1551,13 @@ public class DelegateVisualActivity extends AppCompatActivity {
                             (d, w) -> sendForceWrite(nodeIndex, forceVar, "null"));
                 }
                 builder.setNegativeButton("Close", null);
-            } else if ("trigger".equals(elementType) && !forceVar.isEmpty()) {
-                builder.setPositiveButton("⚡ Trigger",
-                        (d, w) -> sendForceWrite(nodeIndex, forceVar, "1"));
+            } else if (isTrigger && !forceVar.isEmpty()) {
+                builder.setPositiveButton("Set Force Text",
+                        (d, w) -> openForceValueDialog(displayTitle, nodeIndex, forceVar, activeVal, isForced));
+                if (isForced) {
+                    builder.setNeutralButton("↺ Release Force",
+                            (d, w) -> sendForceWrite(nodeIndex, forceVar, "null"));
+                }
                 builder.setNegativeButton("Close", null);
             } else if (!forceVar.isEmpty()) {
                 builder.setPositiveButton("Set Force Value",
@@ -1198,6 +1585,647 @@ public class DelegateVisualActivity extends AppCompatActivity {
         AlertDialog dlg = builder.create();
         dlg.setOnShowListener(d -> DelegateDialogs.applyDarkTheme(dlg, this));
         dlg.show();
+    }
+
+    private List<JSONObject> collectLeafMembers(JSONObject container) {
+        List<JSONObject> out = new ArrayList<>();
+        if (container == null) return out;
+        collectLeafMembersRecursive(container.optJSONArray("members"), 0, out);
+        return out;
+    }
+
+    private void collectLeafMembersRecursive(JSONArray arr, int depth, List<JSONObject> out) {
+        if (arr == null || depth > 4) return;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject obj = arr.optJSONObject(i);
+            if (obj == null) continue;
+            String k = obj.optString("kind", "sensor").trim().toLowerCase(Locale.ROOT);
+            if ("group".equals(k) || "array".equals(k)) {
+                collectLeafMembersRecursive(obj.optJSONArray("members"), depth + 1, out);
+            } else {
+                out.add(obj);
+            }
+        }
+    }
+
+    private String resolveGroupMemberKind(JSONObject groupItem, List<JSONObject> members) {
+        String mk = groupItem != null ? groupItem.optString("memberKind", "").trim().toLowerCase(Locale.ROOT) : "";
+        if (!mk.isEmpty()) return mk;
+        if (members != null && !members.isEmpty()) {
+            return members.get(0).optString("kind", "switch").trim().toLowerCase(Locale.ROOT);
+        }
+        return "switch";
+    }
+
+    private boolean isMemberForced(JSONObject m) {
+        int nodeIndex = m.optInt("nodeIndex", 0);
+        String forceVar = normalizeVarKey(m.optString("forceVar", ""));
+        if (forceVar.isEmpty()) return false;
+        String fTrim = liveValues.getOrDefault(nodeIndex + ":" + forceVar, "").trim();
+        return !fTrim.isEmpty() && !"null".equalsIgnoreCase(fTrim);
+    }
+
+    private boolean anyMemberForced(List<JSONObject> members) {
+        for (JSONObject m : members) {
+            if (isMemberForced(m)) return true;
+        }
+        return false;
+    }
+
+    private String readMemberActiveValue(JSONObject m) {
+        int nodeIndex = m.optInt("nodeIndex", 0);
+        String readingVar = normalizeVarKey(m.optString("readingVar", ""));
+        String forceVar = normalizeVarKey(m.optString("forceVar", ""));
+        String rVal = readingVar.isEmpty() ? "" : liveValues.getOrDefault(nodeIndex + ":" + readingVar, "");
+        String fVal = forceVar.isEmpty() ? "" : liveValues.getOrDefault(nodeIndex + ":" + forceVar, "");
+        String fTrim = fVal.trim();
+        boolean isForced = !forceVar.isEmpty() && !fTrim.isEmpty() && !"null".equalsIgnoreCase(fTrim);
+        return isForced ? fTrim : rVal.trim();
+    }
+
+    private boolean isMemberSwitchOn(JSONObject m) {
+        String onVal = m.optString("onValue", "1").trim();
+        if (onVal.isEmpty()) onVal = "1";
+        return readMemberActiveValue(m).equals(onVal);
+    }
+
+    private List<Map.Entry<String, String>> findGroupListOptions(List<JSONObject> members) {
+        for (JSONObject m : members) {
+            int nIdx = m.optInt("nodeIndex", 0);
+            String rVar = normalizeVarKey(m.optString("readingVar", ""));
+            String fVar = normalizeVarKey(m.optString("forceVar", ""));
+            List<Map.Entry<String, String>> opts = findListOptions(nIdx, rVar, fVar);
+            if (!opts.isEmpty()) return opts;
+        }
+        return List.of();
+    }
+
+    private String formatGroupPinSummary(List<JSONObject> members, String memberKind) {
+        if (members.isEmpty()) return "0 items";
+        if ("list".equals(memberKind)) {
+            List<Map.Entry<String, String>> opts = findGroupListOptions(members);
+            String first = readMemberActiveValue(members.get(0));
+            boolean allSame = true;
+            for (JSONObject m : members) {
+                if (!readMemberActiveValue(m).equals(first)) {
+                    allSame = false;
+                    break;
+                }
+            }
+            if (!allSame) return "MIX (" + members.size() + ")";
+            for (Map.Entry<String, String> opt : opts) {
+                if (opt.getKey().equals(first)) return opt.getValue();
+            }
+            return first.isEmpty() ? "—" : first;
+        }
+        String first = readMemberActiveValue(members.get(0));
+        String unit = members.get(0).optString("unit", "").trim();
+        String unitSuffix = unit.isEmpty() ? "" : (" " + unit);
+        boolean allSame = true;
+        for (JSONObject m : members) {
+            if (!readMemberActiveValue(m).equals(first)) {
+                allSame = false;
+                break;
+            }
+        }
+        if (allSame && !first.isEmpty()) return first + unitSuffix;
+        if (!first.isEmpty()) return first + unitSuffix + " · +" + (members.size() - 1);
+        return members.size() + "×";
+    }
+
+    private void openGroupDetailDialog(JSONObject groupItem, Runnable onAfterWrite) {
+        List<JSONObject> members = collectLeafMembers(groupItem);
+        String memberKind = resolveGroupMemberKind(groupItem, members);
+        String rawGrpTitle = groupItem.optString("label", "").trim();
+        final String title = rawGrpTitle.isEmpty() ? "Sync Group" : rawGrpTitle;
+        String icon = groupItem.optString("icon", "").trim();
+        if (icon.isEmpty()) icon = defaultIconForKind("group");
+        String colorHex = safeColorHex(groupItem.optString("color", ""), defaultColorForKind("group"));
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(16), dp(20), dp(8));
+
+        LinearLayout headRow = new LinearLayout(this);
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView badgeIcon = new TextView(this);
+        badgeIcon.setText(icon);
+        badgeIcon.setTextSize(26f);
+        badgeIcon.setGravity(Gravity.CENTER);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setColor(Color.parseColor(DelegateTheme.BG_HOVER));
+        badgeBg.setCornerRadius(dp(12));
+        badgeBg.setStroke(dp(2), Color.parseColor(colorHex));
+        badgeIcon.setBackground(badgeBg);
+        LinearLayout.LayoutParams biLp = new LinearLayout.LayoutParams(dp(50), dp(50));
+        biLp.rightMargin = dp(12);
+        badgeIcon.setLayoutParams(biLp);
+        headRow.addView(badgeIcon);
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(title);
+        tvTitle.setTextSize(20f);
+        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvTitle.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
+        titleCol.addView(tvTitle);
+
+        TextView tvSub = new TextView(this);
+        tvSub.setText("Sync Group · " + members.size() + " " + memberKind + (members.size() == 1 ? "" : "s"));
+        tvSub.setTextSize(12.5f);
+        tvSub.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
+        titleCol.addView(tvSub);
+        headRow.addView(titleCol);
+        body.addView(headRow);
+
+        boolean anyForced = anyMemberForced(members);
+        int onCount = 0;
+        for (JSONObject m : members) {
+            if (isMemberSwitchOn(m)) onCount++;
+        }
+        boolean allOn = !members.isEmpty() && onCount == members.size();
+
+        LinearLayout valBox = new LinearLayout(this);
+        valBox.setOrientation(LinearLayout.VERTICAL);
+        valBox.setPadding(dp(14), dp(12), dp(14), dp(12));
+        GradientDrawable vbBg = new GradientDrawable();
+        vbBg.setColor(Color.parseColor(DelegateTheme.BG_APP));
+        vbBg.setCornerRadius(dp(12));
+        vbBg.setStroke(dp(1), Color.parseColor(DelegateTheme.BORDER));
+        valBox.setBackground(vbBg);
+        LinearLayout.LayoutParams vbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        vbLp.topMargin = dp(12);
+        valBox.setLayoutParams(vbLp);
+
+        TextView tvGroupVal = new TextView(this);
+        tvGroupVal.setTextSize(18f);
+        tvGroupVal.setTypeface(Typeface.DEFAULT_BOLD);
+        if ("switch".equals(memberKind)) {
+            String stLabel = allOn ? "ALL ON" : (onCount > 0 ? ("MIXED (" + onCount + "/" + members.size() + " ON)") : "ALL OFF");
+            tvGroupVal.setText(stLabel + (anyForced ? "  (FORCED)" : ""));
+            tvGroupVal.setTextColor(Color.parseColor(allOn ? DelegateTheme.SUCCESS : DelegateTheme.TEXT_MAIN));
+        } else {
+            String sum = formatGroupPinSummary(members, memberKind);
+            tvGroupVal.setText(sum + (anyForced ? "  (FORCED)" : ""));
+            tvGroupVal.setTextColor(Color.parseColor(anyForced ? DelegateTheme.WARNING : DelegateTheme.TEXT_MAIN));
+        }
+        valBox.addView(tvGroupVal);
+
+        List<Map.Entry<String, String>> groupListOpts = "list".equals(memberKind) ? findGroupListOptions(members) : List.of();
+        boolean listSliderEmbedded = false;
+        if ("list".equals(memberKind) && isNumericRangeList(groupListOpts) && !members.isEmpty()) {
+            listSliderEmbedded = true;
+            String firstActive = readMemberActiveValue(members.get(0));
+            int curIdx = 0;
+            try {
+                int p = Integer.parseInt(firstActive);
+                if (p >= 0 && p < groupListOpts.size()) curIdx = p;
+            } catch (NumberFormatException ignored) {}
+
+            SeekBar seekBar = new SeekBar(this);
+            seekBar.setMax(Math.max(0, groupListOpts.size() - 1));
+            seekBar.setProgress(curIdx);
+            LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            sbLp.topMargin = dp(10);
+            seekBar.setLayoutParams(sbLp);
+            valBox.addView(seekBar);
+
+            LinearLayout boundsRow = new LinearLayout(this);
+            boundsRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            brLp.topMargin = dp(2);
+            boundsRow.setLayoutParams(brLp);
+            TextView tvMin = new TextView(this);
+            tvMin.setText(groupListOpts.get(0).getValue());
+            tvMin.setTextSize(11f);
+            tvMin.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
+            tvMin.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            boundsRow.addView(tvMin);
+            TextView tvMax = new TextView(this);
+            tvMax.setText(groupListOpts.get(groupListOpts.size() - 1).getValue());
+            tvMax.setTextSize(11f);
+            tvMax.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
+            tvMax.setGravity(Gravity.END);
+            tvMax.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            boundsRow.addView(tvMax);
+            valBox.addView(boundsRow);
+
+            seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                    if (fromUser && progress >= 0 && progress < groupListOpts.size()) {
+                        Map.Entry<String, String> opt = groupListOpts.get(progress);
+                        tvGroupVal.setText(opt.getValue() + " (#" + opt.getKey() + ")");
+                        tvGroupVal.setTextColor(Color.parseColor(DelegateTheme.WARNING));
+                    }
+                }
+                @Override public void onStartTrackingTouch(SeekBar sb) {}
+                @Override
+                public void onStopTrackingTouch(SeekBar sb) {
+                    int p = Math.max(0, Math.min(groupListOpts.size() - 1, sb.getProgress()));
+                    String idxStr = groupListOpts.get(p).getKey();
+                    sendGroupForceWrite(members, idxStr, onAfterWrite);
+                    tvGroupVal.setText(groupListOpts.get(p).getValue() + " (#" + idxStr + ")  (FORCED)");
+                }
+            });
+        }
+
+        LinearLayout groupMembersHost = new LinearLayout(this);
+        groupMembersHost.setOrientation(LinearLayout.VERTICAL);
+        valBox.addView(groupMembersHost);
+
+        Runnable refreshGroupMembers = () -> {
+            groupMembersHost.removeAllViews();
+            int curOnCount = 0;
+            for (JSONObject m : members) {
+                if (isMemberSwitchOn(m)) curOnCount++;
+            }
+            boolean curAllOn = !members.isEmpty() && curOnCount == members.size();
+            boolean curAnyForced = anyMemberForced(members);
+            if ("switch".equals(memberKind)) {
+                String stLabel = curAllOn ? "ALL ON" : (curOnCount > 0 ? ("MIXED (" + curOnCount + "/" + members.size() + " ON)") : "ALL OFF");
+                tvGroupVal.setText(stLabel + (curAnyForced ? "  (FORCED)" : ""));
+                tvGroupVal.setTextColor(Color.parseColor(curAllOn ? DelegateTheme.SUCCESS : DelegateTheme.TEXT_MAIN));
+            } else {
+                String sum = formatGroupPinSummary(members, memberKind);
+                tvGroupVal.setText(sum + (curAnyForced ? "  (FORCED)" : ""));
+                tvGroupVal.setTextColor(Color.parseColor(curAnyForced ? DelegateTheme.WARNING : DelegateTheme.TEXT_MAIN));
+            }
+            for (JSONObject m : members) {
+                TextView tvM = new TextView(this);
+                String mLabel = m.optString("label", "").trim();
+                if (mLabel.isEmpty()) mLabel = m.optString("forceVar", m.optString("readingVar", "Member"));
+                String mActive = readMemberActiveValue(m);
+                String mUnit = m.optString("unit", "").trim();
+                String disp = mActive.isEmpty() ? "—" : (mActive + (mUnit.isEmpty() ? "" : " " + mUnit));
+                if ("switch".equals(memberKind)) disp = isMemberSwitchOn(m) ? "ON" : "OFF";
+                tvM.setText("• " + mLabel + " (#" + m.optInt("nodeIndex", 0) + "): " + disp + (isMemberForced(m) ? " ⚡" : ""));
+                tvM.setTextSize(12.5f);
+                tvM.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
+                LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                mLp.topMargin = dp(4);
+                tvM.setLayoutParams(mLp);
+                groupMembersHost.addView(tvM);
+            }
+        };
+        refreshGroupMembers.run();
+        body.addView(valBox);
+        scroll.addView(body);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setView(scroll);
+        boolean hasForce = false;
+        for (JSONObject m : members) {
+            if (!normalizeVarKey(m.optString("forceVar", "")).isEmpty()) {
+                hasForce = true;
+                break;
+            }
+        }
+        if ("switch".equals(memberKind) && hasForce) {
+            String actionLabel = (allOn && anyForced) ? "Turn OFF (Release All)" : (allOn ? "Turn OFF All" : "Turn ON All");
+            builder.setPositiveButton(actionLabel, (d, w) -> toggleGroupSwitches(members, onAfterWrite));
+            if (anyForced && !allOn) {
+                builder.setNeutralButton("↺ Release All", (d, w) -> sendGroupForceWrite(members, "null", onAfterWrite));
+            }
+            builder.setNegativeButton("Close", null);
+        } else if ("list".equals(memberKind) && hasForce && !groupListOpts.isEmpty()) {
+            if (!listSliderEmbedded) {
+                String cur = members.isEmpty() ? "" : readMemberActiveValue(members.get(0));
+                builder.setPositiveButton("Select Option for All", (d, w) -> {
+                    List<String> labels = new ArrayList<>();
+                    List<String> values = new ArrayList<>();
+                    for (Map.Entry<String, String> opt : groupListOpts) {
+                        labels.add(opt.getValue() + (opt.getKey().equals(cur) ? " ✓" : ""));
+                        values.add(opt.getKey());
+                    }
+                    AlertDialog ld = new AlertDialog.Builder(this)
+                            .setTitle(title + " (All Members)")
+                            .setItems(labels.toArray(new String[0]), (dd, which) -> sendGroupForceWrite(members, values.get(which), onAfterWrite))
+                            .setNegativeButton("Cancel", null)
+                            .create();
+                    ld.setOnShowListener(dd -> DelegateDialogs.applyDarkTheme(ld, this));
+                    ld.show();
+                });
+                if (anyForced) {
+                    builder.setNeutralButton("↺ Release All", (d, w) -> sendGroupForceWrite(members, "null", onAfterWrite));
+                }
+                builder.setNegativeButton("Close", null);
+            } else {
+                if (anyForced) {
+                    builder.setNeutralButton("↺ Release All", (d, w) -> sendGroupForceWrite(members, "null", onAfterWrite));
+                }
+                builder.setPositiveButton("Close", null);
+            }
+        } else if (("trigger".equals(memberKind) || "variable".equals(memberKind) || "list".equals(memberKind)) && hasForce) {
+            final String cur = members.isEmpty() ? "" : readMemberActiveValue(members.get(0));
+            String btnLabel = "trigger".equals(memberKind) ? "Set Text for All"
+                    : ("list".equals(memberKind) ? "Set Index for All" : "Set Value for All");
+            builder.setPositiveButton(btnLabel, (d, w) -> {
+                EditText input = new EditText(this);
+                input.setInputType(InputType.TYPE_CLASS_TEXT);
+                input.setText(cur);
+                input.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
+                input.setPadding(dp(16), dp(12), dp(16), dp(12));
+                AlertDialog.Builder ib = new AlertDialog.Builder(this)
+                        .setTitle(title + " (All Members)")
+                        .setView(input)
+                        .setPositiveButton("Write All", (dd, ww) -> sendGroupForceWrite(members, input.getText().toString().trim(), onAfterWrite))
+                        .setNegativeButton("Cancel", null);
+                AlertDialog idlg = ib.create();
+                idlg.setOnShowListener(dd -> DelegateDialogs.applyDarkTheme(idlg, this));
+                idlg.show();
+            });
+            if (anyForced) {
+                builder.setNeutralButton("↺ Release All", (d, w) -> sendGroupForceWrite(members, "null", onAfterWrite));
+            }
+            builder.setNegativeButton("Close", null);
+        } else {
+            builder.setPositiveButton("Close", null);
+        }
+
+        AlertDialog dlg = builder.create();
+        dlg.setOnShowListener(d -> {
+            DelegateDialogs.applyDarkTheme(dlg, this);
+            if (!activeDialogRefreshes.contains(refreshGroupMembers)) {
+                activeDialogRefreshes.add(refreshGroupMembers);
+            }
+            refreshGroupMembers.run();
+        });
+        dlg.setOnDismissListener(d -> activeDialogRefreshes.remove(refreshGroupMembers));
+        dlg.show();
+    }
+
+    private void openArrayDetailDialog(JSONObject arrayItem) {
+        String title = arrayItem.optString("label", "").trim();
+        if (title.isEmpty()) title = "Element Array";
+        String icon = arrayItem.optString("icon", "").trim();
+        if (icon.isEmpty()) icon = defaultIconForKind("array");
+        String colorHex = safeColorHex(arrayItem.optString("color", ""), defaultColorForKind("array"));
+        JSONArray arrMembers = arrayItem.optJSONArray("members");
+        int totalCount = arrMembers != null ? arrMembers.length() : 0;
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(18), dp(16), dp(18), dp(10));
+
+        LinearLayout headRow = new LinearLayout(this);
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView badgeIcon = new TextView(this);
+        badgeIcon.setText(icon);
+        badgeIcon.setTextSize(24f);
+        badgeIcon.setGravity(Gravity.CENTER);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setColor(Color.parseColor(DelegateTheme.BG_HOVER));
+        badgeBg.setCornerRadius(dp(12));
+        badgeBg.setStroke(dp(2), Color.parseColor(colorHex));
+        badgeIcon.setBackground(badgeBg);
+        LinearLayout.LayoutParams biLp = new LinearLayout.LayoutParams(dp(46), dp(46));
+        biLp.rightMargin = dp(12);
+        badgeIcon.setLayoutParams(biLp);
+        headRow.addView(badgeIcon);
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(title);
+        tvTitle.setTextSize(19f);
+        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvTitle.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
+        titleCol.addView(tvTitle);
+        TextView tvSub = new TextView(this);
+        tvSub.setText("Element Array · " + totalCount + " item" + (totalCount == 1 ? "" : "s"));
+        tvSub.setTextSize(12.5f);
+        tvSub.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
+        titleCol.addView(tvSub);
+        headRow.addView(titleCol);
+        body.addView(headRow);
+
+        LinearLayout rowsHost = new LinearLayout(this);
+        rowsHost.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams rhLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rhLp.topMargin = dp(12);
+        rowsHost.setLayoutParams(rhLp);
+        body.addView(rowsHost);
+        scroll.addView(body);
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setView(scroll)
+                .setPositiveButton("Close", null)
+                .create();
+
+        Runnable[] refreshHolder = new Runnable[1];
+        refreshHolder[0] = () -> {
+            if (activityDestroyed || !dlg.isShowing()) return;
+            rowsHost.removeAllViews();
+            if (arrMembers == null || arrMembers.length() == 0) {
+                TextView empty = new TextView(this);
+                empty.setText("No elements configured in this array.");
+                empty.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
+                rowsHost.addView(empty);
+                return;
+            }
+            for (int i = 0; i < arrMembers.length(); i++) {
+                JSONObject sub = arrMembers.optJSONObject(i);
+                if (sub == null) continue;
+                String sk = sub.optString("kind", "sensor").trim().toLowerCase(Locale.ROOT);
+                String sLabel = sub.optString("label", "").trim();
+                if (sLabel.isEmpty()) sLabel = capitalizeWord(sk);
+                String sIcon = sub.optString("icon", "").trim();
+                if (sIcon.isEmpty()) sIcon = defaultIconForKind(sk);
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(12), dp(10), dp(12), dp(10));
+                GradientDrawable rBg = new GradientDrawable();
+                rBg.setColor(Color.parseColor(DelegateTheme.BG_APP));
+                rBg.setCornerRadius(dp(10));
+                rBg.setStroke(dp(1), Color.parseColor(DelegateTheme.BORDER));
+                row.setBackground(rBg);
+                LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                if (i > 0) rLp.topMargin = dp(8);
+                row.setLayoutParams(rLp);
+
+                TextView tvName = new TextView(this);
+                tvName.setText(sIcon + " " + sLabel);
+                tvName.setTextSize(14f);
+                tvName.setTypeface(Typeface.DEFAULT_BOLD);
+                tvName.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
+                tvName.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                row.addView(tvName);
+
+                if ("group".equals(sk)) {
+                    List<JSONObject> gMembers = collectLeafMembers(sub);
+                    String gmKind = resolveGroupMemberKind(sub, gMembers);
+                    if ("switch".equals(gmKind) && !gMembers.isEmpty()) {
+                        int onC = 0;
+                        boolean anyF = false;
+                        for (JSONObject m : gMembers) {
+                            if (isMemberSwitchOn(m)) onC++;
+                            if (isMemberForced(m)) anyF = true;
+                        }
+                        boolean allOn = onC == gMembers.size();
+                        String bText = (allOn ? "ON" : (onC > 0 ? ("MIX " + onC + "/" + gMembers.size()) : "OFF")) + (anyF ? " ⚡" : "");
+                        TextView btn = makeInlineMiniButton(bText,
+                                allOn ? DelegateTheme.SUCCESS : (onC > 0 ? DelegateTheme.WARNING : DelegateTheme.BG_HOVER),
+                                (allOn || onC > 0) ? "#FFFFFF" : DelegateTheme.TEXT_MAIN);
+                        btn.setPadding(dp(12), dp(6), dp(12), dp(6));
+                        btn.setOnClickListener(v -> toggleGroupSwitches(gMembers, refreshHolder[0]));
+                        row.addView(btn);
+                    } else {
+                        String sum = formatGroupPinSummary(gMembers, gmKind) + (anyMemberForced(gMembers) ? " ⚡" : "");
+                        TextView btn = makeInlineMiniButton(sum, DelegateTheme.BG_HOVER, DelegateTheme.PRIMARY);
+                        btn.setPadding(dp(10), dp(6), dp(10), dp(6));
+                        btn.setOnClickListener(v -> openGroupDetailDialog(sub, refreshHolder[0]));
+                        row.addView(btn);
+                    }
+                    row.setOnClickListener(v -> openGroupDetailDialog(sub, refreshHolder[0]));
+                } else if ("switch".equals(sk)) {
+                    boolean isOn = isMemberSwitchOn(sub);
+                    boolean isF = isMemberForced(sub);
+                    String fVar = normalizeVarKey(sub.optString("forceVar", ""));
+                    int nIdx = sub.optInt("nodeIndex", 0);
+                    String onV = sub.optString("onValue", "1").trim();
+                    if (onV.isEmpty()) onV = "1";
+                    String offV = sub.optString("offValue", "0").trim();
+                    if (offV.isEmpty()) offV = "0";
+                    final String nextV = (isF && isOn) ? "null" : (isOn ? offV : onV);
+
+                    TextView btn = makeInlineMiniButton((isOn ? "ON" : "OFF") + (isF ? " ⚡" : ""),
+                            isOn ? DelegateTheme.SUCCESS : DelegateTheme.BG_HOVER,
+                            isOn ? "#FFFFFF" : DelegateTheme.TEXT_MAIN);
+                    btn.setPadding(dp(12), dp(6), dp(12), dp(6));
+                    if (!fVar.isEmpty()) {
+                        btn.setOnClickListener(v -> {
+                            sendForceWrite(nIdx, fVar, nextV);
+                            rowsHost.postDelayed(refreshHolder[0], 120);
+                        });
+                    }
+                    row.addView(btn);
+                    row.setOnClickListener(v -> openElementDetailDialog(sub));
+                } else {
+                    String active = readMemberActiveValue(sub);
+                    boolean isF = isMemberForced(sub);
+                    String u = sub.optString("unit", "").trim();
+                    if ("list".equals(sk) || "element".equals(sk)) {
+                        List<Map.Entry<String, String>> lOpts = findListOptions(
+                                sub.optInt("nodeIndex", 0),
+                                normalizeVarKey(sub.optString("readingVar", "")),
+                                normalizeVarKey(sub.optString("forceVar", "")));
+                        for (Map.Entry<String, String> opt : lOpts) {
+                            if (opt.getKey().equals(active)) {
+                                active = opt.getValue();
+                                break;
+                            }
+                        }
+                    }
+                    String disp = (active.isEmpty() ? "—" : (active + (u.isEmpty() ? "" : " " + u))) + (isF ? " ⚡" : "");
+                    TextView tvVal = makeInlineMiniButton(disp, DelegateTheme.BG_HOVER,
+                            isF ? DelegateTheme.WARNING : DelegateTheme.TEXT_MAIN);
+                    tvVal.setPadding(dp(10), dp(5), dp(10), dp(5));
+                    row.addView(tvVal);
+                    row.setOnClickListener(v -> openElementDetailDialog(sub));
+                }
+
+                rowsHost.addView(row);
+            }
+        };
+
+        dlg.setOnShowListener(d -> {
+            DelegateDialogs.applyDarkTheme(dlg, this);
+            if (!activeDialogRefreshes.contains(refreshHolder[0])) {
+                activeDialogRefreshes.add(refreshHolder[0]);
+            }
+            refreshHolder[0].run();
+        });
+        dlg.setOnDismissListener(d -> activeDialogRefreshes.remove(refreshHolder[0]));
+        dlg.show();
+    }
+
+    private void toggleGroupSwitches(List<JSONObject> members, Runnable afterUiCallback) {
+        if (members == null || members.isEmpty()) return;
+        int onCount = 0;
+        boolean forcedFound = false;
+        for (JSONObject m : members) {
+            if (isMemberSwitchOn(m)) onCount++;
+            if (isMemberForced(m)) forcedFound = true;
+        }
+        final boolean allOn = onCount == members.size();
+        final boolean anyForced = forcedFound;
+        new Thread(() -> {
+            try {
+                for (JSONObject m : members) {
+                    String fVar = normalizeVarKey(m.optString("forceVar", ""));
+                    if (fVar.isEmpty()) continue;
+                    int nIdx = m.optInt("nodeIndex", 0);
+                    String onVal = m.optString("onValue", "1").trim();
+                    if (onVal.isEmpty()) onVal = "1";
+                    String offVal = m.optString("offValue", "0").trim();
+                    if (offVal.isEmpty()) offVal = "0";
+                    String val = (allOn && anyForced) ? "null" : (allOn ? offVal : onVal);
+                    apiClient.writeVisualForceVar(profile.serverUrl, profile.token, nIdx, fVar, val);
+                    liveValues.put(nIdx + ":" + fVar, "null".equalsIgnoreCase(val) ? "" : val);
+                }
+                runOnUiThread(() -> {
+                    if (!activityDestroyed) {
+                        renderPinsOverlay();
+                        if (afterUiCallback != null) afterUiCallback.run();
+                    }
+                });
+            } catch (DelegateApiClient.ApiHttpException httpEx) {
+                if (httpEx.isUnauthorized()) {
+                    trySilentReauth(true);
+                } else {
+                    runOnUiThread(() -> Toast.makeText(this, httpEx.getMessage(), Toast.LENGTH_SHORT).show());
+                }
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this,
+                        e.getMessage() != null ? e.getMessage() : "Write failed", Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    private void sendGroupForceWrite(List<JSONObject> members, String value, Runnable afterUiCallback) {
+        if (members == null || members.isEmpty()) return;
+        new Thread(() -> {
+            try {
+                for (JSONObject m : members) {
+                    String fVar = normalizeVarKey(m.optString("forceVar", ""));
+                    if (fVar.isEmpty()) continue;
+                    int nIdx = m.optInt("nodeIndex", 0);
+                    apiClient.writeVisualForceVar(profile.serverUrl, profile.token, nIdx, fVar, value);
+                    liveValues.put(nIdx + ":" + fVar, "null".equalsIgnoreCase(value) ? "" : value);
+                }
+                runOnUiThread(() -> {
+                    if (!activityDestroyed) {
+                        renderPinsOverlay();
+                        if (afterUiCallback != null) afterUiCallback.run();
+                    }
+                });
+            } catch (DelegateApiClient.ApiHttpException httpEx) {
+                if (httpEx.isUnauthorized()) {
+                    trySilentReauth(true);
+                } else {
+                    runOnUiThread(() -> Toast.makeText(this, httpEx.getMessage(), Toast.LENGTH_SHORT).show());
+                }
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this,
+                        e.getMessage() != null ? e.getMessage() : "Write failed", Toast.LENGTH_SHORT).show());
+            }
+        }).start();
     }
 
     private static String capitalizeWord(String raw) {
@@ -1246,6 +2274,20 @@ public class DelegateVisualActivity extends AppCompatActivity {
             }
         }
         return List.of();
+    }
+
+    private static boolean isNumericRangeList(List<Map.Entry<String, String>> options) {
+        if (options == null || options.size() <= 10) {
+            return false;
+        }
+        for (Map.Entry<String, String> opt : options) {
+            String k = opt.getKey() == null ? "" : opt.getKey().trim();
+            String v = opt.getValue() == null ? "" : opt.getValue().trim();
+            if (!k.matches("^-?[0-9]+(\\.[0-9]+)?$") || !v.matches("^-?[0-9]+(\\.[0-9]+)?$")) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void openListPickerDialog(
@@ -1320,20 +2362,28 @@ public class DelegateVisualActivity extends AppCompatActivity {
 
     private void updateMqttBadge() {
         if (mqttConnected) {
-            txtStatusPill.setText("● Live MQTT");
-            txtStatusPill.setTextColor(Color.parseColor(DelegateTheme.SUCCESS));
+            statusSummaryText = "● Live MQTT";
+            statusColorHex = DelegateTheme.SUCCESS;
         } else {
-            txtStatusPill.setText("● MQTT Connecting...");
-            txtStatusPill.setTextColor(Color.parseColor(DelegateTheme.WARNING));
+            statusSummaryText = "● MQTT Connecting...";
+            statusColorHex = DelegateTheme.WARNING;
         }
+        applyStatusDotColor();
     }
 
     private void updateStatusUi(String text, String hexColor) {
         runOnUiThread(() -> {
             if (activityDestroyed) return;
-            txtStatusPill.setText(text);
-            txtStatusPill.setTextColor(Color.parseColor(hexColor));
+            statusSummaryText = text;
+            statusColorHex = hexColor;
+            applyStatusDotColor();
         });
+    }
+
+    private void applyStatusDotColor() {
+        if (floatingStatusDot != null && floatingStatusDot.getBackground() instanceof GradientDrawable) {
+            ((GradientDrawable) floatingStatusDot.getBackground()).setColor(Color.parseColor(statusColorHex));
+        }
     }
 
     private static String normalizeVarKey(String raw) {
@@ -1350,20 +2400,30 @@ public class DelegateVisualActivity extends AppCompatActivity {
 
     private static String defaultIconForKind(String kind) {
         switch (kind) {
+            case "signal": return "📶";
             case "switch": return "💡";
+            case "trigger": return "🎯";
+            case "list": return "📋";
             case "variable": return "𝑥";
             case "element": return "⚡";
             case "node": return "📡";
+            case "group": return "🔗";
+            case "array": return "📦";
             default: return "🌡️";
         }
     }
 
     private static String defaultColorForKind(String kind) {
         switch (kind) {
+            case "signal": return "#0891b2";
             case "switch": return "#2ea043";
+            case "trigger": return "#c68611";
+            case "list": return "#0d9488";
             case "variable": return "#8957e5";
             case "element": return "#c68611";
             case "node": return "#1b9aaa";
+            case "group": return "#2563eb";
+            case "array": return "#7c3aed";
             default: return "#2f81f7";
         }
     }

@@ -1632,6 +1632,61 @@ function renderProgramsCardHtml(node) {
             </div>
           </div>
         `;
+      } else if (p.progType === "phase") {
+        const stmts = Array.isArray(p.statements) ? p.statements : [];
+        const phaseRows = stmts
+          .map((st, si) => {
+            const isWait = st.op === "wait";
+            const moveBtns = `
+              <button type="button" class="btn-icon ph-stmt-up" data-pidx="${i}" data-sidx="${si}" title="Move step up" ${si === 0 ? "disabled" : ""}>↑</button>
+              <button type="button" class="btn-icon ph-stmt-down" data-pidx="${i}" data-sidx="${si}" title="Move step down" ${si === stmts.length - 1 ? "disabled" : ""}>↓</button>
+              <button type="button" class="btn-icon danger ph-stmt-del" data-pidx="${i}" data-sidx="${si}" title="Remove step" ${stmts.length <= 1 ? "disabled" : ""}>✕</button>
+            `;
+            if (isWait) {
+              return `
+                <div class="phase-stmt-row">
+                  <span class="phase-step-num">#${si + 1}</span>
+                  <span class="input input-sm input-mono" style="display:flex;align-items:center;justify-content:center;font-weight:700;color:#bc8cff;background:rgba(163,113,247,0.12);border-color:rgba(163,113,247,0.35);">wait(...)</span>
+                  <span style="text-align:center;font-size:11px;font-weight:700;color:var(--text-muted);">sec</span>
+                  <input type="text" list="nodeVarsList" class="input input-sm input-mono ph-wait-dur" data-pidx="${i}" data-sidx="${si}" value="${escapeHtml(st.right)}" placeholder="2.5 or $delay" />
+                  ${moveBtns}
+                </div>
+              `;
+            }
+            return `
+              <div class="phase-stmt-row">
+                <span class="phase-step-num">#${si + 1}</span>
+                <input type="text" list="nodeVarsList" class="input input-sm input-mono ph-stmt-left" data-pidx="${i}" data-sidx="${si}" value="${escapeHtml(st.left)}" placeholder="$a or $2$c1" />
+                <span style="text-align:center;font-family:var(--font-mono);font-weight:700;color:var(--text-muted);">=</span>
+                <input type="text" list="nodeVarsList" class="input input-sm input-mono ph-stmt-right" data-pidx="${i}" data-sidx="${si}" value="${escapeHtml(st.right)}" placeholder="10 or $var" />
+                ${moveBtns}
+              </div>
+            `;
+          })
+          .join("");
+
+        return `
+          <div class="subcard">
+            <div class="subcard-top">
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span class="subcard-badge badge-phase">phase</span>
+                <span style="font-size:11px;color:var(--text-muted)">Functional var (starts at 1, resets to 0):</span>
+                <input type="text" list="nodeFunVarsList" class="input input-sm input-mono prog-ph-fun" data-idx="${i}" style="max-width:140px;" value="${escapeHtml(p.funName || "")}" placeholder="$ff" />
+              </div>
+              <button class="btn-icon danger prog-del" data-idx="${i}" title="Delete program">✕</button>
+            </div>
+            <div class="stmt-box">
+              <div class="stmt-box-header" style="flex-wrap:wrap;gap:6px;">
+                <span>SEQUENTIAL STATEMENTS &amp; WAITS (EXECUTED LINE BY LINE)</span>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn btn-xs btn-secondary ph-add-stmt" data-pidx="${i}">＋ Statement</button>
+                  <button type="button" class="btn btn-xs btn-secondary ph-add-wait" data-pidx="${i}">⏱ ＋ Wait (s)</button>
+                </div>
+              </div>
+              ${phaseRows || '<div class="empty-state" style="padding:8px;">No steps yet — add a statement or wait(seconds).</div>'}
+            </div>
+          </div>
+        `;
       } else if (p.progType === "serial") {
         return `
           <div class="subcard">
@@ -1822,7 +1877,7 @@ function renderProgramsCardHtml(node) {
         <div class="card-title-group">
           <span class="card-tag">&lt;programs&gt;</span>
           <span class="card-title">Automation Programs (${node.programs.length})</span>
-          <span class="card-subtitle">valCondition, serial, counter &amp; timeLim</span>
+          <span class="card-subtitle">valCondition, phase, serial, counter &amp; timeLim</span>
         </div>
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
           <label class="checkbox-label" style="font-size:11.5px;font-weight:600;color:var(--text-muted);" title="Automatically create missing variables in <variables> when adding or editing programs">
@@ -1831,6 +1886,7 @@ function renderProgramsCardHtml(node) {
           </label>
           <div style="display:flex;gap:6px;">
             <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddValCondition" data-tooltip="Add Value Condition (valCondition)" aria-label="Add Value Condition"><span data-fn-icon="condition">⎇</span></button>
+            <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddPhase" data-tooltip="Add Phase Routine (phase)" aria-label="Add Phase Routine"><span style="font-weight:700;">▶</span></button>
             <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddSerial" data-tooltip="Add Serial Program (serial)" aria-label="Add Serial Program"><span data-fn-icon="serial_prog">☷</span></button>
             <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddCounter" data-tooltip="Add Counter Program (counter)" aria-label="Add Counter Program"><span data-fn-icon="counter_prog">#</span></button>
             <button type="button" class="btn btn-xs btn-secondary btn-icon-action" id="btnAddTimeLim" data-tooltip="Add Time Limit Program (timeLim)" aria-label="Add Time Limit Program"><span data-fn-icon="timer_prog">⏱</span></button>
@@ -2981,6 +3037,15 @@ function bindWorkspaceEvents(node) {
               if (r.left && r.left.startsWith("$") && ensureVariable(node, r.left, "int", "0", true)) added++;
               if (r.right && r.right.startsWith("$") && ensureVariable(node, r.right, "int", "0", false)) added++;
             }
+          } else if (p.progType === "phase") {
+            for (const st of p.statements || []) {
+              if (st.op === "wait") {
+                if (st.right && String(st.right).startsWith("$") && ensureVariable(node, st.right, "float", "1.0", false)) added++;
+              } else {
+                if (st.left && String(st.left).startsWith("$") && ensureVariable(node, st.left, "int", "0", true)) added++;
+                if (st.right && String(st.right).startsWith("$") && ensureVariable(node, st.right, "int", "0", false)) added++;
+              }
+            }
           } else if (p.progType === "serial") {
             if (p.switches && ensureVariable(node, p.switches, "array", "[$c1]", false)) added++;
             if (p.epoch && ensureVariable(node, p.epoch, "int", "10", false)) added++;
@@ -3019,6 +3084,38 @@ function bindWorkspaceEvents(node) {
         name: `condition ${node.programs.length + 1}`,
         conditions: [{ left: "$c1", op: "==", right: "0" }],
         results: [{ left: "$c1", op: "=", right: "1" }],
+      });
+      markDirtyAndSync();
+    });
+  }
+
+  const btnAddPhase = document.getElementById("btnAddPhase");
+  if (btnAddPhase) {
+    btnAddPhase.addEventListener("click", () => {
+      const existingPhases = node.programs.filter((p) => p.progType === "phase");
+      let idx = existingPhases.length + 1;
+      let funVar = idx === 1 ? "$ff" : `$ff${idx}`;
+      const usedFun = new Set([
+        ...existingPhases.map((p) => p.funName),
+        ...(node.variables || []).map((v) => v.name),
+      ]);
+      while (usedFun.has(funVar) && existingPhases.some((p) => p.funName === funVar)) {
+        idx++;
+        funVar = `$ff${idx}`;
+      }
+      if (appState.autoAddVarsPrograms) {
+        ensureVariable(node, funVar, "fun", "0", false);
+        ensureVariable(node, "$a", "int", "0", false);
+        ensureVariable(node, "$b", "int", "0", false);
+      }
+      node.programs.push({
+        progType: "phase",
+        funName: funVar,
+        statements: [
+          { left: "$a", op: "=", right: "1" },
+          { left: "wait", op: "wait", right: "2.5" },
+          { left: "$b", op: "=", right: "10" },
+        ],
       });
       markDirtyAndSync();
     });
@@ -3378,6 +3475,128 @@ function bindWorkspaceEvents(node) {
   });
 
   // Counter inputs
+  document.querySelectorAll(".prog-ph-fun").forEach((el) => {
+    el.addEventListener("input", (e) => {
+      node.programs[parseInt(e.target.dataset.idx, 10)].funName = e.target.value.trim();
+      syncWithoutFullWorkspaceRerender();
+    });
+    el.addEventListener("change", (e) => {
+      const val = e.target.value.trim();
+      if (appState.autoAddVarsPrograms && val) {
+        if (ensureVariable(node, val, "fun", "0", false)) {
+          markDirtyAndSync();
+          showToast(`Auto-added fun variable ${val}`);
+        }
+      }
+    });
+  });
+
+  document.querySelectorAll(".ph-add-stmt").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      const pidx = parseInt(e.currentTarget.dataset.pidx, 10);
+      if (appState.autoAddVarsPrograms) {
+        ensureVariable(node, "$c1", "int", "0", true);
+      }
+      node.programs[pidx].statements.push({ left: "$c1", op: "=", right: "1" });
+      markDirtyAndSync();
+    });
+  });
+
+  document.querySelectorAll(".ph-add-wait").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      const pidx = parseInt(e.currentTarget.dataset.pidx, 10);
+      node.programs[pidx].statements.push({ left: "wait", op: "wait", right: "2.5" });
+      markDirtyAndSync();
+    });
+  });
+
+  document.querySelectorAll(".ph-wait-dur").forEach((el) => {
+    el.addEventListener("input", (e) => {
+      const { pidx, sidx } = e.target.dataset;
+      node.programs[pidx].statements[sidx].right = e.target.value.trim();
+      syncWithoutFullWorkspaceRerender();
+    });
+    el.addEventListener("change", (e) => {
+      const val = e.target.value.trim();
+      if (appState.autoAddVarsPrograms && val.startsWith("$")) {
+        if (ensureVariable(node, val, "float", "1.0", false)) {
+          markDirtyAndSync();
+          showToast(`Auto-added variable ${val}`);
+        }
+      }
+    });
+  });
+
+  document.querySelectorAll(".ph-stmt-left").forEach((el) => {
+    el.addEventListener("input", (e) => {
+      const { pidx, sidx } = e.target.dataset;
+      node.programs[pidx].statements[sidx].left = e.target.value.trim();
+      syncWithoutFullWorkspaceRerender();
+    });
+    el.addEventListener("change", (e) => {
+      const val = e.target.value.trim();
+      if (appState.autoAddVarsPrograms && val.startsWith("$")) {
+        if (ensureVariable(node, val, "int", "0", true)) {
+          markDirtyAndSync();
+          showToast(`Auto-added variable ${val}`);
+        }
+      }
+    });
+  });
+
+  document.querySelectorAll(".ph-stmt-right").forEach((el) => {
+    el.addEventListener("input", (e) => {
+      const { pidx, sidx } = e.target.dataset;
+      node.programs[pidx].statements[sidx].right = e.target.value.trim();
+      syncWithoutFullWorkspaceRerender();
+    });
+    el.addEventListener("change", (e) => {
+      const val = e.target.value.trim();
+      if (appState.autoAddVarsPrograms && val.startsWith("$")) {
+        if (ensureVariable(node, val, "int", "0", false)) {
+          markDirtyAndSync();
+          showToast(`Auto-added variable ${val}`);
+        }
+      }
+    });
+  });
+
+  document.querySelectorAll(".ph-stmt-up").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      const pidx = parseInt(e.currentTarget.dataset.pidx, 10);
+      const sidx = parseInt(e.currentTarget.dataset.sidx, 10);
+      const arr = node.programs[pidx]?.statements;
+      if (Array.isArray(arr) && sidx > 0) {
+        [arr[sidx - 1], arr[sidx]] = [arr[sidx], arr[sidx - 1]];
+        markDirtyAndSync();
+      }
+    });
+  });
+
+  document.querySelectorAll(".ph-stmt-down").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      const pidx = parseInt(e.currentTarget.dataset.pidx, 10);
+      const sidx = parseInt(e.currentTarget.dataset.sidx, 10);
+      const arr = node.programs[pidx]?.statements;
+      if (Array.isArray(arr) && sidx >= 0 && sidx < arr.length - 1) {
+        [arr[sidx], arr[sidx + 1]] = [arr[sidx + 1], arr[sidx]];
+        markDirtyAndSync();
+      }
+    });
+  });
+
+  document.querySelectorAll(".ph-stmt-del").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      const pidx = parseInt(e.currentTarget.dataset.pidx, 10);
+      const sidx = parseInt(e.currentTarget.dataset.sidx, 10);
+      const arr = node.programs[pidx]?.statements;
+      if (Array.isArray(arr) && arr.length > 1) {
+        arr.splice(sidx, 1);
+        markDirtyAndSync();
+      }
+    });
+  });
+
   document.querySelectorAll(".prog-cnt-fun").forEach((el) => {
     el.addEventListener("input", (e) => {
       node.programs[parseInt(e.target.dataset.idx, 10)].funName = e.target.value.trim();

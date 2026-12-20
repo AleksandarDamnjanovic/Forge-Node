@@ -858,6 +858,7 @@ body {
 .badge-trigger { background: rgba(210, 153, 34, 0.16); color: var(--warning); }
 .badge-list { background: rgba(163, 113, 247, 0.16); color: var(--purple); }
 .badge-valCondition { background: rgba(47, 129, 247, 0.16); color: #79c0ff; }
+.badge-phase { background: rgba(163, 113, 247, 0.18); color: #bc8cff; }
 .badge-serial { background: rgba(57, 197, 207, 0.16); color: var(--cyan); }
 .badge-counter { background: rgba(248, 81, 73, 0.16); color: #ff7b72; }
 .badge-timeLim { background: rgba(219, 109, 40, 0.16); color: var(--orange); }
@@ -918,6 +919,21 @@ body {
   grid-template-columns: minmax(90px, 1fr) 70px minmax(90px, 1fr) 26px;
   gap: 5px;
   align-items: center;
+}
+
+.phase-stmt-row {
+  display: grid;
+  grid-template-columns: 28px minmax(90px, 1fr) 32px minmax(90px, 1fr) 24px 24px 26px;
+  gap: 5px;
+  align-items: center;
+}
+
+.phase-step-num {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-align: center;
 }
 
 .timelim-picker-bar {

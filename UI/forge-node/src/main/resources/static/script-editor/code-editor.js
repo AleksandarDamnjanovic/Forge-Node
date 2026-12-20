@@ -69,7 +69,7 @@
      Syntax Highlighting (.fn Language)
      ------------------------------------------------------------------------ */
   const FN_TOKEN_RE =
-    /(\/\/[^\n]*|#[^\n]*)|("(?:\\.|[^"\\])*")|(<\/?(?:meta|variables|sensors|elements|programs|reading|writing)>)|(\[(?:MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE|STREAM)\])|(\$(?:[0-9]+\$)?[A-Za-z_][A-Za-z0-9_]*)|\b(global|int|float|string|array|fun|NULL|once|continuous|master|slaves|main_epoch|epoh|username|user|password)\b|\b(sensor|signal|switch|trigger|list|valCondition|serial|counter|timeLim)\b|\b([0-9]+(?:\.[0-9]+)?)\b/g;
+    /(\/\/[^\n]*|#[^\n]*)|("(?:\\.|[^"\\])*")|(<\/?(?:meta|variables|sensors|elements|programs|reading|writing)>)|(\[(?:MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE|STREAM)\])|(\$(?:[0-9]+\$)?[A-Za-z_][A-Za-z0-9_]*)|\b(global|int|float|string|array|fun|NULL|once|continuous|master|slaves|main_epoch|epoh|username|user|password)\b|\b(sensor|signal|switch|trigger|list|valCondition|phase|wait|serial|counter|timeLim)\b|\b([0-9]+(?:\.[0-9]+)?)\b/g;
 
   function highlightFnCode(code) {
     let out = "";
@@ -351,6 +351,8 @@
       { label: "serial(...)", insert: 'serial("seq", $switches, $epoch, $time, $lastIndex);', kind: "prog", meta: "Sequential runner" },
       { label: "counter(...)", insert: 'counter("cnt", 1, $epoch, $target, $tick);', kind: "prog", meta: "Up/Down counter" },
       { label: "timeLim(...)", insert: "timeLim($funVar, $startVar, $endVar);", kind: "prog", meta: "Time window gate" },
+      { label: "phase(...)", insert: "$ff = phase(\n    $a = 1\n    wait(2.5)\n    $b = 10\n);", kind: "prog", meta: "Sequential routine with wait" },
+      { label: "wait(...)", insert: "wait(2.5)", kind: "fn", meta: "Delay in seconds (inside phase)" },
       { label: "main_epoch", insert: "main_epoch = 0.02", kind: "meta", meta: "Sub-second node epoch" },
       {
         label: `node [MASTER] #${nextId}`,

@@ -6,7 +6,7 @@
   <title>Forge Node Dashboard</title>
   <link rel="icon" type="image/png" href="Forge Node Studio Icon.png" />
   <link rel="stylesheet" href="script-editor/styles.css" />
-  <link rel="stylesheet" href="viz-2d.css?v=1" />
+  <link rel="stylesheet" href="viz-2d.css?v=5" />
   <script src="/theme.js?v=2"></script>
   <style>
     body {
@@ -134,9 +134,11 @@
       border-color: var(--primary);
     }
     .viz-map-widget-stage-wrap {
+      flex: 1 1 auto;
       display: flex;
       flex-direction: column;
       align-items: center;
+      justify-content: center;
       gap: 10px;
     }
     .viz-map-widget-link {
@@ -3968,9 +3970,9 @@
 
     refreshBasicInstructionsStatus();
   </script>
-  <script src="script-editor/parser.js?v=4"></script>
+  <script src="script-editor/parser.js?v=5"></script>
   <script src="script-editor/node-map-core.js?v=1"></script>
-  <script src="viz-2d-live.js?v=1"></script>
+  <script src="viz-2d-live.js?v=6"></script>
   <script>
     (function () {
       const WIDGET_STORAGE_KEY = "forge_node_dashboard_nodemap_widget_v1";
@@ -4300,9 +4302,16 @@
           card.querySelector(".viz2d-dash-refresh").addEventListener("click", () => {
             if (live2dStore) {
               const pages = window.ForgeNodeViz2d.getWidgetPages(w);
-              const idxs = [];
-              pages.forEach((p) => (p.items || []).forEach((i) => idxs.push(i.nodeIndex)));
-              live2dStore.refreshReferencedNodes(idxs);
+              const idxs = new Set();
+              const collect = (arr) => {
+                (arr || []).forEach((it) => {
+                  if (!it) return;
+                  if (it.kind !== "group" && it.kind !== "array" && it.nodeIndex != null) idxs.add(Number(it.nodeIndex));
+                  if (Array.isArray(it.members)) collect(it.members);
+                });
+              };
+              pages.forEach((p) => collect(p.items));
+              live2dStore.refreshReferencedNodes(Array.from(idxs));
             }
           });
           card.querySelector(".viz2d-dash-unpin").addEventListener("click", () => {

@@ -10,7 +10,7 @@ class node:
                 elementSwitches, valConditions, serials, funNames, timeLimits, unitType, slaveOf, masterOf: list,
                 delegateEpoh = None, delegateReading = None, delegateWriting = None, counters = None, signals = None,
                 delegateUsername = "", delegatePassword = "", delegateReadingMeta = None,
-                streamUser = "", streamPassword = "", streamControls = None, mainEpoch = None):
+                streamUser = "", streamPassword = "", streamControls = None, mainEpoch = None, phases = None):
         self.__nodeIdex = nodeIndex
         self.__nodeName = nodeName
         self.__unitTopic = unitTopic
@@ -25,6 +25,7 @@ class node:
         self.__funNames= funNames
         self.__timeLims = timeLimits
         self.__counters = counters if counters is not None else list()
+        self.__phases = phases if phases is not None else list()
         self.__unitType = unitType
         self.__slaveOf = slaveOf
         self.__masterOf = masterOf
@@ -509,6 +510,36 @@ class node:
     def getCounters(self):
         return self.__counters
 
+    def getPhases(self):
+        return self.__phases
+
+    def addPhaseProgram(self, p):
+        try:
+            support.lock.acquire()
+            self.__phases.append(p)
+            support.lock.release()
+            return True
+        except Exception as e:
+            logit(f"phase program unable to add to the list\r\n\t{e}", 2)
+            return False
+
+    def removePhaseProgram(self, funName):
+        try:
+            target = None
+            for i in self.__phases:
+                if i.getFunName() == funName:
+                    target = i
+                    break
+            if target != None:
+                support.lock.acquire()
+                self.__phases.remove(target)
+                support.lock.release()
+                return True
+            return False
+        except Exception as e:
+            logit(f"unable to remove phase program from the list\r\n\t{e}", 2)
+            return False
+
     def addCounterProgram(self, c):
         try:
             support.lock.acquire()
@@ -684,7 +715,7 @@ class node:
                 support.factory.appendMessage(message)
 
    # 📎 Phase 1: evaluate programs and update variables for this node
-    def processPrograms(self):
+    def processPrograms(self, now=None):
         self.resetEpoh()
         if self.__unitType == "DELEGATE" or self.__unitType == "STREAM":
             return
@@ -695,6 +726,7 @@ class node:
         self.processTimeLimits()
         self.processCounters()
         self.processValConditions()
+        self.processPhases(now=now)
         self.processSerial()
         self.processCounters()
 
@@ -889,18 +921,76 @@ class node:
         if type == "var" or str(value).startswith("$"):
             val = self.getVariableValueByName(value)
         else:
-            testFloat = re.findall("[0-9]+\\.[0-9]+", str(value))
-            testInt = re.findall("[0-9]+", str(value))
-            testString = re.findall("\"[\\d\\w\\s\\.\\,\\-\\_]*\"", str(value))
+            rawStr = str(value).strip()
+            if len(rawStr) >= 2 and rawStr.startswith('"') and rawStr.endswith('"'):
+                return rawStr[1:-1]
+            testFloat = re.findall("^-?[0-9]+\\.[0-9]+$", rawStr)
+            testInt = re.findall("^-?[0-9]+$", rawStr)
             if len(testFloat)>0:
                 val = float(testFloat[0])
             elif len(testInt)>0:
                 val = int(testInt[0])
-            elif len(testString)>0:
-                val = str(testString[0]).replace("\"", "")
             else:
-                val = str(value).replace("\"", "")
+                val = rawStr.replace("\"", "")
         return val
+
+    def processPhases(self, now=None):
+        nowTs = time.monotonic() if now is None else float(now)
+        for ph in self.getPhases():
+            funName = ph.getFunName()
+            if funName is None or funName == "":
+                continue
+            funVal = self.getVariableValueByName(funName)
+            try:
+                isActive = (int(funVal) == 1)
+            except Exception:
+                isActive = (funVal == 1)
+            if not isActive:
+                ph.resetExecution()
+                continue
+
+            stmts = ph.getStatements()
+            idx = ph.getStepIndex()
+            while idx < len(stmts):
+                st = stmts[idx]
+                if st.getCase() == "wait":
+                    waitUntil = ph.getWaitUntil()
+                    if waitUntil is None:
+                        rawDur = self.parseValueFromStatement(st.getRightSide(), st.getRightType())
+                        try:
+                            durSec = float(rawDur) if rawDur is not None else 0.0
+                        except Exception:
+                            durSec = 0.0
+                        if durSec > 0.0:
+                            ph.setWaitUntil(nowTs + durSec)
+                            rem = max(0.005, durSec)
+                            if self.__nodeEpoh > rem:
+                                self.__nodeEpoh = rem
+                            break
+                        idx += 1
+                        ph.setStepIndex(idx)
+                        continue
+                    if nowTs < waitUntil:
+                        rem = max(0.005, waitUntil - nowTs)
+                        if self.__nodeEpoh > rem:
+                            self.__nodeEpoh = rem
+                        break
+                    ph.setWaitUntil(None)
+                    idx += 1
+                    ph.setStepIndex(idx)
+                    continue
+
+                right = self.parseValueFromStatement(st.getRightSide(), st.getRightType())
+                if st.getCase() == "=" or st.getCase() == "==":
+                    self.setVariableValueByName(st.getLeftSide(), right)
+                else:
+                    logit(f"Syntax error in phase {funName}: expected '=' operator", 2)
+                idx += 1
+                ph.setStepIndex(idx)
+
+            if ph.getStepIndex() >= len(stmts) and ph.getWaitUntil() is None:
+                ph.resetExecution()
+                self.setVariableValueByName(funName, 0)
 
     def processValConditions(self):
         

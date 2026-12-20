@@ -266,6 +266,11 @@ public class FileTransferController {
             "^\\s*(?:(\\$[a-zA-Z0-9_]+)\\s*=\\s*)?serial\\s*\\(\\s*\"([^\"]+)\"\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+)\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+|-?[0-9]+)\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+)\\s*,\\s*(\\$[a-zA-Z0-9_\\$]+|-?[0-9]+)\\s*\\)\\s*$"
     );
 
+    private static final Pattern FN_PHASE_PATTERN = Pattern.compile(
+            "^\\s*(\\$[a-zA-Z0-9_]+)\\s*=\\s*phase\\s*\\((.*)\\)\\s*$",
+            Pattern.DOTALL
+    );
+
     private static final Pattern FN_CROSS_VAR_PATTERN = Pattern.compile("^\\$([0-9]+)(\\$[a-zA-Z0-9_]+)$");
 
     private record FnVarDef(boolean isGlobal, String type, String value) {}
@@ -539,6 +544,28 @@ public class FileTransferController {
                     String timeErr = validateTimestampVarZero(np.nodeId(), "serial", serialMatcher.group(5), varsByNode);
                     if (timeErr != null) {
                         return timeErr;
+                    }
+                } else if (!stmt.contains("valCondition(") && (stmt.contains("phase(") || stmt.matches("(?s).*(?:^|[=\\s])phase\\s*\\(.*"))) {
+                    Matcher phaseMatcher = FN_PHASE_PATTERN.matcher(stmt);
+                    if (!phaseMatcher.matches()) {
+                        return "Invalid .fn script: malformed phase(...) program in node #" + np.nodeId() + " (must start with $funVar = phase(...))";
+                    }
+                    String body = phaseMatcher.group(2);
+                    int validStmtCount = 0;
+                    for (String line : body.split("\\R")) {
+                        String ln = line.trim();
+                        if (ln.isEmpty()) {
+                            continue;
+                        }
+                        boolean isWait = ln.matches("^wait\\s*\\(\\s*(?:[0-9]+(?:\\.[0-9]+)?|\\$[a-zA-Z0-9_\\$]+)\\s*\\)$");
+                        boolean isAssign = ln.matches("^\\$[a-zA-Z0-9_\\$]+\\s*=\\s*(?:\\$[a-zA-Z0-9_\\$]+|-?[0-9]+(?:\\.[0-9]+)?|\"[^\"]*\"|[a-zA-Z0-9_.\\-]+)$");
+                        if (!isWait && !isAssign) {
+                            return "Invalid .fn script: malformed statement inside phase(" + phaseMatcher.group(1) + ") in node #" + np.nodeId() + ": " + ln;
+                        }
+                        validStmtCount++;
+                    }
+                    if (validStmtCount == 0) {
+                        return "Invalid .fn script: phase(" + phaseMatcher.group(1) + ") in node #" + np.nodeId() + " must contain at least one statement";
                     }
                 }
             }

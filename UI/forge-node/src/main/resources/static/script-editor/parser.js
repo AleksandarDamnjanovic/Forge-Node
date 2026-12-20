@@ -290,6 +290,40 @@ function parseStatementsBlock(blockText) {
   return statements;
 }
 
+function parsePhaseStatementsBlock(blockText) {
+  const lines = blockText
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const statements = [];
+  for (const l of lines) {
+    const wm = l.match(/^wait\s*\(\s*([^)]+)\s*\)$/i);
+    if (wm) {
+      statements.push({
+        left: "wait",
+        op: "wait",
+        right: wm[1].trim(),
+      });
+      continue;
+    }
+    const m = l.match(/^(\$[a-zA-Z0-9_$]+)\s*=\s*(.+)$/);
+    if (m) {
+      statements.push({
+        left: m[1].trim(),
+        op: "=",
+        right: m[2].trim(),
+      });
+    } else {
+      statements.push({
+        left: l,
+        op: "invalid",
+        right: "",
+      });
+    }
+  }
+  return statements;
+}
+
 function parseProgramsSection(rawProg) {
   if (!rawProg) return [];
   const programs = [];
@@ -332,6 +366,21 @@ function parseProgramsSection(rawProg) {
         name,
         conditions: conditions.length ? conditions : [{ left: "$c1", op: "==", right: "1" }],
         results: results.length ? results : [{ left: "$c1", op: "=", right: "1" }],
+      });
+    } else if (/(?:^|[=\s])phase\s*\(/.test(chunk)) {
+      const fnMatch = chunk.match(/^(\$[a-zA-Z0-9_]+)\s*=\s*phase\s*\(/);
+      const funName = fnMatch ? fnMatch[1] : "";
+      const pIdx = chunk.indexOf("phase(");
+      if (pIdx === -1) continue;
+      let inner = chunk.slice(pIdx + "phase(".length).trim();
+      if (inner.endsWith(")")) {
+        inner = inner.slice(0, -1).trim();
+      }
+      const statements = parsePhaseStatementsBlock(inner);
+      programs.push({
+        progType: "phase",
+        funName,
+        statements,
       });
     } else if (chunk.includes("serial")) {
       let funName = "";
@@ -988,6 +1037,18 @@ function serializeFnScript(model) {
           (r) => `            ${r.left} ${r.op} ${r.right}`
         );
         out += resLines.join("\n") + "\n";
+        out += `        );\n`;
+      } else if (p.progType === "phase") {
+        const prefix = p.funName && p.funName.trim() !== "" ? `${p.funName.trim()} = ` : "";
+        const stLines = (p.statements || []).map((st) =>
+          st.op === "wait"
+            ? `            wait(${st.right})`
+            : `            ${st.left} ${st.op || "="} ${st.right}`
+        );
+        out += `        ${prefix}phase(\n`;
+        if (stLines.length > 0) {
+          out += stLines.join("\n") + "\n";
+        }
         out += `        );\n`;
       } else if (p.progType === "serial") {
         const prefix = p.funName && p.funName.trim() !== "" ? `${p.funName.trim()} = ` : "";
@@ -1844,6 +1905,73 @@ function validateFnModel(model) {
             checkVarExists(r.right, "Programs", `valCondition "${p.name}" result`);
           }
         }
+      } else if (p.progType === "phase") {
+        if (!p.funName || !String(p.funName).trim()) {
+          diagnostics.push({
+            severity: "error",
+            nodeIndex: nIdx,
+            section: "Programs",
+            message: `phase program must declare a functional variable (e.g. $ff = phase(...)).`,
+          });
+        } else {
+          checkVarExists(p.funName, "Programs", `phase functional variable`);
+          const fv = localVars.get(p.funName);
+          if (fv) {
+            if (fv.type !== "fun" && fv.type !== "int") {
+              diagnostics.push({
+                severity: "error",
+                nodeIndex: nIdx,
+                section: "Programs",
+                message: `phase functional variable "${p.funName}" must be of type "fun" or "int" (found "${fv.type}").`,
+              });
+            } else if (String(fv.value ?? "").trim() !== "0") {
+              diagnostics.push({
+                severity: "warn",
+                nodeIndex: nIdx,
+                section: "Programs",
+                message: `phase functional variable "${p.funName}" defaults to 0 so it starts when turned to 1 and resets to 0 when done (found "${fv.value}").`,
+              });
+            }
+          }
+        }
+        const stmts = Array.isArray(p.statements) ? p.statements : [];
+        if (stmts.length === 0) {
+          diagnostics.push({
+            severity: "error",
+            nodeIndex: nIdx,
+            section: "Programs",
+            message: `phase "${p.funName || "unnamed"}" must contain at least one statement line.`,
+          });
+        }
+        for (const st of stmts) {
+          if (st.op === "wait") {
+            const rawDur = String(st.right ?? "").trim();
+            if (rawDur.startsWith("$")) {
+              checkVarExists(rawDur, "Programs", `phase "${p.funName || "phase"}" wait duration`);
+            } else if (!/^[0-9]+(?:\.[0-9]+)?$/.test(rawDur)) {
+              diagnostics.push({
+                severity: "error",
+                nodeIndex: nIdx,
+                section: "Programs",
+                message: `phase "${p.funName || "phase"}" wait(${rawDur}) requires a non-negative number of seconds or variable.`,
+              });
+            }
+            continue;
+          }
+          if (st.op !== "=") {
+            diagnostics.push({
+              severity: "error",
+              nodeIndex: nIdx,
+              section: "Programs",
+              message: `phase "${p.funName || "unnamed"}" malformed statement "${st.left}": use "$var = value" or "wait(seconds)".`,
+            });
+            continue;
+          }
+          checkVarExists(st.left, "Programs", `phase "${p.funName || "phase"}" statement`);
+          if (String(st.right).startsWith("$")) {
+            checkVarExists(st.right, "Programs", `phase "${p.funName || "phase"}" statement`);
+          }
+        }
       } else if (p.progType === "serial") {
         if (p.funName) checkVarExists(p.funName, "Programs", `serial "${p.name}" function var`);
         checkVarExists(p.switches, "Programs", `serial "${p.name}" switches`);
@@ -2021,6 +2149,31 @@ function buildValConditionAdminCommand(nodeIndex, p) {
   const funName = p.funName && p.funName.trim() !== "" ? p.funName.trim() : "None";
   args.push(funName);
   return `addValConditionProgram(${args.join(", ")})`;
+}
+
+function buildPhaseSignature(p) {
+  const fun = (p.funName || "").trim();
+  const stmts = (p.statements || []).map((s) =>
+    s.op === "wait" ? `wait(${String(s.right).trim()})` : `${s.left.trim()} = ${String(s.right).trim()}`
+  ).join(" ; ");
+  return `${fun}|${stmts}`;
+}
+
+function buildPhaseAdminCommand(nodeIndex, p) {
+  const stmts = p.statements || [];
+  const funName = p.funName && p.funName.trim() !== "" ? p.funName.trim() : "None";
+  const args = [nodeIndex, funName, stmts.length];
+  for (const st of stmts) {
+    if (st.op === "wait") {
+      const right = String(st.right ?? "").trim();
+      args.push("wait", "wait", right, right.startsWith("$") ? "var" : "value", "wait");
+    } else {
+      const left = String(st.left ?? "").trim();
+      const right = String(st.right ?? "").trim();
+      args.push(left, "var", right, right.startsWith("$") ? "var" : "value", "=");
+    }
+  }
+  return `addPhaseProgram(${args.join(", ")})`;
 }
 
 /**
@@ -2381,6 +2534,49 @@ function computeFnModelDiff(oldModel, newModel) {
           category: "Program Created",
           summary: `${nodeLabel}: Add valCondition "${pName}"`,
           command: buildValConditionAdminCommand(nIdx, newP),
+        });
+      }
+    }
+
+    const oldPhMap = new Map(
+      (oldNode.programs || []).filter((p) => p.progType === "phase" && p.funName).map((p) => [p.funName, p])
+    );
+    const newPhMap = new Map(
+      (newNode.programs || []).filter((p) => p.progType === "phase" && p.funName).map((p) => [p.funName, p])
+    );
+
+    for (const [funName, oldP] of oldPhMap.entries()) {
+      const newP = newPhMap.get(funName);
+      if (!newP) {
+        removeProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Deleted",
+          summary: `${nodeLabel}: Delete phase ${funName}`,
+          command: `removePhaseProgram(${nIdx}, ${funName})`,
+        });
+      } else if (buildPhaseSignature(oldP) !== buildPhaseSignature(newP)) {
+        removeProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Updated",
+          summary: `${nodeLabel}: Remove previous phase ${funName} before update`,
+          command: `removePhaseProgram(${nIdx}, ${funName})`,
+        });
+        addProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Updated",
+          summary: `${nodeLabel}: Update phase ${funName}`,
+          command: buildPhaseAdminCommand(nIdx, newP),
+        });
+      }
+    }
+
+    for (const [funName, newP] of newPhMap.entries()) {
+      if (!oldPhMap.has(funName)) {
+        addProgElemSensorChanges.push({
+          nodeIndex: nIdx,
+          category: "Program Created",
+          summary: `${nodeLabel}: Add phase ${funName}`,
+          command: buildPhaseAdminCommand(nIdx, newP),
         });
       }
     }

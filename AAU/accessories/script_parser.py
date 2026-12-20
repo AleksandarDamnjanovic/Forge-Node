@@ -293,6 +293,7 @@ def parseNodes(factory, __nodes, __globalVars):
         elTrigger = list()
         elSwitch = list()
         valConditions = list()
+        phases = list()
         serials = list()
         funNames= list()
         timeLims = list()
@@ -350,22 +351,28 @@ def parseNodes(factory, __nodes, __globalVars):
                     temp.append(l) 
             l1= temp
             for p in l1:
-                if p.__contains__("valCondition"):
+                pStrip = p.strip()
+                if p.__contains__("valCondition("):
                     a = parseValCondition(p)
                     if a.getFunName() != None:
                         funNames.append(a.getFunName())
                     valConditions.append(a)
-                elif p.__contains__("serial"):
+                elif re.search(r'(?:^|[=\s])phase\s*\(', pStrip):
+                    a = parsePhase(p)
+                    if a.getFunName() != None:
+                        funNames.append(a.getFunName())
+                    phases.append(a)
+                elif p.__contains__("serial("):
                     a = parseSerial(p, vars)
                     if a.getFunName() != None:
                         funNames.append(a.getFunName())
                     serials.append(a)
-                elif p.__contains__("counter"):
+                elif p.__contains__("counter("):
                     a = parseCounter(p)
                     if a.getFunName() != None:
                         funNames.append(a.getFunName())
                     counters.append(a)
-                elif p.__contains__("timeLim"):
+                elif p.__contains__("timeLim("):
                     timeLims.append(parseTimeLims(p))
         except Exception as e:
             logit(f"Program parsing error in node {unitIndex}!!!", 1)
@@ -374,7 +381,7 @@ def parseNodes(factory, __nodes, __globalVars):
 
         __nodes.append(node(unitIndex, unitName, unitTopic, vars, sens, elLists, elTrigger,
                                  elSwitch, valConditions, serials, funNames, timeLims, unitType, slaveOf, masterOf,
-                                 None, None, None, counters, signals, mainEpoch=mainEpoch))
+                                 None, None, None, counters, signals, mainEpoch=mainEpoch, phases=phases))
 
 def parseVariables(line):
     varType= None
@@ -538,7 +545,36 @@ def parseValCondition(text):
     results = list()
     parseStatements(parsing, results)
     
-    return valCondition(name, conditions, results , funName)    
+    return valCondition(name, conditions, results , funName)
+
+def parsePhase(text):
+    fnMatch = re.search(r'(\$[a-zA-Z0-9_]+)\s*=\s*phase\s*\(', text)
+    if fnMatch is None:
+        raise Exception("phase program requires functional variable syntax: $funVar = phase(...)")
+    funName = fnMatch.group(1)
+    openIdx = text.index("phase(", fnMatch.start()) + 6
+    body = text[openIdx:]
+    closeIdx = body.rfind(")")
+    if closeIdx != -1:
+        body = body[:closeIdx]
+    lines = [ln.strip() for ln in body.splitlines() if ln.strip() != ""]
+    statements = list()
+    for ln in lines:
+        waitMatch = re.match(r'^wait\s*\(\s*([0-9]+(?:\.[0-9]+)?|\$[a-zA-Z0-9_\$]+)\s*\)$', ln)
+        if waitMatch is not None:
+            durArg = waitMatch.group(1).strip()
+            durType = "var" if durArg.startswith("$") else "value"
+            statements.append(statement("wait", "wait", durArg, durType, "wait"))
+            continue
+        beforeCount = len(statements)
+        parseStatements([ln], statements)
+        if len(statements) == beforeCount:
+            raise Exception(f"Malformed statement inside phase program {funName}: {ln}")
+        if statements[-1].getCase() != "=":
+            raise Exception(f"phase program {funName} statements must use '=' assignment (found '{statements[-1].getCase()}')")
+    if len(statements) == 0:
+        raise Exception(f"phase program {funName} must contain at least one statement")
+    return phase(funName, statements)    
 
 def parseStatements(parsing, conditions):
     for l in parsing:

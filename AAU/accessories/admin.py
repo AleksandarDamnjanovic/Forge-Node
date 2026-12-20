@@ -5,7 +5,7 @@ from accessories.ks_logger import logit
 import sys
 import script
 import os
-from accessories.script_objects import valCondition, statement
+from accessories.script_objects import valCondition, phase, statement
 
 '''
     This document processes administrative instructions
@@ -546,6 +546,68 @@ def processAdmin(text):
                 else:
                     logit(f"index {index} received by querry, is out of limits", 2)
                     message = "--no result--"
+
+        elif text.__contains__("removePhaseProgram"):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.\-\_\+]+")
+            try:
+                if tokens.__len__() != 3:
+                    raise Exception("incorrect number of arguments")
+                index = int(tokens[1])
+                funName = tokens[2]
+                if support.factory.getNodeByIndex(index) != None:
+                    message = script.removePhaseProgram(index, funName)
+                else:
+                    logit(f"index {index} received by querry, is out of limits", 2)
+                    message = "--no result--"
+            except Exception as e:
+                logit(f"received message {text} in function removePhaseProgram is not properly formated\r\n\t{e}", 2)
+                message = "--message not properly formated--"
+                return message
+
+        elif text.__contains__("addPhaseProgram"):
+            tokens = _extractAdminTokens(text, r"[\$a-z0-9A-Z\.=!><\-\_\+\"\"]+")
+            try:
+                index = int(tokens[1])
+                funName = str(tokens[2])
+                stmtCount = int(tokens[3])
+                if not funName.startswith("$") or stmtCount < 1:
+                    raise Exception("phase requires $funName and at least one statement")
+            except Exception:
+                logit(f"received message {text} in function addPhaseProgram, not properly formated", 2)
+                message = "--message not properly formated--"
+                return message
+
+            if tokens.__len__() != 4 + (stmtCount * 5):
+                logit(f"received message {text} in function addPhaseProgram, not properly formated", 2)
+                message = "--message not properly formated--"
+                return message
+
+            stmts = list()
+            for i in range(stmtCount):
+                a = i * 5
+                leftVar = tokens[4 + a]
+                leftType = tokens[5 + a]
+                rightVal = tokens[6 + a]
+                rightType = tokens[7 + a]
+                op = tokens[8 + a]
+                if op == "wait":
+                    stmts.append(statement("wait", "wait", rightVal, "var" if str(rightVal).startswith("$") else "value", "wait"))
+                    continue
+                if not leftVar.startswith("$"):
+                    raise Exception("Phase left variable name not properly formated!")
+                if op != "=":
+                    raise Exception("Phase statement operator must be '='")
+                if rightType == "string" and not (len(rightVal) >= 2 and rightVal.startswith('"') and rightVal.endswith('"')):
+                    rightVal = f'"{rightVal}"'
+                stmts.append(statement(leftVar, "var" if leftVar.startswith("$") else leftType,
+                                       rightVal, "var" if str(rightVal).startswith("$") else rightType, "="))
+
+            ph = phase(funName, stmts)
+            if support.factory.getNodeByIndex(index) != None:
+                message = script.addPhaseProgram(index, ph)
+            else:
+                logit(f"index {index} received by querry, is out of limits", 2)
+                message = "--no result--"
 
         # 📎 provided arguments are node index and variable name
         # 📎 both arguments are forwarded to removeVariable function in script.py

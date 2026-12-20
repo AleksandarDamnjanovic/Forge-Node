@@ -61,6 +61,7 @@
       scanText(p.lastIndex);
       scanText(p.targetVar);
       scanText(p.tick);
+      scanText(p.funName);
       scanText(p.functionVar);
       scanText(p.start);
       scanText(p.end);
@@ -68,9 +69,15 @@
         scanText(c.left);
         scanText(c.right);
       });
+      (p.results || []).forEach((r) => {
+        scanText(r.left);
+        scanText(r.right);
+      });
       (p.statements || []).forEach((st) => {
         scanText(st.target);
         scanText(st.value);
+        scanText(st.left);
+        scanText(st.right);
       });
     });
     return refs;

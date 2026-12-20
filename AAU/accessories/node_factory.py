@@ -268,6 +268,26 @@ class nodeFactory:
                 text = f"{text}{varText}"
                 varText = ""
             varText = ""
+            for ph in n.getPhases():
+                varText = f"\t\t{ph.getFunName()} = phase(\n"
+                stmts = ph.getStatements()
+                if len(stmts) == 0:
+                    varText = f"{varText}\t\t);\n"
+                else:
+                    for i in range(0, len(stmts)):
+                        st = stmts[i]
+                        if st.getCase() == "wait":
+                            stmtLine = f"wait({st.getRightSide()})"
+                        else:
+                            stmtLine = f"{st.getLeftSide()} {st.getCase()} {st.getRightSide()}"
+                        varText = f"{varText}\t\t\t{stmtLine}"
+                        if i == len(stmts) - 1:
+                            varText = f"{varText});\n"
+                        else:
+                            varText = f"{varText}\n"
+                text = f"{text}{varText}"
+                varText = ""
+            varText = ""
             for v in n.getTimeLimits():
                 varText= f"\t\ttimeLim({v.getFunction()}, {v.getStart()}, {v.getEnd()});\n"
                 text = f"{text}{varText}"
@@ -769,6 +789,14 @@ class nodeFactory:
                     return True
             for st in vc.getResult():
                 if st.getLeftSide() == ref or st.getRightSide() == ref:
+                    return True
+        for ph in n.getPhases():
+            if ph.getFunName() == ref:
+                return True
+            for st in ph.getStatements():
+                if st.getCase() != "wait" and st.getLeftSide() == ref:
+                    return True
+                if st.getRightSide() == ref:
                     return True
         for c in n.getCounters():
             if ref in (c.getFunName(), c.getEpoh(), c.getTargetVar()):

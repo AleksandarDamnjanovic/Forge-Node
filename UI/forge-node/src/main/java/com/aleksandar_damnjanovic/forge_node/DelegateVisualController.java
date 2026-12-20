@@ -788,6 +788,9 @@ public class DelegateVisualController {
 					.body(Map.of("ok", false, "error", "MQTT worker not ready"));
 		}
 		bridge.recordLocalWrite(nodeIndex, normVar, rawVal);
+		if (rawVal.isEmpty() || "null".equalsIgnoreCase(rawVal)) {
+			scheduler.schedule(bridge::requestReferencedReads, 260, TimeUnit.MILLISECONDS);
+		}
 		return ResponseEntity.ok(Map.of(
 				"ok", true,
 				"nodeIndex", nodeIndex,
@@ -873,7 +876,8 @@ public class DelegateVisualController {
 		}
 		for (Map<String, Object> item : collectAllItems(widget)) {
 			String kind = stringVal(item.get("kind")).toLowerCase(Locale.ROOT);
-			if ("sensor".equals(kind) || "node".equals(kind)) {
+			if ("sensor".equals(kind) || "signal".equals(kind) || "node".equals(kind)
+					|| "group".equals(kind) || "array".equals(kind)) {
 				continue;
 			}
 			int itemNode = parseInt(item.get("nodeIndex"), -1);
@@ -916,26 +920,34 @@ public class DelegateVisualController {
 	}
 
 	@SuppressWarnings("unchecked")
+	private static void collectItemsRecursive(List<?> items, List<Map<String, Object>> out, int depth) {
+		if (items == null || depth > 5) {
+			return;
+		}
+		for (Object itemObj : items) {
+			if (!(itemObj instanceof Map<?, ?> im)) {
+				continue;
+			}
+			Map<String, Object> map = (Map<String, Object>) im;
+			out.add(map);
+			if (map.get("members") instanceof List<?> subMembers) {
+				collectItemsRecursive(subMembers, out, depth + 1);
+			}
+		}
+	}
+
 	private static List<Map<String, Object>> collectAllItems(Map<String, Object> widget) {
 		List<Map<String, Object>> out = new ArrayList<>();
 		Object pagesObj = widget.get("pages");
 		if (pagesObj instanceof List<?> pages && !pages.isEmpty()) {
 			for (Object pObj : pages) {
 				if (pObj instanceof Map<?, ?> pm && pm.get("items") instanceof List<?> items) {
-					for (Object itemObj : items) {
-						if (itemObj instanceof Map<?, ?> im) {
-							out.add((Map<String, Object>) im);
-						}
-					}
+					collectItemsRecursive(items, out, 0);
 				}
 			}
 		}
 		if (out.isEmpty() && widget.get("items") instanceof List<?> topItems) {
-			for (Object itemObj : topItems) {
-				if (itemObj instanceof Map<?, ?> im) {
-					out.add((Map<String, Object>) im);
-				}
-			}
+			collectItemsRecursive(topItems, out, 0);
 		}
 		return out;
 	}
@@ -943,6 +955,10 @@ public class DelegateVisualController {
 	private static Set<Integer> collectReferencedNodeIndices(Map<String, Object> widget) {
 		Set<Integer> refs = new LinkedHashSet<>();
 		for (Map<String, Object> item : collectAllItems(widget)) {
+			String kind = stringVal(item.get("kind")).toLowerCase(Locale.ROOT);
+			if ("group".equals(kind) || "array".equals(kind)) {
+				continue;
+			}
 			int idx = parseInt(item.get("nodeIndex"), -1);
 			if (idx >= 0) {
 				refs.add(idx);
@@ -978,12 +994,13 @@ public class DelegateVisualController {
 				if (!"list".equals(el.elType)) continue;
 				List<String> vals = parseArrayTokens(n.variables.get(normalizeVarKey(el.listValues)));
 				List<String> names = parseArrayTokens(n.variables.get(normalizeVarKey(el.listNames)));
+				int optCount = Math.max(names.size(), vals.size());
 				List<Map<String, String>> opts = new ArrayList<>();
-				for (int i = 0; i < vals.size(); i++) {
-					String val = vals.get(i);
-					String lbl = i < names.size() ? names.get(i) : val;
+				for (int i = 0; i < optCount; i++) {
+					String idxStr = String.valueOf(i);
+					String lbl = i < names.size() ? names.get(i) : (i < vals.size() ? vals.get(i) : idxStr);
 					Map<String, String> opt = new LinkedHashMap<>();
-					opt.put("value", val);
+					opt.put("value", idxStr);
 					opt.put("label", lbl);
 					opts.add(opt);
 				}

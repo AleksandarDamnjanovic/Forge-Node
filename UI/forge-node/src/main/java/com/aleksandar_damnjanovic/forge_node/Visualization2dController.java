@@ -115,7 +115,7 @@ public class Visualization2dController {
 	private static String sanitizeItemKind(Object raw) {
 		String k = raw == null ? "sensor" : String.valueOf(raw).trim().toLowerCase(Locale.ROOT);
 		return switch (k) {
-			case "sensor", "switch", "variable", "element", "node" -> k;
+			case "sensor", "signal", "switch", "trigger", "list", "variable", "element", "node", "group", "array" -> k;
 			default -> "sensor";
 		};
 	}
@@ -153,8 +153,13 @@ public class Visualization2dController {
 
 	@SuppressWarnings("unchecked")
 	private List<Map<String, Object>> sanitizeItems(Object rawItems) {
+		return sanitizeItems(rawItems, 0);
+	}
+
+	@SuppressWarnings("unchecked")
+	private List<Map<String, Object>> sanitizeItems(Object rawItems, int depth) {
 		List<Map<String, Object>> clean = new ArrayList<>();
-		if (!(rawItems instanceof List<?> list)) {
+		if (!(rawItems instanceof List<?> list) || depth > 4) {
 			return clean;
 		}
 		for (Object entry : list) {
@@ -167,8 +172,9 @@ public class Visualization2dController {
 			if (itemId == null) {
 				itemId = "item_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
 			}
+			String kind = sanitizeItemKind(src.get("kind"));
 			item.put("id", itemId);
-			item.put("kind", sanitizeItemKind(src.get("kind")));
+			item.put("kind", kind);
 			item.put("label", src.get("label") != null ? String.valueOf(src.get("label")).trim() : "");
 			item.put("description", src.get("description") != null ? String.valueOf(src.get("description")).trim() : "");
 			boolean showNodeMeta = !src.containsKey("showNodeMeta")
@@ -179,6 +185,11 @@ public class Visualization2dController {
 			item.put("readingVar", src.get("readingVar") != null ? String.valueOf(src.get("readingVar")).trim() : "");
 			item.put("forceVar", src.get("forceVar") != null ? String.valueOf(src.get("forceVar")).trim() : "");
 			item.put("elementType", src.get("elementType") != null ? String.valueOf(src.get("elementType")).trim() : "");
+			item.put("memberKind", src.get("memberKind") != null ? sanitizeItemKind(src.get("memberKind")) : "");
+			if ("group".equals(kind) || "array".equals(kind) || src.get("members") instanceof List<?>) {
+				Object rawMembers = src.get("members");
+				item.put("members", rawMembers instanceof List<?> ? sanitizeItems(rawMembers, depth + 1) : new ArrayList<>());
+			}
 			item.put("onValue", src.get("onValue") != null ? String.valueOf(src.get("onValue")).trim() : "1");
 			item.put("offValue", src.get("offValue") != null ? String.valueOf(src.get("offValue")).trim() : "0");
 			item.put("unit", src.get("unit") != null ? String.valueOf(src.get("unit")).trim() : "");

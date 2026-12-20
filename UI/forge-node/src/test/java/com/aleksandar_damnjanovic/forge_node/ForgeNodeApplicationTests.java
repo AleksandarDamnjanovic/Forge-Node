@@ -2134,6 +2134,7 @@ class ForgeNodeApplicationTests {
 							"imageUrl", imageUrl,
 							"items", java.util.List.of(
 									java.util.Map.of("kind", "sensor", "label", "Room Temp", "nodeIndex", 3, "readingVar", "$res01", "forceVar", "$e1", "x", 25.0, "y", 30.0),
+									java.util.Map.of("kind", "signal", "label", "Hall Motion", "nodeIndex", 3, "readingVar", "$sig1", "forceVar", "$sigForce", "x", 35.0, "y", 30.0),
 									java.util.Map.of("kind", "switch", "label", "Chandelier", "nodeIndex", 3, "readingVar", "$c2", "forceVar", "$f2", "onValue", "1", "offValue", "0", "x", 60.0, "y", 45.0)
 							)
 					),
@@ -2141,7 +2142,40 @@ class ForgeNodeApplicationTests {
 							"name", "5th Floor",
 							"imageUrl", imageUrl,
 							"items", java.util.List.of(
-									java.util.Map.of("kind", "element", "elementType", "list", "label", "HVAC Mode", "nodeIndex", 3, "readingVar", "$l1", "forceVar", "$lf1", "x", 50.0, "y", 50.0)
+									java.util.Map.of("kind", "list", "elementType", "list", "label", "HVAC Mode", "nodeIndex", 3, "readingVar", "$l1", "forceVar", "$lf1", "x", 50.0, "y", 50.0),
+									java.util.Map.of("kind", "trigger", "elementType", "trigger", "label", "Custom Text", "nodeIndex", 3, "readingVar", "$t1", "forceVar", "$ft1", "x", 70.0, "y", 50.0),
+									java.util.Map.of(
+											"kind", "group",
+											"memberKind", "switch",
+											"label", "All Hall Lights",
+											"x", 20.0,
+											"y", 75.0,
+											"members", java.util.List.of(
+													java.util.Map.of("kind", "switch", "label", "Hall 1", "nodeIndex", 4, "readingVar", "$c8", "forceVar", "$f8"),
+													java.util.Map.of("kind", "switch", "label", "Hall 2", "nodeIndex", 5, "readingVar", "$c9", "forceVar", "$f9")
+											)
+									),
+									java.util.Map.of(
+											"kind", "array",
+											"label", "Zone Controls",
+											"x", 80.0,
+											"y", 75.0,
+											"members", java.util.List.of(
+													java.util.Map.of(
+															"kind", "group",
+															"memberKind", "switch",
+															"label", "Living Zone",
+															"members", java.util.List.of(
+																	java.util.Map.of("kind", "switch", "label", "Spot A", "nodeIndex", 6, "readingVar", "$c10", "forceVar", "$f10"),
+																	java.util.Map.of("kind", "switch", "label", "Spot B", "nodeIndex", 7, "readingVar", "$c11", "forceVar", "$f11")
+															)
+													),
+													java.util.Map.of("kind", "trigger", "elementType", "trigger", "label", "Scene Text", "nodeIndex", 6, "readingVar", "$t9", "forceVar", "$ft9"),
+													java.util.Map.of("kind", "list", "elementType", "list", "label", "Zone Mode", "nodeIndex", 6, "readingVar", "$l9", "forceVar", "$lf9"),
+													java.util.Map.of("kind", "sensor", "label", "Zone Temp", "nodeIndex", 6, "readingVar", "$res09", "forceVar", "$senF9"),
+													java.util.Map.of("kind", "signal", "label", "Zone Motion", "nodeIndex", 6, "readingVar", "$sig9", "forceVar", "$sigF9")
+											)
+									)
 							)
 					)
 			));
@@ -2175,13 +2209,30 @@ class ForgeNodeApplicationTests {
 			String authId = String.valueOf(savedWidgetMap.get("id"));
 			createdWidgetIds.add(authId);
 
-			// ForceVar policy unit checks: sensor forceVar and switch readingVar must be denied; switch/element forceVar allowed
+			// ForceVar policy unit checks: sensor/signal forceVar and control/readingVar must be denied; switch/trigger/list forceVar allowed
 			org.junit.jupiter.api.Assertions.assertTrue(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 3, "$f2"));
 			org.junit.jupiter.api.Assertions.assertTrue(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 3, "$lf1"));
+			org.junit.jupiter.api.Assertions.assertTrue(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 3, "$ft1"));
 			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 3, "$c2"));
+			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 3, "$l1"));
+			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 3, "$t1"));
 			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 3, "$res01"));
 			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 3, "$e1"));
+			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 3, "$sig1"));
+			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 3, "$sigForce"));
 			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 2, "$f2"));
+			// Nested Group & Array members forceVar policy checks
+			org.junit.jupiter.api.Assertions.assertTrue(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 4, "$f8"));
+			org.junit.jupiter.api.Assertions.assertTrue(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 5, "$f9"));
+			org.junit.jupiter.api.Assertions.assertTrue(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 6, "$f10"));
+			org.junit.jupiter.api.Assertions.assertTrue(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 7, "$f11"));
+			org.junit.jupiter.api.Assertions.assertTrue(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 6, "$ft9"));
+			org.junit.jupiter.api.Assertions.assertTrue(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 6, "$lf9"));
+			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 4, "$c8"));
+			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 6, "$t9"));
+			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 6, "$l9"));
+			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 6, "$senF9"));
+			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 6, "$sigF9"));
 
 			// Plain-text login rejected; wrong hash rejected
 			mockMvc.perform(post("/api/delegate/visual/login")
@@ -2211,7 +2262,12 @@ class ForgeNodeApplicationTests {
 							.header("Authorization", "Bearer " + visualToken))
 					.andExpect(status().isOk())
 					.andExpect(jsonPath("$.ok").value(true))
-					.andExpect(jsonPath("$.visual.pages[1].name").value("5th Floor"));
+					.andExpect(jsonPath("$.visual.pages[1].name").value("5th Floor"))
+					.andExpect(jsonPath("$.visual.pages[1].items[2].kind").value("group"))
+					.andExpect(jsonPath("$.visual.pages[1].items[2].members.length()").value(2))
+					.andExpect(jsonPath("$.visual.pages[1].items[3].kind").value("array"))
+					.andExpect(jsonPath("$.visual.pages[1].items[3].members[0].kind").value("group"))
+					.andExpect(jsonPath("$.visual.pages[1].items[3].members[0].members.length()").value(2));
 
 			mockMvc.perform(get("/api/delegate/visual/images/" + uploadedFilename)
 							.header("Authorization", "Bearer " + visualToken))
