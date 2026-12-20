@@ -114,6 +114,17 @@ Whenever user asks to do something with its home or company automation that is b
   - $epoch is integer variable holding the pause in seconds before the counter executes.
   - $var is the target variable to affect (must be a switch control variable, a switch force variable, or a `fun` variable).
   - $tick is an integer variable (initialized to `0`) recording the starting moment in system milliseconds.
+- phase program. Example:
+  ```
+  $ff = phase(
+      $a = 1
+      wait(2.5)
+      $b = 10
+  );
+  ```
+  - Must start with its functional variable (`$ff = phase(`), defaulting to `0`. Setting `$ff` to `1` starts execution from top to bottom.
+  - Statements are separated by new lines (`$var = <value|$var>` assignments or non-blocking `wait(<floatSeconds|$var>)` delays).
+  - After all statements finish executing, AAU automatically sets `$ff` back to `0` (setting `$ff` to `0` mid-wait aborts execution and resets to step 1).
 
 ## App functions
 App can take 16 different commands with or without arguments in order to process user's request. Arguments are provided in the way `command` `firstArgument` `secondArgument`; examples `write-variable 1 \$var1 25`, `change-list-value 3 \$newVal 2`. Down is provided list of functions(commands) with arguments.

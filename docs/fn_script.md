@@ -4,7 +4,7 @@
 As is said in previous paragraph, AAU functionalities are based on script that is called .fn script, and understanding of how this script works in necessary for agent to be able to operate with the entire system.
 First of all, scrip is divided in nodes. Every node starts with header, than { opening swirly brackets, than variable section that is contained in between opening <variables> and closing </variables> tags, than sensors section that is contained in between opening <sensors> and closing </sensors> tags, than elements section that is contained in between opening <elements> and closing </elements> tag and finally programs section that is contained in between opening <programs> and closing </programs> tag. After closing programs tag, must be closing \} bracket in order to signalize the end of node.
 
-> **Important — Per-Node Epoch & `main_epoch`:** AAU schedules each node (`MASTER`, `SLAVE`, `SHUNT`, `BRIDGE`) independently using its own deadline: by default `24 hours (86400s)`, shortened to the shortest active sensor (`sensor(...)`) or timed program (`serial`, `counter`, `timeLim`) interval on **that** node (waking other nodes immediately if cross-node globals or `DELEGATE` `RI_` commands modify their state). Any scheduled node (including `MASTER`) can also include `<meta>` with `main_epoch = <seconds>` (fractional seconds supported, e.g., `main_epoch = 0.02` for 20 ms) to override sensor epochs for that node. `DELEGATE` nodes keep their own `<meta> epoh=...` polling interval, and `RI_` write orders from a `DELEGATE` execute immediately on the target node.
+> **Important — Per-Node Epoch & `main_epoch`:** AAU schedules each node (`MASTER`, `SLAVE`, `SHUNT`, `BRIDGE`) independently using its own deadline: by default `24 hours (86400s)`, shortened to the shortest active sensor (`sensor(...)`) or timed program (`serial`, `counter`, `timeLim`, or an active `phase` waiting on `wait(...)`) interval on **that** node (waking other nodes immediately if cross-node globals or `DELEGATE` `RI_` commands modify their state). Any scheduled node (including `MASTER`) can also include `<meta>` with `main_epoch = <seconds>` (fractional seconds supported, e.g., `main_epoch = 0.02` for 20 ms) to override sensor epochs for that node. `DELEGATE` nodes keep their own `<meta> epoh=...` polling interval, and `RI_` write orders from a `DELEGATE` execute immediately on the target node.
 ### Header
 Header always starts with node index and then ( opening bracket, than in the form of argument wrapped with quotation marks is name of the node in human readable form (UTF-8 text supporting Latin, Cyrillic, and other national alphabets; cannot contain `"`, `{`, `}`, or line breaks), comma in between the arguments, than another argument also wrapped in quotation marks is name of the node that is going to be used for machine communication(Latin alphabet `[a-zA-Z0-9_-]+` only; this name can't contain empty spaces or special signs), comma again and at the end of header must be enclosed with angle brackets, a type of node(possible values are MASTER, SLAVE, SHUNT, BRIDGE, DELEGATE and STREAM)
 EXAMPLE: `1("First floor", "1f", [MASTER])` so if user asks of agent to do something on the first floor by using Forge Node, agent should know that order is about this node.
@@ -68,7 +68,7 @@ The purpose of variables is to hold values that are going to be used by the syst
     2. float(number with decimal point) example `float $hey = 23.20`
     3. string(textual values), strings values must be wrapped with quotation marks like `string $bob = "bob the builder"`
     4. array can hold both, integers(`array $intarray = [0, 1, 2]`), strings(`array $stringarray = ["hi", "hey", "ho"]`) and other variable names(`array $varnames = [$c1, $c2, $d8]`). also, array can hold a range of integer values like `array $rangeexample = [0-255]`.
-    5. fun, this is a special case variable that stores integer values (`0` or `1`). Variables of this type are used to enable/disable functions (`serial`, `valCondition`, `counter`) or act as conditions in `valCondition`. They can also be marked `global` so they can be shared across nodes and delegated to `DELEGATE` nodes.
+    5. fun, this is a special case variable that stores integer values (`0` or `1`). Variables of this type are used to enable/disable functions (`serial`, `valCondition`, `counter`, `phase`) or act as conditions in `valCondition`. They can also be marked `global` so they can be shared across nodes and delegated to `DELEGATE` nodes.
 Example of entire Variables section
 ```
 <variables>
@@ -91,7 +91,7 @@ Apart from sensors, elements are those members of the node that can be both read
 - **list("ACmodes", 0, $acModes, $acModeNames, $ACselectedMode, $fl1)** list is basically the same as trigger but with one difference: while the value from trigger is taken directly on the controlled unit, the value of list is taken as an index. For example, with trigger you send a value directly to the transmitter; with list you define selectable modes like `[off, heating, cooling]` or a range array like `[0-255]`, and sending index `0` selects `off`. First argument is the name of the list in human readable form. Second argument is the index of this transmitter on the controlled unit. Third is the list of selectable elements as integers (e.g. `[0, 1, 2]` or `[0-255]`); fourth is the matching list of display strings (e.g. `["off", "heating", "cooling"]` or `[0-255]`). Fifth and sixth arguments are selected index in programmable mode and in force mode. In `FN Delegate`, lists with more than 10 options (such as `0–255` channels) render as a slider instead of individual option buttons.
 
 ### Programs
-Programs are where true power of .fn lies. At the moment, there are four types of programs: `valCondition`, `serial`, `counter`, and `timeLim`. `valCondition`, `serial`, and `counter` can be named with a `fun` variable, while `timeLim` can't. Type of variable that is used to name a program is `fun`.
+Programs are where true power of .fn lies. At the moment, there are five types of programs: `valCondition`, `phase`, `serial`, `counter`, and `timeLim`. `valCondition`, `serial`, and `counter` can optionally be named with a `fun` variable, `phase` **requires** a functional variable (`$funVar = phase(...)`), while `timeLim` takes an existing `fun` variable as its first argument. Type of variable that is used to name a program is `fun`.
 
 - **valCondition(textName, conditions, result)**;
 ```
@@ -105,6 +105,28 @@ $example = valCondition(
 ```
 In this case $example is name of this functions. Type of variable is fun and type of function is `valCondition`. If you don't need named function, simply don't name it; just write `valCondition(` without `$example` = part.
 `valCondition` function has three arguments, or better to say three groups of arguments. First argument is function name in human readable form. Second argument is one or more conditions separated by new line; all of conditions must be true in order result to be executed. Result can also have one or more statements separated by new line.
+
+- **$funVar = phase(...);**
+        The `phase` program works like a sequential routine or function. It **must** begin with its functional variable assignment (`$ff = phase(`), followed inside parentheses by one statement per line, ending with `);`:
+  - **Assignment statements (`$var = <value | $otherVar>`):** Executed strictly one row after another in exact top-to-bottom order. Local variables, quoted strings, numbers, variable-to-variable copies (including reading values updated by earlier lines in the same `phase`), and cross-node global references (`$<nodeIndex>$<varName>`) are all supported.
+  - **`wait(<seconds>)` function:** Inserts a non-blocking floating-point delay (e.g. `wait(2.5)` or variable `wait($delay)`) between statements. AAU immediately emits MQTT updates produced by statements before `wait(...)`, shortens the node's next scheduled wakeup to the `wait` deadline without blocking other nodes, and resumes at the statement immediately after `wait(...)` once the interval elapses.
+  - **Lifecycle (`0` → `1` → `0`):** The functional variable defaults to `0`. Setting it to `1` (by another program, `DELEGATE`, or `writeVar`) starts execution from step 1; resetting it to `0` mid-wait aborts execution back to step 1, and once the final statement completes, AAU automatically sets the functional variable back to `0`.
+```fn
+$ff = phase(
+    $a = 1
+    wait(2.5)
+    $b = 10
+);
+```
+```fn
+$eveningScene = phase(
+    $c1 = 1
+    wait(1.0)
+    $2$c1 = 1
+    wait($stepDelay)
+    $statusText = "ready"
+);
+```
 
 - **serial(textName, listOfSwitches, epoh, timeStamp, lastIndex);**
         Program serial have purpose to turn on one switch from provided list of switches, when time comes. Program starts from switch with index provided in fifth argument, and keeps it on till the epoch provided in third argument in seconds ends. Then `timeStamp` provided in forth argument changes to current time and the new epoch starts from the beginning turning on next switch from the list... so on till the end of the list. When list ends, it starts from the beginning in the same fashion. Timestamp default value is 0, so always when you define `timeStamp` variable, you are going to set it with value of 0;

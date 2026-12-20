@@ -7,7 +7,7 @@ Use this specification to design and generate valid `.fn` scripts for **Forge No
 ## 1. System Architecture
 - **Mosquitto MQTT Broker (TLS, port 8883):** Central message bus. Each hardware/wrapper node communicates on a topic equal to its `<machine_topic>` (no spaces) using its own MQTT credentials.
 - **AAU (Autonomous Automation Unit):** Executes the `.fn` script in an infinite loop. Every cycle (`refresh()`):
-  1. **Phase 1 (Programs):** Evaluates all nodes' `<programs>` (`timeLim` → `counter` → `valCondition` → `serial` → `counter`), updating local and `global` variables across all nodes.
+  1. **Phase 1 (Programs):** Evaluates all nodes' `<programs>` (`timeLim` → `counter` → `valCondition` → `phase` → `serial` → `counter`), updating local and `global` variables across all nodes.
   2. **Phase 2 (Outputs):** Generates MQTT instructions (`I_<node>_C_<idx>_<val>` for switches, `I_<node>_T_<idx>_<val>` for triggers/lists, `I_<node>_S_<idx>` for sensors) and sends them to nodes.
   - Hardware nodes reply with confirmations (`Cr_<node>_C_<idx>_<val>`, `Cr_<node>_R_<idx>_<val>`, `Ci_<node>_SI_<idx>_<msg>`).
 - **Execution Interval (`epoh`) & 24-Hour Default:** AAU's default `epoh` is **24 hours (`86400` seconds)**. Every cycle (`rerun()`), AAU sleeps for the smallest active sensor/program interval across all nodes (`>= 1` second). **If no sensor or timed program (`serial`, `counter`, `timeLim`) defines a shorter epoch, AAU will pause 24 hours between two reruns!** To minimize the pause between reruns in scripts that have no timed sensors (or only `NULL`-epoch sensors), always add a **dummy sensor** with a short epoch (e.g. `sensor("dummy", 0, $e1, $res01)` with `int $e1 = 5` or `10`). **Never** set a sensor or program `epoh` variable to `0` (causes `0.1s` busy-looping).
@@ -69,7 +69,7 @@ One declaration per line: `[global] <type> $<name> = <value>`
   - `float`: Decimal (`global float $t = 0.0`).
   - `string`: Text in quotes (`string $f1 = ""`). Avoid spaces inside string values (parser splits lines by spaces). Use `""` for empty string.
   - `array`: `[0, 1, 2]`, `["off", "cool", "heat"]`, `[0-255]`, or variable refs `[$c1, $2$c1]`.
-  - `fun`: Integer (`0` or `1`) used to enable/disable programs or act as scene/condition triggers. **Can be `global`** (e.g. `global fun $scene = 0`) so `DELEGATE` nodes or other nodes can toggle it.
+  - `fun`: Integer (`0` or `1`) used to enable/disable programs or act as scene/condition/phase triggers. **Can be `global`** (e.g. `global fun $scene = 0`) so `DELEGATE` nodes or other nodes can toggle it.
 
 ### 3.2 `<sensors>`
 - `sensor("<name>", <hwIdx>, <$epochVar | NULL>, $<resultVar>)`
@@ -120,6 +120,16 @@ All program statements end with `;` (except `valCondition` body lines before `);
    ```fn
    timeLim($lightsON, $start, $end);
    ```
+5. **`phase`** (sequential routine bound to a `fun`/`int` variable defaulting to `0`; executes lines in exact top-to-bottom order when set to `1`, supports non-blocking `wait(<seconds | $var>)`, and resets its functional variable back to `0` when done):
+   ```fn
+   $ff = phase(
+       $a = 1
+       wait(2.5)
+       $b = 10
+   );
+   ```
+   - Every line inside `phase(...)` is either an assignment (`$target = <expr>`) or `wait(<floatSeconds | $var>)`.
+   - When AAU encounters `wait(2.5)`, it publishes updates from prior statements immediately, schedules wakeup after `2.5s`, resumes from the next statement after the delay, and sets `$ff = 0` after the last statement completes (setting `$ff = 0` mid-wait aborts cleanly).
 
 ---
 

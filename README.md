@@ -3,11 +3,9 @@
 # Forge Node
 
 ## News
-- Since December 13: Added **`fn-api-bridge`** ([`UI/fn-api-bridge`](./UI/fn-api-bridge) + [`fn-api-bridge/`](./fn-api-bridge)) — an optional companion HTTPS/SSE-to-MQTTS container (`10444:443`) that lets hardware and wrapper nodes communicate over HTTPS (`GET /api/node/stream/{topic}` SSE, `POST /api/node/publish/{topic}`, and single-socket `POST /api/node/sync/{topic}` for ESP8266) using their MQTT credentials while Forge Node pushes broker settings and CA certificates.
-- Since December 13: Added **Synchronized Command Groups** (`array $group_r = [$1$rf, $2$rf, ...]` in `[DELEGATE]` `<meta>`) with slider controls and multi-node sync in `DelegateAndroid`, plus per-type **Save / Share** media & file support (images, animated GIFs, video, audio, text, and PDF/binary metadata + Save).
-- Since December 12: Added **`STREAM`** node auto-attach/detach with `fn-streamer`, live connection badges across Forge Node Dashboard / `.fn` Script Studio / Node Map / MQTT Monitor, and the [`STREAM.py`](./NODES/Wrappers/python/STREAM.py) + [`gui_streamer_example.py`](./NODES/Wrappers/python/gui_streamer_example.py) Python Tkinter streamer GUI.
-- Since December 11: Forge Node supports sub-second epochs (less than 1 second) and per-node scheduling — you can set `main_epoch` (e.g., `main_epoch = 0.02` for 20 ms) in a node's `<meta>` section (including `MASTER` nodes) or use fractional sensor epochs, while `DELEGATE` value-change commands execute instantly.
-- Since December 8: you can download `fn_ai_guide.md` and feed it to your favorite AI assistant (Gemini, Grok, ChatGPT, or any other) to teach it how to write `.fn` scripts for you.
+- **December 20:** Added the **`phase`** program (`$ff = phase(...)`) to `.fn` scripts, AAU, parser, and `.fn` Script Studio, enabling line-by-line sequential execution, non-blocking **`wait(<seconds>)`** delays via AAU's scheduler, and automatic `1 → 0` completion reset.
+- **December 20:** Upgraded Dashboard **Visualization** with a live **Node Map** shortcut and a full **2D Visualization Studio** (Full/Half centered cards, multi-set floor/zone images, Sensors, Signals, Switches, Triggers, named/slider Lists, Node Markers, synchronized **Sync Groups**, and **Element Arrays** with nested groups).
+- **December 20:** Added **2D Visuals** support to **`DelegateAndroid`** (`FN Delegate`) using SHA-256 credentials and strict force-variable-only writes, featuring proportional pin scaling, interactive Sync Group & Array dialogs, a full-screen aspect-preserving canvas with swipe switching across sets, and a tap-to-reveal floating menu.
 
 ## Useful links
 - [YouTube tutorials](https://www.youtube.com/playlist?list=PLGrycSvrOKWc)

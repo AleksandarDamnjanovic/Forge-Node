@@ -2,7 +2,7 @@
 
 Now, we are in completely different dimension. Now, we are talking about sending commands to AAU over the administrative channel, or how to communicate with AAU in commanding way 👮🏻
 
-At the moment, there are 19 functions that you can sent to admin channel on your mqtt server in order to make AAU to obey.
+At the moment, there are 34 functions that you can send to the admin channel on your mqtt server in order to make AAU obey.
 
 In all of cases argument index is index of the node that is affected. name is actual element that is affected like switch or variable.
 
@@ -38,3 +38,5 @@ In all of cases argument index is index of the node that is affected. name is ac
 30. **getSignalReadings**(index, name) *returns the latest signal string (up to 10 characters, no spaces) from the signal by provided name on the node with provided index*
 31. **addSignal**(index, name, sigIndex, readingsVar) *adds a `signal("name", sigIndex, readingsVar)` inside `<sensors>` on the node with provided index*
 32. **removeSignal**(index, name) *removes a signal by provided name from the node with provided index*
+33. **addPhaseProgram**(index, funName, stmtCount, ...statements...) *creates a `phase` routine program on `index` assigned to `funName` (`$ff`); each statement passes 5 arguments: `leftVar, leftType, rightVal, rightType, op` where `op` is `=` for assignment or `wait` (`wait, wait, <seconds|$var>, value|var, wait`) for `wait(...)`*
+34. **removePhaseProgram**(index, funName) *removes a `phase` program by its functional variable name (`$ff`) from the node with provided index*

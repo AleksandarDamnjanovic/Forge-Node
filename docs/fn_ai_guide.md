@@ -7,7 +7,7 @@ Use this specification to design and generate valid `.fn` scripts for **Forge No
 ## 1. System Architecture
 - **Mosquitto MQTT Broker (TLS, port 8883):** Central message bus. Each hardware/wrapper node communicates on a topic equal to its `<machine_topic>` (no spaces) using its own MQTT credentials.
 - **AAU (Autonomous Automation Unit):** Executes the `.fn` script in an infinite loop. Every cycle (`refresh()`):
-  1. **Phase 1 (Programs):** Evaluates all nodes' `<programs>` (`timeLim` → `counter` → `valCondition` → `serial` → `counter`), updating local and `global` variables across all nodes.
+  1. **Phase 1 (Programs):** Evaluates all nodes' `<programs>` (`timeLim` → `counter` → `valCondition` → `phase` → `serial` → `counter`), updating local and `global` variables across all nodes.
   2. **Phase 2 (Outputs):** Generates MQTT instructions (`I_<node>_C_<idx>_<val>` for switches, `I_<node>_T_<idx>_<val>` for triggers/lists, `I_<node>_S_<idx>` for sensors) and sends them to nodes.
   - Hardware nodes reply with confirmations (`Cr_<node>_C_<idx>_<val>`, `Cr_<node>_R_<idx>_<val>`, `Ci_<node>_SI_<idx>_<msg>`).
 - **Execution Interval (`epoh`) & 24-Hour Default:** AAU's default `epoh` is **24 hours (`86400` seconds)**. Every cycle (`rerun()`), AAU sleeps for the smallest active sensor/program interval across all nodes (`>= 1` second). **If no sensor or timed program (`serial`, `counter`, `timeLim`) defines a shorter epoch, AAU will pause 24 hours between two reruns!** To minimize the pause between reruns in scripts that have no timed sensors (or only `NULL`-epoch sensors), always add a **dummy sensor** with a short epoch (e.g. `sensor("dummy", 0, $e1, $res01)` with `int $e1 = 5` or `10`). **Never** set a sensor or program `epoh` variable to `0` (causes `0.1s` busy-looping).
@@ -69,7 +69,7 @@ One declaration per line: `[global] <type> $<name> = <value>`
   - `float`: Decimal (`global float $t = 0.0`).
   - `string`: Text in quotes (`string $f1 = ""`). Avoid spaces inside string values (parser splits lines by spaces). Use `""` for empty string.
   - `array`: `[0, 1, 2]`, `["off", "cool", "heat"]`, `[0-255]`, or variable refs `[$c1, $2$c1]`.
-  - `fun`: Integer (`0` or `1`) used to enable/disable programs or act as scene/condition triggers. **Can be `global`** (e.g. `global fun $scene = 0`) so `DELEGATE` nodes or other nodes can toggle it.
+  - `fun`: Integer (`0` or `1`) used to enable/disable programs or act as scene/condition/phase triggers. **Can be `global`** (e.g. `global fun $scene = 0`) so `DELEGATE` nodes or other nodes can toggle it.
 
 ### 3.2 `<sensors>`
 - `sensor("<name>", <hwIdx>, <$epochVar | NULL>, $<resultVar>)`
@@ -120,6 +120,16 @@ All program statements end with `;` (except `valCondition` body lines before `);
    ```fn
    timeLim($lightsON, $start, $end);
    ```
+5. **`phase`** (sequential routine bound to a `fun`/`int` variable defaulting to `0`; executes lines in exact top-to-bottom order when set to `1`, supports non-blocking `wait(<seconds | $var>)`, and resets its functional variable back to `0` when done):
+   ```fn
+   $ff = phase(
+       $a = 1
+       wait(2.5)
+       $b = 10
+   );
+   ```
+   - Every line inside `phase(...)` is either an assignment (`$target = <expr>`) or `wait(<floatSeconds | $var>)`.
+   - When AAU encounters `wait(2.5)`, it publishes updates from prior statements immediately, schedules wakeup after `2.5s`, resumes from the next statement after the delay, and sets `$ff = 0` after the last statement completes (setting `$ff = 0` mid-wait aborts cleanly).
 
 ---
 
@@ -149,9 +159,12 @@ A `DELEGATE` node uses `<meta>`, `<reading>`, `<writing>` (never `<variables>/<s
 
 ### Critical `DELEGATE` Rules
 1. **Force-Only Delegation for `<elements>`:** For `switch`, `trigger`, and `list` — whether written individually or inside an `array [...]` group — `<writing>` **MUST ONLY** reference **force** variables (`string $<node>$<forceVar>`), **NEVER** element programmable variables (`$c1`, `$t1`, `$l1`), which are controlled exclusively by `<programs>`. AAU and Forge Node reject delegate writes to element programmable variables.
-2. **Grouped Controls (`array [$ref1, $ref2, ...]`):** Use `array [$<n>$<v1>, $<n>$<v2>, ...] "<unit>" "<label>"` in `<writing>` to combine related controls into a single card in `FN Delegate` (for example, 3 RGB `list` channels `[$3$rf, $3$gf, $3$bf]` or a group of switches).
+2. **Grouped Controls (`array [$ref1, $ref2, ...]` & `<meta>` Sync Groups `array $group = [...]`):**
+   - **Sensor Grouping in `<reading>`:** Use `array [$<n1>$<s1>, $<n2>$<s2>, ...] "<unit>" "<label>"` in `<reading>` to group multiple read-only sensors/variables into one single card in `FN Delegate` (for example `array [$1$temp, $2$temp] "°C" "Room Temperatures"`).
+   - **UI Card Grouping in `<writing>`:** Use `array [$<n>$<v1>, $<n>$<v2>, ...] "<unit>" "<label>"` in `<writing>` to combine related controls into a single card in `FN Delegate` (for example, 3 RGB `list` channels `[$3$rf, $3$gf, $3$bf]` or a group of switches).
+   - **Synchronized Command Groups:** Define `array $group_r = [$1$rf, $2$rf, $3$rf] "Friendly Name"` (optional trailing friendly name in quotes) inside `[DELEGATE]` `<meta>` to group multiple cross-node force/target variables of the **exact same role and value span** into one synchronized control (e.g. `array [$group_r, $group_g, $group_b] "" "Color light"` in `<writing>`). Setting `$group_r` in `FN Delegate` writes that same value to all members simultaneously; list sync groups always render with a slider in `FN Delegate` and show the `<meta>` friendly name.
    - Each member reference stays a separate variable in AAU (`TL_`/`RD_`/`RI_` still read and write each member individually); AAU enforces force-only validation on every member.
-   - `FN Delegate` renders grouped controls inside one card with a **Release All** button; if a group has exactly 3 `list` channels spanning `0–255` (`256` options), `FN Delegate` also shows a live RGB color preview swatch.
+   - `FN Delegate` renders grouped controls inside one card with a break-all-links release icon button; if a group has exactly 3 `list` channels spanning `0–255` (`256` options), `FN Delegate` also shows a live RGB color preview swatch.
 3. **`list` & `trigger` Controls in `FN Delegate`:**
    - `list` (`list_force`): renders option pills + `Release` when `<= 10` options, or a `SeekBar` slider + `Release` when `> 10` options (e.g. `[0-255]`). Range arrays (`[start-end]`) automatically expand to individual options.
    - `trigger` (`trigger_force`): renders a text transmitter card for any string up to **40 characters without spaces** (plus `Release`); sending `""` releases the force override back to automatic program control.
