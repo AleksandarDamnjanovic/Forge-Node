@@ -225,6 +225,60 @@
   cursor: pointer;
 }
 
+.viz2d-pin.has-slider {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  border-radius: 10px;
+  padding: 4px 7px;
+  min-width: 72px;
+  max-width: 112px;
+}
+
+.viz2d-pin-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.viz2d-pin.has-slider .viz2d-pin-label {
+  max-width: 96px;
+  font-size: 11px;
+}
+
+.viz2d-pin.has-slider .viz2d-pin-val {
+  font-size: 10px;
+  padding: 1px 4px;
+}
+
+.viz2d-pin.has-slider .viz2d-pin-force-tag {
+  font-size: 8px;
+  padding: 0 3px;
+}
+
+.viz2d-pin.has-slider .viz2d-pin-release-btn {
+  width: 15px;
+  height: 15px;
+  font-size: 9px;
+}
+
+.viz2d-pin-ctrl-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.viz2d-pin.has-slider .viz2d-pin-slider {
+  width: 50px;
+  min-width: 44px;
+  max-width: 60px;
+  flex: 1 1 auto;
+  height: 13px;
+  margin: 0;
+}
+
 .viz2d-pin-write-btn {
   border: 1px solid var(--primary);
   background: rgba(47, 129, 247, 0.16);
@@ -458,20 +512,20 @@
 
 .viz2d-array-popover {
   position: absolute;
-  top: calc(100% + 6px);
+  top: 50%;
   left: 50%;
-  transform: translateX(-50%);
-  min-width: 225px;
-  max-width: 310px;
+  transform: translate(-50%, -50%);
+  width: min(260px, 90%);
+  max-height: 88%;
   background: var(--bg-card);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  padding: 6px 8px;
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  padding: 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  z-index: 40;
+  gap: 6px;
+  z-index: 50;
   cursor: default;
 }
 
@@ -480,11 +534,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--text-main);
   border-bottom: 1px solid var(--border);
-  padding-bottom: 4px;
+  padding-bottom: 5px;
 }
 
 .viz2d-array-pop-close {
@@ -492,16 +546,16 @@
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1;
-  padding: 0 2px;
+  padding: 0 4px;
 }
 
 .viz2d-array-rows {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  max-height: 220px;
+  gap: 5px;
+  max-height: 260px;
   overflow-y: auto;
 }
 
@@ -510,11 +564,31 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 4px 6px;
-  border-radius: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
   border: 1px solid var(--border);
   background: var(--bg-app);
-  font-size: 11px;
+  font-size: 11.5px;
+}
+
+.viz2d-array-row.has-slider {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+
+.viz2d-array-row.has-slider .viz2d-array-row-ctrl {
+  width: 100%;
+  justify-content: space-between;
+}
+
+.viz2d-array-row.has-slider .viz2d-pin-slider {
+  width: 100px;
+  flex: 1 1 auto;
+  min-width: 64px;
+  max-width: 145px;
+  height: 14px;
+  margin: 0;
 }
 
 .viz2d-array-row-label {

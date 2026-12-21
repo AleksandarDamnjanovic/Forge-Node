@@ -2234,6 +2234,26 @@ class ForgeNodeApplicationTests {
 			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 6, "$senF9"));
 			org.junit.jupiter.api.Assertions.assertFalse(DelegateVisualController.isForceVarAllowedInWidget(savedWidgetMap, 6, "$sigF9"));
 
+			// Numeric range expansion & slider vs named-list classification checks
+			java.util.List<String> range256 = DelegateVisualController.parseArrayTokens("[0-255]");
+			org.junit.jupiter.api.Assertions.assertEquals(256, range256.size());
+			org.junit.jupiter.api.Assertions.assertEquals("0", range256.get(0));
+			org.junit.jupiter.api.Assertions.assertEquals("255", range256.get(255));
+
+			java.util.Map<String, Object> sliderMeta = DelegateVisualController.buildListMetaEntry("$l1", "$lf1", "[0-255]", "[0-255]");
+			org.junit.jupiter.api.Assertions.assertEquals(Boolean.TRUE, sliderMeta.get("isRangeList"));
+			@SuppressWarnings("unchecked")
+			java.util.List<java.util.Map<String, String>> sliderOpts = (java.util.List<java.util.Map<String, String>>) sliderMeta.get("options");
+			org.junit.jupiter.api.Assertions.assertEquals(256, sliderOpts.size());
+
+			java.util.Map<String, Object> namedMeta = DelegateVisualController.buildListMetaEntry("$l2", "$lf2", "[0, 1, 2]", "[\"off\", \"cooling\", \"heating\"]");
+			org.junit.jupiter.api.Assertions.assertEquals(Boolean.FALSE, namedMeta.get("isRangeList"));
+			@SuppressWarnings("unchecked")
+			java.util.List<java.util.Map<String, String>> namedOpts = (java.util.List<java.util.Map<String, String>>) namedMeta.get("options");
+			org.junit.jupiter.api.Assertions.assertEquals(3, namedOpts.size());
+			org.junit.jupiter.api.Assertions.assertEquals("cooling", namedOpts.get(1).get("label"));
+			org.junit.jupiter.api.Assertions.assertEquals("1", namedOpts.get(1).get("value"));
+
 			// Plain-text login rejected; wrong hash rejected
 			mockMvc.perform(post("/api/delegate/visual/login")
 							.contentType(MediaType.APPLICATION_JSON)

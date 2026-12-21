@@ -765,7 +765,8 @@ public class DelegateVisualController {
 		String normVar = normalizeVarKey(rawVar);
 
 		// Enforce strict "force variables only" policy: (nodeIndex, normVar) MUST match forceVar of an interactive item in this visual
-		if (!isForceVarAllowedInWidget(widget, nodeIndex, normVar)) {
+		Map<Integer, WorkingNode> nodes = parseWorkingNodes();
+		if (!isForceVarAllowedInWidget(widget, nodeIndex, normVar, nodes)) {
 			return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
 					"ok", false,
 					"error", "Write rejected: only configured force variables may be written from Delegate Visual"
@@ -778,7 +779,6 @@ public class DelegateVisualController {
 		}
 		String formattedArg = formatWriteVarArg(rawVal);
 
-		Map<Integer, WorkingNode> nodes = parseWorkingNodes();
 		VisualMqttBridge bridge = bridgesByWidgetId.computeIfAbsent(session.widgetId, VisualMqttBridge::new);
 		bridge.updateContext(widget, nodes);
 		String command = "writeVar(" + nodeIndex + ", " + normVar + ", " + formattedArg + ")";
@@ -871,6 +871,14 @@ public class DelegateVisualController {
 	}
 
 	static boolean isForceVarAllowedInWidget(Map<String, Object> widget, int nodeIndex, String normalizedVarName) {
+		return isForceVarAllowedInWidget(widget, nodeIndex, normalizedVarName, null);
+	}
+
+	static boolean isForceVarAllowedInWidget(
+			Map<String, Object> widget,
+			int nodeIndex,
+			String normalizedVarName,
+			Map<Integer, WorkingNode> workingNodes) {
 		if (widget == null || normalizedVarName == null || normalizedVarName.isEmpty()) {
 			return false;
 		}
@@ -884,7 +892,7 @@ public class DelegateVisualController {
 			if (itemNode != nodeIndex) {
 				continue;
 			}
-			String forceVar = stringVal(item.get("forceVar"));
+			String forceVar = resolveItemForceVar(item, itemNode, workingNodes);
 			if (forceVar.isEmpty()) {
 				continue;
 			}
@@ -893,6 +901,47 @@ public class DelegateVisualController {
 			}
 		}
 		return false;
+	}
+
+	private static String resolveItemForceVar(
+			Map<String, Object> item,
+			int nodeIndex,
+			Map<Integer, WorkingNode> workingNodes) {
+		String forceVar = stringVal(item.get("forceVar"));
+		if (!forceVar.isEmpty() && !"null".equalsIgnoreCase(forceVar)) {
+			return forceVar;
+		}
+		if (workingNodes == null) {
+			return "";
+		}
+		WorkingNode n = workingNodes.get(nodeIndex);
+		if (n == null) {
+			return "";
+		}
+		String kind = stringVal(item.get("kind")).toLowerCase(Locale.ROOT);
+		String elType = stringVal(item.get("elementType")).toLowerCase(Locale.ROOT);
+		String rVar = normalizeVarKey(stringVal(item.get("readingVar")));
+		if (rVar.isEmpty()) {
+			return "";
+		}
+		for (WorkingElement el : n.elements) {
+			if ("switch".equals(kind) && "switch".equals(el.elType) && rVar.equals(normalizeVarKey(el.value))) {
+				if (el.force != null && !el.force.isEmpty() && !"NULL".equalsIgnoreCase(el.force)) {
+					return el.force;
+				}
+			} else if (("list".equals(kind) || "list".equals(elType)) && "list".equals(el.elType)
+					&& rVar.equals(normalizeVarKey(el.state))) {
+				if (el.force != null && !el.force.isEmpty() && !"NULL".equalsIgnoreCase(el.force)) {
+					return el.force;
+				}
+			} else if (("trigger".equals(kind) || "trigger".equals(elType)) && "trigger".equals(el.elType)
+					&& rVar.equals(normalizeVarKey(el.state))) {
+				if (el.force != null && !el.force.isEmpty() && !"NULL".equalsIgnoreCase(el.force)) {
+					return el.force;
+				}
+			}
+		}
+		return "";
 	}
 
 	private static boolean isImageReferencedByWidget(Map<String, Object> widget, String filename) {
@@ -992,23 +1041,12 @@ public class DelegateVisualController {
 			List<Map<String, Object>> listElements = new ArrayList<>();
 			for (WorkingElement el : n.elements) {
 				if (!"list".equals(el.elType)) continue;
-				List<String> vals = parseArrayTokens(n.variables.get(normalizeVarKey(el.listValues)));
-				List<String> names = parseArrayTokens(n.variables.get(normalizeVarKey(el.listNames)));
-				int optCount = Math.max(names.size(), vals.size());
-				List<Map<String, String>> opts = new ArrayList<>();
-				for (int i = 0; i < optCount; i++) {
-					String idxStr = String.valueOf(i);
-					String lbl = i < names.size() ? names.get(i) : (i < vals.size() ? vals.get(i) : idxStr);
-					Map<String, String> opt = new LinkedHashMap<>();
-					opt.put("value", idxStr);
-					opt.put("label", lbl);
-					opts.add(opt);
-				}
-				Map<String, Object> lem = new LinkedHashMap<>();
-				lem.put("state", normalizeVarKey(el.state));
-				lem.put("force", normalizeVarKey(el.force));
-				lem.put("options", opts);
-				listElements.add(lem);
+				listElements.add(buildListMetaEntry(
+						el.state,
+						el.force,
+						n.variables.get(normalizeVarKey(el.listValues)),
+						n.variables.get(normalizeVarKey(el.listNames))
+				));
 			}
 			if (!listElements.isEmpty()) {
 				nm.put("lists", listElements);
@@ -1017,6 +1055,35 @@ public class DelegateVisualController {
 		}
 		visual.put("nodesMeta", nodesMeta);
 		return visual;
+	}
+
+	static Map<String, Object> buildListMetaEntry(String stateVar, String forceVar, String rawVals, String rawNames) {
+		ParsedArray valRes = parseArrayTokensWithMeta(rawVals);
+		ParsedArray nameRes = parseArrayTokensWithMeta(rawNames);
+		List<String> vals = valRes.items;
+		List<String> names = nameRes.items;
+		int optCount = Math.max(names.size(), vals.size());
+		List<Map<String, String>> opts = new ArrayList<>();
+		boolean allLabelsNumeric = optCount > 0;
+		for (int i = 0; i < optCount; i++) {
+			String idxStr = String.valueOf(i);
+			String lbl = i < names.size() ? names.get(i) : (i < vals.size() ? vals.get(i) : idxStr);
+			if (!lbl.trim().matches("^-?[0-9]+(\\.[0-9]+)?$")) {
+				allLabelsNumeric = false;
+			}
+			Map<String, String> opt = new LinkedHashMap<>();
+			opt.put("value", idxStr);
+			opt.put("label", lbl);
+			opts.add(opt);
+		}
+		boolean hasRangeNames = nameRes.isRangeExpr || (names.isEmpty() && valRes.isRangeExpr);
+		boolean isRangeList = allLabelsNumeric && ((valRes.isRangeExpr && hasRangeNames && opts.size() > 1) || opts.size() > 10);
+		Map<String, Object> lem = new LinkedHashMap<>();
+		lem.put("state", normalizeVarKey(stateVar));
+		lem.put("force", (forceVar == null || "NULL".equalsIgnoreCase(forceVar)) ? "" : normalizeVarKey(forceVar));
+		lem.put("isRangeList", isRangeList);
+		lem.put("options", opts);
+		return lem;
 	}
 
 	private Map<Integer, WorkingNode> parseWorkingNodes() {
@@ -1167,17 +1234,52 @@ public class DelegateVisualController {
 		return blocks;
 	}
 
-	private static List<String> parseArrayTokens(String rawArr) {
-		if (rawArr == null) return List.of();
-		String s = rawArr.trim();
-		if (!s.startsWith("[") || !s.endsWith("]")) return List.of();
-		String inner = s.substring(1, s.length() - 1).trim();
-		if (inner.isEmpty()) return List.of();
-		List<String> res = new ArrayList<>();
-		for (String tok : inner.split(",")) {
-			res.add(unquote(tok.trim()));
+	private static final class ParsedArray {
+		final List<String> items;
+		final boolean isRangeExpr;
+
+		ParsedArray(List<String> items, boolean isRangeExpr) {
+			this.items = items;
+			this.isRangeExpr = isRangeExpr;
 		}
-		return res;
+	}
+
+	private static ParsedArray parseArrayTokensWithMeta(String rawArr) {
+		if (rawArr == null) return new ParsedArray(List.of(), false);
+		String s = rawArr.trim();
+		if (!s.startsWith("[") || !s.endsWith("]")) return new ParsedArray(List.of(), false);
+		String inner = s.substring(1, s.length() - 1).trim();
+		if (inner.isEmpty()) return new ParsedArray(List.of(), false);
+		String[] rawParts = inner.split(",");
+		Pattern rangePattern = Pattern.compile("^(-?[0-9]+)\\s*-\\s*(-?[0-9]+)$");
+		List<String> res = new ArrayList<>();
+		boolean isRangeExpr = false;
+		for (String part : rawParts) {
+			String tok = unquote(part.trim());
+			Matcher rm = rangePattern.matcher(tok);
+			if (rm.matches()) {
+				try {
+					int start = Integer.parseInt(rm.group(1));
+					int end = Integer.parseInt(rm.group(2));
+					if (end >= start && (end - start) <= 2048) {
+						if (rawParts.length == 1) {
+							isRangeExpr = true;
+						}
+						for (int n = start; n <= end; n++) {
+							res.add(String.valueOf(n));
+						}
+						continue;
+					}
+				} catch (NumberFormatException ignored) {
+				}
+			}
+			res.add(tok);
+		}
+		return new ParsedArray(res, isRangeExpr);
+	}
+
+	static List<String> parseArrayTokens(String rawArr) {
+		return parseArrayTokensWithMeta(rawArr).items;
 	}
 
 	private static String extractTag(String unit, String tag) {

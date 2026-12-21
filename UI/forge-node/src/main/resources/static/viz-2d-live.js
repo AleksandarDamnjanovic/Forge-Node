@@ -28,18 +28,42 @@
     return v;
   }
 
-  function parseArrayTokens(rawArr) {
+  function parseArrayTokensMeta(rawArr) {
     const s = String(rawArr ?? "").trim();
-    if (!s.startsWith("[") || !s.endsWith("]")) return [];
+    if (!s.startsWith("[") || !s.endsWith("]")) return { items: [], isRangeExpr: false };
     const inner = s.slice(1, -1).trim();
-    if (!inner) return [];
-    return inner.split(",").map((tok) => {
+    if (!inner) return { items: [], isRangeExpr: false };
+    const rawTokens = inner.split(",").map((tok) => {
       let t = tok.trim();
       if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
         t = t.slice(1, -1);
       }
       return t;
     });
+    const rangeRe = /^(-?[0-9]+)\s*-\s*(-?[0-9]+)$/;
+    const items = [];
+    let isRangeExpr = false;
+    for (let ti = 0; ti < rawTokens.length; ti++) {
+      const t = rawTokens[ti];
+      const m = rangeRe.exec(t);
+      if (m) {
+        const start = parseInt(m[1], 10);
+        const end = parseInt(m[2], 10);
+        if (!isNaN(start) && !isNaN(end) && end >= start && (end - start) <= 2048) {
+          if (rawTokens.length === 1) isRangeExpr = true;
+          for (let n = start; n <= end; n++) {
+            items.push(String(n));
+          }
+          continue;
+        }
+      }
+      items.push(t);
+    }
+    return { items, isRangeExpr };
+  }
+
+  function parseArrayTokens(rawArr) {
+    return parseArrayTokensMeta(rawArr).items;
   }
 
   function createLiveMqttStore(options = {}) {
@@ -454,12 +478,40 @@
         : { value: "", isLive: false, updatedAt: "", initialValue: "" };
     }
 
+    function resolveForceVar(item, allowControlFallback) {
+      if (!item) return "";
+      const explicit = String(item.forceVar || "").trim();
+      if (explicit && explicit.toLowerCase() !== "null") return explicit;
+      const node = nodeByIndex.get(Number(item.nodeIndex));
+      const kind = String(item.kind || "").toLowerCase();
+      const elType = String(item.elementType || "").toLowerCase();
+      if (node && Array.isArray(node.elements)) {
+        const rVar = String(item.readingVar || "").trim();
+        let el = null;
+        if (kind === "switch") {
+          el = node.elements.find((e) => e.elType === "switch" && rVar && e.value === rVar);
+        } else if (kind === "list" || elType === "list") {
+          el = node.elements.find((e) => e.elType === "list" && rVar && e.state === rVar);
+        } else if (kind === "trigger" || elType === "trigger") {
+          el = node.elements.find((e) => e.elType === "trigger" && rVar && e.state === rVar);
+        }
+        if (el && el.force && String(el.force).trim().toLowerCase() !== "null") {
+          return String(el.force).trim();
+        }
+      }
+      if (allowControlFallback && (kind === "list" || elType === "list" || kind === "switch" || kind === "trigger" || elType === "trigger")) {
+        return String(item.readingVar || "").trim();
+      }
+      return "";
+    }
+
     function getSwitchState(item) {
       const nodeIndex = Number(item.nodeIndex);
+      const effForce = resolveForceVar(item, false);
       const rState = getVarState(nodeIndex, item.readingVar);
-      const fState = item.forceVar ? getVarState(nodeIndex, item.forceVar) : { value: "", isLive: false };
+      const fState = effForce ? getVarState(nodeIndex, effForce) : { value: "", isLive: false };
       const forceTrim = String(fState.value ?? "").trim();
-      const isForced = Boolean(item.forceVar) && forceTrim !== "" && forceTrim.toLowerCase() !== "null";
+      const isForced = Boolean(effForce) && forceTrim !== "" && forceTrim.toLowerCase() !== "null";
       const activeVal = isForced ? forceTrim : String(rState.value ?? "").trim();
       const onVal = String(item.onValue ?? "1").trim();
       const offVal = String(item.offValue ?? "0").trim();
@@ -480,16 +532,19 @@
     function getListMetaForItem(item) {
       const node = nodeByIndex.get(Number(item.nodeIndex));
       if (!node || !Array.isArray(node.elements)) return null;
+      const effForce = resolveForceVar(item, false);
       const el = node.elements.find(
         (e) =>
           e.elType === "list" &&
-          ((item.readingVar && e.state === item.readingVar) || (item.forceVar && e.force === item.forceVar))
+          ((item.readingVar && e.state === item.readingVar) || (effForce && e.force === effForce))
       );
       if (!el) return null;
       const valVar = (node.variables || []).find((v) => v.name === el.listValues);
       const nameVar = (node.variables || []).find((v) => v.name === el.listNames);
-      const vals = valVar ? parseArrayTokens(valVar.value) : [];
-      const names = nameVar ? parseArrayTokens(nameVar.value) : [];
+      const valMeta = valVar ? parseArrayTokensMeta(valVar.value) : { items: [], isRangeExpr: false };
+      const nameMeta = nameVar ? parseArrayTokensMeta(nameVar.value) : { items: [], isRangeExpr: false };
+      const vals = valMeta.items;
+      const names = nameMeta.items;
       const optCount = Math.max(names.length, vals.length);
       const opts = [];
       for (let i = 0; i < optCount; i++) {
@@ -498,6 +553,9 @@
           label: names[i] !== undefined ? String(names[i]) : (vals[i] !== undefined ? String(vals[i]) : String(i)),
         });
       }
+      const allLabelsNumeric = opts.length > 0 && opts.every((o) => /^-?[0-9]+(\.[0-9]+)?$/.test(String(o.label ?? "").trim()));
+      const hasRangeNames = nameMeta.isRangeExpr || (names.length === 0 && valMeta.isRangeExpr);
+      opts.isRangeList = allLabelsNumeric && ((valMeta.isRangeExpr && hasRangeNames && opts.length > 1) || opts.length > 10);
       return opts;
     }
 
@@ -540,6 +598,7 @@
       getVarState,
       getSwitchState,
       getListMetaForItem,
+      resolveForceVar,
       getTopicActivity: (topic) => topicActivity.get(topic) || { count: 0, updatedAt: "" },
       getStatus: () => ({
         bridgeRunning: bridgeStatus.running,
@@ -569,8 +628,26 @@
     return out;
   }
 
+  function resolveWriteVar(liveStore, item) {
+    if (!item) return "";
+    if (liveStore && typeof liveStore.resolveForceVar === "function") {
+      return liveStore.resolveForceVar(item, true);
+    }
+    return String(item.forceVar || item.readingVar || "").trim();
+  }
+
+  function resolveDirectForceVar(liveStore, item) {
+    if (!item) return "";
+    if (liveStore && typeof liveStore.resolveForceVar === "function") {
+      return liveStore.resolveForceVar(item, false);
+    }
+    return String(item.forceVar || "").trim();
+  }
+
   function isNumericRangeListOpts(listOpts) {
-    return Array.isArray(listOpts) && listOpts.length > 10 && listOpts.every((o) => {
+    if (!Array.isArray(listOpts) || listOpts.length === 0) return false;
+    if (listOpts.isRangeList) return true;
+    return listOpts.length > 10 && listOpts.every((o) => {
       const lbl = String(o.label ?? "").trim();
       return lbl !== "" && /^-?[0-9]+(\.[0-9]+)?$/.test(lbl) && /^-?[0-9]+(\.[0-9]+)?$/.test(String(o.value ?? "").trim());
     });
@@ -579,8 +656,9 @@
   function writeMembersForceVar(liveStore, members, value) {
     if (!liveStore || !Array.isArray(members)) return;
     for (const m of members) {
-      if (m && m.forceVar) {
-        liveStore.writeVar(m.nodeIndex, m.forceVar, value);
+      const wVar = resolveWriteVar(liveStore, m);
+      if (m && wVar) {
+        liveStore.writeVar(m.nodeIndex, wVar, value);
       }
     }
   }
@@ -673,10 +751,27 @@
     }
   }
 
+  function resolveGroupInferredKind(groupItem, members, liveStore) {
+    if (Array.isArray(members) && members.length > 0) {
+      const hasList = members.some((m) => m && (
+        m.kind === "list"
+        || (m.kind === "element" && m.elementType === "list")
+        || (liveStore && liveStore.getListMetaForItem(m))
+      ));
+      if (hasList) return "list";
+    }
+    const rawMk = String((groupItem && groupItem.memberKind) || "").trim().toLowerCase();
+    if (rawMk && rawMk !== "element") return rawMk;
+    if (Array.isArray(members) && members[0]) {
+      return members[0].elementType || members[0].kind || "switch";
+    }
+    return "switch";
+  }
+
   function appendGroupControls(targetEl, groupItem, ctx) {
     const { container, liveStore, mode, opts, asPin } = ctx;
     const members = collectLeafMembers(groupItem);
-    const inferredKind = groupItem.memberKind || (members[0] && members[0].kind) || "switch";
+    const inferredKind = resolveGroupInferredKind(groupItem, members, liveStore);
 
     if (members.length === 0) {
       const emptyVal = document.createElement("span");
@@ -773,10 +868,11 @@
         }
       }
       const memberStates = members.map((m) => {
+        const effF = resolveDirectForceVar(liveStore, m);
         const r = liveStore ? liveStore.getVarState(m.nodeIndex, m.readingVar) : { value: "", isLive: false };
-        const f = (liveStore && m.forceVar) ? liveStore.getVarState(m.nodeIndex, m.forceVar) : { value: "", isLive: false };
+        const f = (liveStore && effF) ? liveStore.getVarState(m.nodeIndex, effF) : { value: "", isLive: false };
         const fTrim = String(f.value ?? "").trim();
-        const forced = Boolean(m.forceVar) && fTrim !== "" && fTrim.toLowerCase() !== "null";
+        const forced = Boolean(effF) && fTrim !== "" && fTrim.toLowerCase() !== "null";
         return { curVal: forced ? fTrim : String(r.value ?? "").trim(), isForced: forced, isLive: r.isLive || f.isLive };
       });
       const anyForced = memberStates.some((s) => s.isForced);
@@ -785,7 +881,7 @@
       const firstVal = memberStates[0]?.curVal ?? "";
       const allSame = memberStates.every((s) => s.curVal === firstVal);
       const curVal = allSame ? firstVal : "";
-      const anyWritable = members.some((m) => Boolean(m.forceVar));
+      const anyWritable = members.some((m) => Boolean(resolveWriteVar(liveStore, m)));
 
       if (mode === "live" && anyWritable && listOpts.length > 0) {
         buildListControlNodes(targetEl, {
@@ -919,21 +1015,23 @@
 
     if (k === "list" || (k === "element" && liveStore && liveStore.getListMetaForItem(subItem))) {
       const listOpts = (liveStore && liveStore.getListMetaForItem(subItem)) || [];
+      const effF = resolveDirectForceVar(liveStore, subItem);
+      const wVar = resolveWriteVar(liveStore, subItem);
       const rState = liveStore ? liveStore.getVarState(subItem.nodeIndex, subItem.readingVar) : { value: "" };
-      const fState = (liveStore && subItem.forceVar) ? liveStore.getVarState(subItem.nodeIndex, subItem.forceVar) : { value: "" };
+      const fState = (liveStore && effF) ? liveStore.getVarState(subItem.nodeIndex, effF) : { value: "" };
       const fTrim = String(fState.value ?? "").trim();
-      const isForced = Boolean(subItem.forceVar) && fTrim !== "" && fTrim.toLowerCase() !== "null";
+      const isForced = Boolean(effF) && fTrim !== "" && fTrim.toLowerCase() !== "null";
       const curVal = isForced ? fTrim : String(rState.value ?? "").trim();
 
-      if (mode === "live" && subItem.forceVar && listOpts.length > 0) {
+      if (mode === "live" && wVar && listOpts.length > 0) {
         buildListControlNodes(ctrlHost, {
           container,
           liveStore,
           listOpts,
           curVal,
           isForced,
-          onSelectValue: (val) => liveStore.writeVar(subItem.nodeIndex, subItem.forceVar, val),
-          onRelease: () => liveStore.writeVar(subItem.nodeIndex, subItem.forceVar, "null"),
+          onSelectValue: (val) => liveStore.writeVar(subItem.nodeIndex, wVar, val),
+          onRelease: () => liveStore.writeVar(subItem.nodeIndex, effF || wVar, "null"),
         });
       } else {
         const matched = listOpts.find((o) => String(o.value) === curVal);
@@ -1102,6 +1200,7 @@
       });
     }
 
+    const openPopovers = [];
     const items = Array.isArray(activePage.items) ? activePage.items : [];
     for (const item of items) {
       const defaults = KIND_DEFAULTS[item.kind] || KIND_DEFAULTS.sensor;
@@ -1269,18 +1368,21 @@
               const rIco = document.createElement("span");
               rIco.textContent = sub.icon || rDef.icon;
               const rTxt = document.createElement("span");
-              rTxt.textContent = sub.label || sub.kind || "Item";
+              rTxt.textContent = sub.kind === "group" ? (sub.label || "Sync Group") : (sub.label || sub.kind || "Item");
               rLbl.append(rIco, rTxt);
 
               const rCtrl = document.createElement("div");
               rCtrl.className = "viz2d-array-row-ctrl";
               appendArrayRowControl(rCtrl, sub, { container, liveStore, mode, opts });
+              if (rCtrl.querySelector(".viz2d-pin-slider")) {
+                r.classList.add("has-slider");
+              }
               r.append(rLbl, rCtrl);
               rowsHost.appendChild(r);
             }
           }
           pop.appendChild(rowsHost);
-          pin.appendChild(pop);
+          openPopovers.push(pop);
         }
 
         if (mode === "live") {
@@ -1296,108 +1398,33 @@
         }
       } else if (item.kind === "list" || (item.kind === "element" && liveStore && liveStore.getListMetaForItem(item))) {
         const listOpts = (liveStore && liveStore.getListMetaForItem(item)) || [];
+        const effF = resolveDirectForceVar(liveStore, item);
+        const wVar = resolveWriteVar(liveStore, item);
         const rState = liveStore ? liveStore.getVarState(item.nodeIndex, item.readingVar) : { value: "", isLive: false };
-        const fState = (liveStore && item.forceVar) ? liveStore.getVarState(item.nodeIndex, item.forceVar) : { value: "", isLive: false };
+        const fState = (liveStore && effF) ? liveStore.getVarState(item.nodeIndex, effF) : { value: "", isLive: false };
         const fTrim = String(fState.value ?? "").trim();
-        const isForced = Boolean(item.forceVar) && fTrim !== "" && fTrim.toLowerCase() !== "null";
+        const isForced = Boolean(effF) && fTrim !== "" && fTrim.toLowerCase() !== "null";
         const curVal = isForced ? fTrim : String(rState.value ?? "").trim();
         const matchedOpt = listOpts.find((o) => String(o.value) === curVal);
         if (rState.isLive || fState.isLive) pin.classList.add("is-live");
 
-        if (mode === "live" && item.forceVar && listOpts.length > 0) {
-          const isNumericRange = listOpts.length > 10 && listOpts.every((o) => {
-            const lbl = String(o.label ?? "").trim();
-            return lbl !== "" && /^-?[0-9]+(\.[0-9]+)?$/.test(lbl) && /^-?[0-9]+(\.[0-9]+)?$/.test(String(o.value ?? "").trim());
+        if (mode === "live" && wVar && listOpts.length > 0) {
+          buildListControlNodes(pin, {
+            container,
+            liveStore,
+            listOpts,
+            curVal,
+            isForced,
+            onSelectValue: (val) => liveStore.writeVar(item.nodeIndex, wVar, val),
+            onRelease: () => liveStore.writeVar(item.nodeIndex, effF || wVar, "null"),
           });
-          if (isNumericRange) {
-            const parsedCur = parseInt(curVal, 10);
-            const safeIdx = (!isNaN(parsedCur) && parsedCur >= 0 && parsedCur < listOpts.length) ? parsedCur : 0;
-
-            const slider = document.createElement("input");
-            slider.type = "range";
-            slider.className = "viz2d-pin-slider";
-            slider.min = "0";
-            slider.max = String(listOpts.length - 1);
-            slider.step = "1";
-            slider.value = String(safeIdx);
-
-            const valSpan = document.createElement("span");
-            valSpan.className = "viz2d-pin-val";
-            valSpan.textContent = matchedOpt ? matchedOpt.label : (listOpts[safeIdx]?.label ?? "0");
-
-            slider.addEventListener("pointerdown", (e) => {
-              e.stopPropagation();
-              if (container.dataset) container.dataset.viz2dSliding = "1";
-            });
-            slider.addEventListener("input", (e) => {
-              e.stopPropagation();
-              if (container.dataset) container.dataset.viz2dSliding = "1";
-              const idx = Math.max(0, Math.min(listOpts.length - 1, parseInt(slider.value, 10) || 0));
-              valSpan.textContent = listOpts[idx]?.label ?? String(idx);
-            });
-            const commitSlider = () => {
-              if (container.dataset) container.dataset.viz2dSliding = "";
-              const idx = Math.max(0, Math.min(listOpts.length - 1, parseInt(slider.value, 10) || 0));
-              liveStore.writeVar(item.nodeIndex, item.forceVar, String(idx));
-            };
-            slider.addEventListener("change", commitSlider);
-            slider.addEventListener("pointerup", () => {
-              if (container.dataset) container.dataset.viz2dSliding = "";
-            });
-            slider.addEventListener("blur", () => {
-              if (container.dataset) container.dataset.viz2dSliding = "";
-            });
-
-            pin.appendChild(slider);
-            pin.appendChild(valSpan);
-          } else {
-            const sel = document.createElement("select");
-            sel.className = "viz2d-pin-select";
-            if (!matchedOpt) {
-              const emptyOpt = document.createElement("option");
-              emptyOpt.value = "";
-              emptyOpt.textContent = curVal || "— Select —";
-              emptyOpt.selected = true;
-              sel.appendChild(emptyOpt);
-            }
-            for (const opt of listOpts) {
-              const oEl = document.createElement("option");
-              oEl.value = opt.value;
-              oEl.textContent = opt.label;
-              if (String(opt.value) === curVal) oEl.selected = true;
-              sel.appendChild(oEl);
-            }
-            sel.addEventListener("change", () => {
-              if (sel.value !== "") {
-                liveStore.writeVar(item.nodeIndex, item.forceVar, sel.value);
-              }
-            });
-            pin.appendChild(sel);
-          }
-          if (isForced) {
-            const fTag = document.createElement("span");
-            fTag.className = "viz2d-pin-force-tag";
-            fTag.textContent = "FORCED";
-            pin.appendChild(fTag);
-
-            const relBtn = document.createElement("button");
-            relBtn.type = "button";
-            relBtn.className = "viz2d-pin-release-btn";
-            relBtn.title = `Release force (${item.forceVar} = null)`;
-            relBtn.textContent = "↺";
-            relBtn.addEventListener("click", (e) => {
-              e.stopPropagation();
-              liveStore.writeVar(item.nodeIndex, item.forceVar, "null");
-            });
-            pin.appendChild(relBtn);
-          }
         } else {
           const valSpan = document.createElement("span");
           valSpan.className = "viz2d-pin-val";
           valSpan.textContent = matchedOpt ? matchedOpt.label : (curVal || "—");
           pin.appendChild(valSpan);
         }
-        pin.title = `Node #${item.nodeIndex} · control: ${item.readingVar || "—"}${item.forceVar ? " · force: " + item.forceVar : ""}`;
+        pin.title = `Node #${item.nodeIndex} · control: ${item.readingVar || "—"}${effF ? " · force: " + effF : ""}`;
       } else {
         // sensor, signal, variable, or trigger
         const isTrigger = item.kind === "trigger" || (item.kind === "element" && item.elementType === "trigger");
@@ -1472,6 +1499,36 @@
         pin.title = `Node #${item.nodeIndex} · reading: ${item.readingVar || "—"}${item.forceVar ? " · force: " + item.forceVar : ""}${isLive ? " (Live MQTT)" : " (Script default / waiting for MQTT)"}`;
       }
 
+      if (pin.querySelector(".viz2d-pin-slider")) {
+        const headChildren = [];
+        const ctrlChildren = [];
+        Array.from(pin.childNodes).forEach((ch) => {
+          if (ch.classList && (
+            ch.classList.contains("viz2d-pin-icon")
+            || ch.classList.contains("viz2d-pin-label")
+            || ch.classList.contains("viz2d-pin-desc")
+            || ch.classList.contains("viz2d-pin-force-tag")
+            || ch.classList.contains("viz2d-pin-release-btn")
+          )) {
+            headChildren.push(ch);
+          } else {
+            ctrlChildren.push(ch);
+          }
+        });
+        pin.innerHTML = "";
+        pin.classList.add("has-slider");
+        if (headChildren.length > 0) {
+          const headRow = document.createElement("div");
+          headRow.className = "viz2d-pin-head";
+          headChildren.forEach((ch) => headRow.appendChild(ch));
+          pin.appendChild(headRow);
+        }
+        const ctrlRow = document.createElement("div");
+        ctrlRow.className = "viz2d-pin-ctrl-row";
+        ctrlChildren.forEach((ch) => ctrlRow.appendChild(ch));
+        pin.appendChild(ctrlRow);
+      }
+
       if (mode === "edit") {
         let dragStarted = false;
         let moved = false;
@@ -1539,6 +1596,9 @@
     }
 
     outer.appendChild(box);
+    for (const pop of openPopovers) {
+      outer.appendChild(pop);
+    }
     container.appendChild(outer);
 
     if (pages.length > 1 && opts.showPagesBar !== false) {

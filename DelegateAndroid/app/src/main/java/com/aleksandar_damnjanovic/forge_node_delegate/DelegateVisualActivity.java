@@ -996,7 +996,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
         String kind = item.optString("kind", "sensor").trim().toLowerCase(Locale.ROOT);
         int nodeIndex = item.optInt("nodeIndex", 0);
         String readingVar = normalizeVarKey(item.optString("readingVar", ""));
-        String forceVar = normalizeVarKey(item.optString("forceVar", ""));
+        String forceVar = resolveEffectiveForceVar(item);
         String elementType = item.optString("elementType", "").trim().toLowerCase(Locale.ROOT);
         String onVal = item.optString("onValue", "1").trim();
         if (onVal.isEmpty()) onVal = "1";
@@ -1258,7 +1258,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
         String rawLabel = item.optString("label", "").trim();
         String description = item.optString("description", "").trim();
         String readingVar = normalizeVarKey(item.optString("readingVar", ""));
-        String forceVar = normalizeVarKey(item.optString("forceVar", ""));
+        String forceVar = resolveEffectiveForceVar(item);
         String elementType = item.optString("elementType", "").trim().toLowerCase(Locale.ROOT);
         String onVal = item.optString("onValue", "1").trim();
         if (onVal.isEmpty()) onVal = "1";
@@ -1609,17 +1609,63 @@ public class DelegateVisualActivity extends AppCompatActivity {
     }
 
     private String resolveGroupMemberKind(JSONObject groupItem, List<JSONObject> members) {
-        String mk = groupItem != null ? groupItem.optString("memberKind", "").trim().toLowerCase(Locale.ROOT) : "";
-        if (!mk.isEmpty()) return mk;
         if (members != null && !members.isEmpty()) {
+            for (JSONObject m : members) {
+                if (m == null) continue;
+                String mk = m.optString("kind", "").trim().toLowerCase(Locale.ROOT);
+                String elType = m.optString("elementType", "").trim().toLowerCase(Locale.ROOT);
+                if ("list".equals(mk) || ("element".equals(mk) && "list".equals(elType))
+                        || !findListOptions(
+                                m.optInt("nodeIndex", 0),
+                                normalizeVarKey(m.optString("readingVar", "")),
+                                resolveEffectiveForceVar(m)).isEmpty()) {
+                    return "list";
+                }
+            }
+        }
+        String mk = groupItem != null ? groupItem.optString("memberKind", "").trim().toLowerCase(Locale.ROOT) : "";
+        if (!mk.isEmpty() && !"element".equals(mk)) return mk;
+        if (members != null && !members.isEmpty()) {
+            String firstEl = members.get(0).optString("elementType", "").trim().toLowerCase(Locale.ROOT);
+            if (!firstEl.isEmpty()) return firstEl;
             return members.get(0).optString("kind", "switch").trim().toLowerCase(Locale.ROOT);
         }
         return "switch";
     }
 
+    private String resolveEffectiveForceVar(JSONObject item) {
+        if (item == null) return "";
+        String explicit = normalizeVarKey(item.optString("forceVar", ""));
+        if (!explicit.isEmpty() && !"$null".equalsIgnoreCase(explicit)) {
+            return explicit;
+        }
+        String kind = item.optString("kind", "").trim().toLowerCase(Locale.ROOT);
+        String elType = item.optString("elementType", "").trim().toLowerCase(Locale.ROOT);
+        if ("list".equals(kind) || "list".equals(elType) || "element".equals(kind)) {
+            int nIdx = item.optInt("nodeIndex", 0);
+            String rVar = normalizeVarKey(item.optString("readingVar", ""));
+            JSONObject nodeMeta = nodeMetaByIndex.get(nIdx);
+            JSONArray lists = nodeMeta != null ? nodeMeta.optJSONArray("lists") : null;
+            if (lists != null && !rVar.isEmpty()) {
+                for (int i = 0; i < lists.length(); i++) {
+                    JSONObject lObj = lists.optJSONObject(i);
+                    if (lObj == null) continue;
+                    String st = normalizeVarKey(lObj.optString("state", ""));
+                    if (rVar.equals(st)) {
+                        String fc = normalizeVarKey(lObj.optString("force", ""));
+                        if (!fc.isEmpty() && !"$null".equalsIgnoreCase(fc)) {
+                            return fc;
+                        }
+                    }
+                }
+            }
+        }
+        return "";
+    }
+
     private boolean isMemberForced(JSONObject m) {
         int nodeIndex = m.optInt("nodeIndex", 0);
-        String forceVar = normalizeVarKey(m.optString("forceVar", ""));
+        String forceVar = resolveEffectiveForceVar(m);
         if (forceVar.isEmpty()) return false;
         String fTrim = liveValues.getOrDefault(nodeIndex + ":" + forceVar, "").trim();
         return !fTrim.isEmpty() && !"null".equalsIgnoreCase(fTrim);
@@ -1635,7 +1681,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
     private String readMemberActiveValue(JSONObject m) {
         int nodeIndex = m.optInt("nodeIndex", 0);
         String readingVar = normalizeVarKey(m.optString("readingVar", ""));
-        String forceVar = normalizeVarKey(m.optString("forceVar", ""));
+        String forceVar = resolveEffectiveForceVar(m);
         String rVal = readingVar.isEmpty() ? "" : liveValues.getOrDefault(nodeIndex + ":" + readingVar, "");
         String fVal = forceVar.isEmpty() ? "" : liveValues.getOrDefault(nodeIndex + ":" + forceVar, "");
         String fTrim = fVal.trim();
@@ -1653,7 +1699,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
         for (JSONObject m : members) {
             int nIdx = m.optInt("nodeIndex", 0);
             String rVar = normalizeVarKey(m.optString("readingVar", ""));
-            String fVar = normalizeVarKey(m.optString("forceVar", ""));
+            String fVar = resolveEffectiveForceVar(m);
             List<Map.Entry<String, String>> opts = findListOptions(nIdx, rVar, fVar);
             if (!opts.isEmpty()) return opts;
         }
@@ -1778,6 +1824,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
         valBox.addView(tvGroupVal);
 
         List<Map.Entry<String, String>> groupListOpts = "list".equals(memberKind) ? findGroupListOptions(members) : List.of();
+        final boolean[] groupSliding = new boolean[]{false};
         boolean listSliderEmbedded = false;
         if ("list".equals(memberKind) && isNumericRangeList(groupListOpts) && !members.isEmpty()) {
             listSliderEmbedded = true;
@@ -1827,9 +1874,12 @@ public class DelegateVisualActivity extends AppCompatActivity {
                         tvGroupVal.setTextColor(Color.parseColor(DelegateTheme.WARNING));
                     }
                 }
-                @Override public void onStartTrackingTouch(SeekBar sb) {}
+                @Override public void onStartTrackingTouch(SeekBar sb) {
+                    groupSliding[0] = true;
+                }
                 @Override
                 public void onStopTrackingTouch(SeekBar sb) {
+                    groupSliding[0] = false;
                     int p = Math.max(0, Math.min(groupListOpts.size() - 1, sb.getProgress()));
                     String idxStr = groupListOpts.get(p).getKey();
                     sendGroupForceWrite(members, idxStr, onAfterWrite);
@@ -1843,6 +1893,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
         valBox.addView(groupMembersHost);
 
         Runnable refreshGroupMembers = () -> {
+            if (groupSliding[0]) return;
             groupMembersHost.removeAllViews();
             int curOnCount = 0;
             for (JSONObject m : members) {
@@ -1884,7 +1935,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
         AlertDialog.Builder builder = new AlertDialog.Builder(this).setView(scroll);
         boolean hasForce = false;
         for (JSONObject m : members) {
-            if (!normalizeVarKey(m.optString("forceVar", "")).isEmpty()) {
+            if (!resolveEffectiveForceVar(m).isEmpty()) {
                 hasForce = true;
                 break;
             }
@@ -2025,9 +2076,10 @@ public class DelegateVisualActivity extends AppCompatActivity {
                 .setPositiveButton("Close", null)
                 .create();
 
+        final boolean[] isUserSliding = new boolean[]{false};
         Runnable[] refreshHolder = new Runnable[1];
         refreshHolder[0] = () -> {
-            if (activityDestroyed || !dlg.isShowing()) return;
+            if (activityDestroyed || !dlg.isShowing() || isUserSliding[0]) return;
             rowsHost.removeAllViews();
             if (arrMembers == null || arrMembers.length() == 0) {
                 TextView empty = new TextView(this);
@@ -2046,8 +2098,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
                 if (sIcon.isEmpty()) sIcon = defaultIconForKind(sk);
 
                 LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setOrientation(LinearLayout.VERTICAL);
                 row.setPadding(dp(12), dp(10), dp(12), dp(10));
                 GradientDrawable rBg = new GradientDrawable();
                 rBg.setColor(Color.parseColor(DelegateTheme.BG_APP));
@@ -2059,17 +2110,32 @@ public class DelegateVisualActivity extends AppCompatActivity {
                 if (i > 0) rLp.topMargin = dp(8);
                 row.setLayoutParams(rLp);
 
+                LinearLayout topLine = new LinearLayout(this);
+                topLine.setOrientation(LinearLayout.HORIZONTAL);
+                topLine.setGravity(Gravity.CENTER_VERTICAL);
+                row.addView(topLine);
+
                 TextView tvName = new TextView(this);
                 tvName.setText(sIcon + " " + sLabel);
                 tvName.setTextSize(14f);
                 tvName.setTypeface(Typeface.DEFAULT_BOLD);
                 tvName.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
                 tvName.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-                row.addView(tvName);
+                topLine.addView(tvName);
 
                 if ("group".equals(sk)) {
                     List<JSONObject> gMembers = collectLeafMembers(sub);
                     String gmKind = resolveGroupMemberKind(sub, gMembers);
+                    boolean gHasForce = false;
+                    for (JSONObject gm : gMembers) {
+                        if (!resolveEffectiveForceVar(gm).isEmpty()) {
+                            gHasForce = true;
+                            break;
+                        }
+                    }
+                    if (!gMembers.isEmpty()) {
+                        tvName.setText(sIcon + " " + sLabel);
+                    }
                     if ("switch".equals(gmKind) && !gMembers.isEmpty()) {
                         int onC = 0;
                         boolean anyF = false;
@@ -2084,19 +2150,104 @@ public class DelegateVisualActivity extends AppCompatActivity {
                                 (allOn || onC > 0) ? "#FFFFFF" : DelegateTheme.TEXT_MAIN);
                         btn.setPadding(dp(12), dp(6), dp(12), dp(6));
                         btn.setOnClickListener(v -> toggleGroupSwitches(gMembers, refreshHolder[0]));
-                        row.addView(btn);
+                        topLine.addView(btn);
+                        if (anyF && gHasForce) {
+                            TextView relBtn = makeInlineMiniButton("↺", DelegateTheme.BG_HOVER, DelegateTheme.WARNING);
+                            relBtn.setPadding(dp(8), dp(6), dp(8), dp(6));
+                            LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                            rbLp.leftMargin = dp(6);
+                            relBtn.setLayoutParams(rbLp);
+                            relBtn.setOnClickListener(v -> sendGroupForceWrite(gMembers, "null", refreshHolder[0]));
+                            topLine.addView(relBtn);
+                        }
+                    } else if ("list".equals(gmKind) && !gMembers.isEmpty()) {
+                        List<Map.Entry<String, String>> gOpts = findGroupListOptions(gMembers);
+                        boolean anyF = anyMemberForced(gMembers);
+                        String sum = formatGroupPinSummary(gMembers, gmKind) + (anyF ? " ⚡" : "");
+                        TextView pill = makeInlineMiniButton(sum, DelegateTheme.BG_HOVER,
+                                anyF ? DelegateTheme.WARNING : DelegateTheme.PRIMARY);
+                        pill.setPadding(dp(10), dp(6), dp(10), dp(6));
+                        topLine.addView(pill);
+
+                        if (gHasForce && !gOpts.isEmpty() && isNumericRangeList(gOpts)) {
+                            if (anyF) {
+                                TextView relBtn = makeInlineMiniButton("↺", DelegateTheme.BG_HOVER, DelegateTheme.WARNING);
+                                relBtn.setPadding(dp(8), dp(6), dp(8), dp(6));
+                                LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
+                                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                                rbLp.leftMargin = dp(6);
+                                relBtn.setLayoutParams(rbLp);
+                                relBtn.setOnClickListener(v -> sendGroupForceWrite(gMembers, "null", refreshHolder[0]));
+                                topLine.addView(relBtn);
+                            }
+
+                            String curG = readMemberActiveValue(gMembers.get(0));
+                            int curIdx = 0;
+                            try {
+                                int p = Integer.parseInt(curG);
+                                if (p >= 0 && p < gOpts.size()) curIdx = p;
+                            } catch (NumberFormatException ignored) {}
+                            SeekBar sb = new SeekBar(this);
+                            sb.setMax(Math.max(0, gOpts.size() - 1));
+                            sb.setProgress(curIdx);
+                            LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                            sbLp.topMargin = dp(8);
+                            sb.setLayoutParams(sbLp);
+                            sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                                @Override
+                                public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                                    if (fromUser && progress >= 0 && progress < gOpts.size()) {
+                                        pill.setText(gOpts.get(progress).getValue() + " ⚡");
+                                    }
+                                }
+                                @Override
+                                public void onStartTrackingTouch(SeekBar bar) {
+                                    isUserSliding[0] = true;
+                                }
+                                @Override
+                                public void onStopTrackingTouch(SeekBar bar) {
+                                    isUserSliding[0] = false;
+                                    int p = Math.max(0, Math.min(gOpts.size() - 1, bar.getProgress()));
+                                    sendGroupForceWrite(gMembers, gOpts.get(p).getKey(), refreshHolder[0]);
+                                }
+                            });
+                            row.addView(sb);
+                        } else if (gHasForce && !gOpts.isEmpty()) {
+                            String curG = readMemberActiveValue(gMembers.get(0));
+                            String grpTitle = sLabel;
+                            View.OnClickListener openNamedGroupPicker = v -> {
+                                List<String> labels = new ArrayList<>();
+                                List<String> values = new ArrayList<>();
+                                for (Map.Entry<String, String> opt : gOpts) {
+                                    labels.add(opt.getValue() + (opt.getKey().equals(curG) ? " ✓" : ""));
+                                    values.add(opt.getKey());
+                                }
+                                AlertDialog ld = new AlertDialog.Builder(this)
+                                        .setTitle(grpTitle + " (Synced)")
+                                        .setItems(labels.toArray(new String[0]), (dd, which) ->
+                                                sendGroupForceWrite(gMembers, values.get(which), refreshHolder[0]))
+                                        .setNegativeButton("Cancel", null)
+                                        .create();
+                                ld.setOnShowListener(dd -> DelegateDialogs.applyDarkTheme(ld, this));
+                                ld.show();
+                            };
+                            pill.setOnClickListener(openNamedGroupPicker);
+                            topLine.setOnClickListener(openNamedGroupPicker);
+                        }
                     } else {
                         String sum = formatGroupPinSummary(gMembers, gmKind) + (anyMemberForced(gMembers) ? " ⚡" : "");
                         TextView btn = makeInlineMiniButton(sum, DelegateTheme.BG_HOVER, DelegateTheme.PRIMARY);
                         btn.setPadding(dp(10), dp(6), dp(10), dp(6));
                         btn.setOnClickListener(v -> openGroupDetailDialog(sub, refreshHolder[0]));
-                        row.addView(btn);
+                        topLine.addView(btn);
+                        topLine.setOnClickListener(v -> openGroupDetailDialog(sub, refreshHolder[0]));
                     }
-                    row.setOnClickListener(v -> openGroupDetailDialog(sub, refreshHolder[0]));
                 } else if ("switch".equals(sk)) {
                     boolean isOn = isMemberSwitchOn(sub);
                     boolean isF = isMemberForced(sub);
-                    String fVar = normalizeVarKey(sub.optString("forceVar", ""));
+                    String fVar = resolveEffectiveForceVar(sub);
                     int nIdx = sub.optInt("nodeIndex", 0);
                     String onV = sub.optString("onValue", "1").trim();
                     if (onV.isEmpty()) onV = "1";
@@ -2114,17 +2265,19 @@ public class DelegateVisualActivity extends AppCompatActivity {
                             rowsHost.postDelayed(refreshHolder[0], 120);
                         });
                     }
-                    row.addView(btn);
-                    row.setOnClickListener(v -> openElementDetailDialog(sub));
+                    topLine.addView(btn);
+                    topLine.setOnClickListener(v -> openElementDetailDialog(sub));
                 } else {
                     String active = readMemberActiveValue(sub);
                     boolean isF = isMemberForced(sub);
                     String u = sub.optString("unit", "").trim();
+                    String fVar = resolveEffectiveForceVar(sub);
+                    List<Map.Entry<String, String>> lOpts = List.of();
                     if ("list".equals(sk) || "element".equals(sk)) {
-                        List<Map.Entry<String, String>> lOpts = findListOptions(
+                        lOpts = findListOptions(
                                 sub.optInt("nodeIndex", 0),
                                 normalizeVarKey(sub.optString("readingVar", "")),
-                                normalizeVarKey(sub.optString("forceVar", "")));
+                                fVar);
                         for (Map.Entry<String, String> opt : lOpts) {
                             if (opt.getKey().equals(active)) {
                                 active = opt.getValue();
@@ -2136,8 +2289,44 @@ public class DelegateVisualActivity extends AppCompatActivity {
                     TextView tvVal = makeInlineMiniButton(disp, DelegateTheme.BG_HOVER,
                             isF ? DelegateTheme.WARNING : DelegateTheme.TEXT_MAIN);
                     tvVal.setPadding(dp(10), dp(5), dp(10), dp(5));
-                    row.addView(tvVal);
-                    row.setOnClickListener(v -> openElementDetailDialog(sub));
+                    topLine.addView(tvVal);
+                    if (!lOpts.isEmpty() && !fVar.isEmpty() && isNumericRangeList(lOpts)) {
+                        final List<Map.Entry<String, String>> sOpts = lOpts;
+                        int curIdx = 0;
+                        try {
+                            int p = Integer.parseInt(readMemberActiveValue(sub));
+                            if (p >= 0 && p < sOpts.size()) curIdx = p;
+                        } catch (NumberFormatException ignored) {}
+                        SeekBar sb = new SeekBar(this);
+                        sb.setMax(Math.max(0, sOpts.size() - 1));
+                        sb.setProgress(curIdx);
+                        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                        sbLp.topMargin = dp(8);
+                        sb.setLayoutParams(sbLp);
+                        final int nIdx = sub.optInt("nodeIndex", 0);
+                        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                            @Override
+                            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                                if (fromUser && progress >= 0 && progress < sOpts.size()) {
+                                    tvVal.setText(sOpts.get(progress).getValue() + " ⚡");
+                                }
+                            }
+                            @Override
+                            public void onStartTrackingTouch(SeekBar bar) {
+                                isUserSliding[0] = true;
+                            }
+                            @Override
+                            public void onStopTrackingTouch(SeekBar bar) {
+                                isUserSliding[0] = false;
+                                int p = Math.max(0, Math.min(sOpts.size() - 1, bar.getProgress()));
+                                sendForceWrite(nIdx, fVar, sOpts.get(p).getKey());
+                                rowsHost.postDelayed(refreshHolder[0], 180);
+                            }
+                        });
+                        row.addView(sb);
+                    }
+                    topLine.setOnClickListener(v -> openElementDetailDialog(sub));
                 }
 
                 rowsHost.addView(row);
@@ -2168,7 +2357,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
         new Thread(() -> {
             try {
                 for (JSONObject m : members) {
-                    String fVar = normalizeVarKey(m.optString("forceVar", ""));
+                    String fVar = resolveEffectiveForceVar(m);
                     if (fVar.isEmpty()) continue;
                     int nIdx = m.optInt("nodeIndex", 0);
                     String onVal = m.optString("onValue", "1").trim();
@@ -2203,7 +2392,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
         new Thread(() -> {
             try {
                 for (JSONObject m : members) {
-                    String fVar = normalizeVarKey(m.optString("forceVar", ""));
+                    String fVar = resolveEffectiveForceVar(m);
                     if (fVar.isEmpty()) continue;
                     int nIdx = m.optInt("nodeIndex", 0);
                     apiClient.writeVisualForceVar(profile.serverUrl, profile.token, nIdx, fVar, value);
@@ -2263,6 +2452,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
                 JSONArray opts = lObj.optJSONArray("options");
                 if (opts == null) return List.of();
                 List<Map.Entry<String, String>> out = new ArrayList<>();
+                boolean explicitRange = lObj.optBoolean("isRangeList", false);
                 for (int j = 0; j < opts.length(); j++) {
                     JSONObject o = opts.optJSONObject(j);
                     if (o == null) continue;
@@ -2270,14 +2460,29 @@ public class DelegateVisualActivity extends AppCompatActivity {
                             o.optString("value", ""),
                             o.optString("label", o.optString("value", ""))));
                 }
+                if (explicitRange && out.size() > 1 && out.size() <= 10) {
+                    return new RangeListEntries(out);
+                }
                 return out;
             }
         }
         return List.of();
     }
 
+    private static final class RangeListEntries extends ArrayList<Map.Entry<String, String>> {
+        RangeListEntries(List<Map.Entry<String, String>> base) {
+            super(base);
+        }
+    }
+
     private static boolean isNumericRangeList(List<Map.Entry<String, String>> options) {
-        if (options == null || options.size() <= 10) {
+        if (options == null || options.isEmpty()) {
+            return false;
+        }
+        if (options instanceof RangeListEntries) {
+            return true;
+        }
+        if (options.size() <= 10) {
             return false;
         }
         for (Map.Entry<String, String> opt : options) {
