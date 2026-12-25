@@ -27,6 +27,9 @@ public class AuthController {
 	private final String adminPassword;
 	private final TokenService tokenService;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private MonitorService monitorService;
+
 	public AuthController(
 			@Value("${admin.username:}") String adminUsername,
 			@Value("${admin.password:}") String adminPassword,
@@ -37,7 +40,9 @@ public class AuthController {
 	}
 
 	@PostMapping("/login")
-	public ResponseEntity<Map<String, Object>> login(@RequestBody(required = false) Map<String, String> body) {
+	public ResponseEntity<Map<String, Object>> login(
+			@RequestBody(required = false) Map<String, String> body,
+			HttpServletRequest request) {
 		if (adminUsername.isBlank() || adminPassword.isBlank()) {
 			return ResponseEntity.status(500).body(Map.of(
 					"ok", false,
@@ -52,6 +57,15 @@ public class AuthController {
 		boolean passMatches = constantTimeEquals(password, adminPassword);
 
 		if (!userMatches || !passMatches) {
+			if (monitorService != null) {
+				monitorService.recordEvent(
+						"Admin Login Failed",
+						username.isBlank() ? "(empty)" : username,
+						"Invalid username or password",
+						MonitorService.detectAdminSource(request),
+						request
+				);
+			}
 			return ResponseEntity.status(401).body(Map.of(
 					"ok", false,
 					"error", "Invalid username or password"
@@ -60,6 +74,16 @@ public class AuthController {
 
 		String token = tokenService.createToken(adminUsername);
 		long ttl = tokenService.getTtlSeconds();
+
+		if (monitorService != null) {
+			monitorService.recordEvent(
+					"Admin Logged In",
+					adminUsername,
+					"Authenticated session started",
+					MonitorService.detectAdminSource(request),
+					request
+			);
+		}
 
 		ResponseCookie cookie = ResponseCookie.from(TOKEN_COOKIE_NAME, token)
 				.httpOnly(true)
@@ -80,7 +104,18 @@ public class AuthController {
 	}
 
 	@PostMapping("/logout")
-	public ResponseEntity<Map<String, Object>> logout() {
+	public ResponseEntity<Map<String, Object>> logout(HttpServletRequest request) {
+		String token = extractToken(request);
+		String subject = tokenService.validateAndGetSubject(token);
+		if (monitorService != null) {
+			monitorService.recordEvent(
+					"Admin Logged Out",
+					subject != null && !subject.isBlank() ? subject : (adminUsername.isBlank() ? "admin" : adminUsername),
+					"Session closed",
+					MonitorService.detectAdminSource(request),
+					request
+			);
+		}
 		ResponseCookie cookie = ResponseCookie.from(TOKEN_COOKIE_NAME, "")
 				.httpOnly(true)
 				.path("/")

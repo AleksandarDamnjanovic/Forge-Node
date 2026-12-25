@@ -35,6 +35,9 @@ class ForgeNodeApplicationTests {
 	@Autowired
 	private MockMvc mockMvc;
 
+	@Autowired
+	private UserDashboardController userDashboardController;
+
 	@Test
 	void unauthenticatedPageRequestsRedirectToLogin() throws Exception {
 		mockMvc.perform(get("/"))
@@ -103,16 +106,45 @@ class ForgeNodeApplicationTests {
 				.andExpect(content().string(containsString("btn-basic-guide-pulse")))
 				.andExpect(content().string(containsString("Save Present Forge Node Instance Configuration")))
 				.andExpect(content().string(containsString("id=\"visualizationSectionCard\"")))
-				.andExpect(content().string(containsString("id=\"vizCardNodeMap\"")))
+				.andExpect(content().string(containsString("id=\"telemetryAnalyticsCard\"")))
+				.andExpect(content().string(containsString("Telemetry and Analytics")))
+				.andExpect(content().string(containsString("id=\"btnOpenUserDashboards\"")))
+				.andExpect(content().string(containsString("user-dashboards.html")))
+				.andExpect(content().string(containsString("id=\"chkAauLogs\"")))
+				.andExpect(content().string(containsString("id=\"aauLogsModal\"")))
+				.andExpect(content().string(org.hamcrest.Matchers.not(containsString("id=\"aauLogsSegment\""))))
 				.andExpect(content().string(containsString("id=\"selNodeMapWidgetSize\"")))
 				.andExpect(content().string(containsString("id=\"btnAddNodeMapWidget\"")))
-				.andExpect(content().string(containsString("Add Node Map Widget")))
+				.andExpect(content().string(containsString("Add Node Map")))
 				.andExpect(content().string(containsString("id=\"dashboardWidgetsGrid\"")))
 				.andExpect(content().string(containsString("id=\"nodeMapWidgetCard\"")))
 				.andExpect(content().string(containsString("id=\"btnToggleNodeMapSize\"")))
 				.andExpect(content().string(containsString("id=\"nodeMapWidgetLink\"")))
 				.andExpect(content().string(containsString("id=\"widgetMapSvg\"")))
 				.andExpect(content().string(containsString("script-editor/node-map-core.js")));
+
+		mockMvc.perform(get("/telemetry.html").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andExpect(content().string(containsString("Telemetry and Analytics")))
+				.andExpect(content().string(containsString("id=\"eventTypesGrid\"")))
+				.andExpect(content().string(containsString("id=\"tabBtnAnalytics\"")))
+				.andExpect(content().string(containsString("id=\"chartTimeline\"")))
+				.andExpect(content().string(containsString("id=\"selAnalyticsTheme\"")))
+				.andExpect(content().string(containsString("id=\"btnSaveParameters\"")));
+
+		mockMvc.perform(get("/vendor/vega/vega-lite.min.js").cookie(tokenCookie))
+				.andExpect(status().isOk());
+		mockMvc.perform(get("/vendor/vega/vega-themes.min.js").cookie(tokenCookie))
+				.andExpect(status().isOk());
+
+		mockMvc.perform(get("/api/monitor/status").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.ok").value(true));
+
+		mockMvc.perform(get("/api/monitor/config").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.ok").value(true))
+				.andExpect(jsonPath("$.types").isArray());
 
 		mockMvc.perform(get("/script-editor/node-map.html").cookie(tokenCookie))
 				.andExpect(status().isOk())
@@ -121,6 +153,19 @@ class ForgeNodeApplicationTests {
 		mockMvc.perform(get("/script-editor/node-map-core.js").cookie(tokenCookie))
 				.andExpect(status().isOk())
 				.andExpect(content().string(containsString("ForgeNodeMap")));
+
+		mockMvc.perform(get("/script-editor/index.html").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andExpect(content().string(containsString("id=\"btnAutoCorrectDiag\"")));
+
+		mockMvc.perform(get("/script-editor/code-editor.html").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andExpect(content().string(containsString("id=\"btnAutoCorrectCodeDiag\"")))
+				.andExpect(content().string(containsString("id=\"btnAutoCorrectDiag\"")));
+
+		mockMvc.perform(get("/script-editor/parser.js").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andExpect(content().string(containsString("autoCorrectFnModel")));
 
 		mockMvc.perform(get("/visualization-2d.html").cookie(tokenCookie))
 				.andExpect(status().isOk())
@@ -2335,6 +2380,1612 @@ class ForgeNodeApplicationTests {
 			} else {
 				java.nio.file.Files.deleteIfExists(widgetsFile);
 			}
+		}
+	}
+
+	@Test
+	void telemetryIpTrackingDelegateFilterAndElementChangeEvents() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.header("X-Forwarded-For", "203.0.113.42, 10.0.0.1")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		try {
+			// Verify admin login IP address was captured
+			mockMvc.perform(get("/api/monitor/records?search=203.0.113.42").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.records[0].typeName").value("Admin Logged In"))
+					.andExpect(jsonPath("$.records[0].ipAddress").value("203.0.113.42"))
+					.andExpect(jsonPath("$.records[0].subject").value("testadmin"));
+
+			// Verify targets endpoint returns delegates and elements structure
+			mockMvc.perform(get("/api/monitor/targets").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.trackAllDelegates").isBoolean())
+					.andExpect(jsonPath("$.delegates").isArray())
+					.andExpect(jsonPath("$.elements").isArray());
+
+			// Save an element tracking rule and verify persistence
+			mockMvc.perform(post("/api/monitor/targets")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"trackAllDelegates\":false,\"delegates\":[{\"targetKey\":\"delegate:12\",\"kind\":\"DELEGATE\",\"displayName\":\"Temperature control\",\"username\":\"\",\"enabled\":true}],\"elements\":[{\"elementKey\":\"node:1:switch:Pump\",\"nodeIndex\":1,\"nodeName\":\"Test Node\",\"elementKind\":\"switch\",\"elementName\":\"Pump\",\"hwIndex\":0,\"enabled\":true}]}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.trackAllDelegates").value(false));
+
+			// Internal AAU element change event from localhost succeeds; non-localhost is blocked
+			mockMvc.perform(post("/api/monitor/internal/event")
+							.with(req -> { req.setRemoteAddr("198.51.100.7"); return req; })
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"typeName\":\"Element State Changed\",\"subject\":\"node:1 switch \\\"Pump\\\"\",\"value\":\"0 -> 1\",\"source\":\"AAU\"}"))
+					.andExpect(status().isUnauthorized());
+
+			mockMvc.perform(post("/api/monitor/internal/event")
+							.with(req -> { req.setRemoteAddr("127.0.0.1"); return req; })
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"typeName\":\"Element State Changed\",\"subject\":\"node:1 switch \\\"Pump\\\"\",\"value\":\"0 -> 1\",\"source\":\"AAU\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true));
+
+			mockMvc.perform(get("/api/monitor/records?search=Pump").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.records[0].typeName").value("Element State Changed"))
+					.andExpect(jsonPath("$.records[0].value").value("0 -> 1"));
+
+			mockMvc.perform(get("/api/monitor/analytics?window=24h&bucket=auto").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.summary.totalMatching").isNumber())
+					.andExpect(jsonPath("$.timeline").isArray())
+					.andExpect(jsonPath("$.byEventType").isArray())
+					.andExpect(jsonPath("$.byCategory").isArray())
+					.andExpect(jsonPath("$.bySeverity").isArray())
+					.andExpect(jsonPath("$.byActorIp").isArray())
+					.andExpect(jsonPath("$.elementTransitions[0].numericValue").value(1.0));
+		} finally {
+			mockMvc.perform(post("/api/monitor/targets")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"trackAllDelegates\":true,\"delegates\":[],\"elements\":[{\"elementKey\":\"node:1:switch:Pump\",\"nodeIndex\":1,\"nodeName\":\"Test Node\",\"elementKind\":\"switch\",\"elementName\":\"Pump\",\"hwIndex\":0,\"enabled\":false}]}"))
+					.andExpect(status().isOk());
+			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie))
+					.andExpect(status().isOk());
+		}
+	}
+
+	@Test
+	void delegateWritingArraySensorIsReadOnlyAndRejectsWrites() throws Exception {
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path workingFn = root.resolve("AAU/script/working.fn");
+		String origWorkingFn = java.nio.file.Files.exists(workingFn) ? java.nio.file.Files.readString(workingFn) : null;
+
+		String delHash = java.util.HexFormat.of().formatHex(
+				java.security.MessageDigest.getInstance("SHA-256")
+						.digest("panelPass".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+		String scriptWithArraySensor = """
+				1("Kitchen", "kitchenNode", [MASTER])
+				{
+				<variables>
+				int $e1 = 5
+				float $temp = 21.5
+				float $standaloneSen = 40.0
+				string $sig = ""
+				int $c1 = 0
+				string $f1 = ""
+				int $c2 = 0
+				string $f2 = ""
+				</variables>
+				<sensors>
+				sensor("Kitchen Temp", 0, $e1, $temp)
+				sensor("Outdoor Humidity", 1, $e1, $standaloneSen)
+				signal("Door Signal", 2, $sig)
+				</sensors>
+				<elements>
+				switch("Ceiling Light", 0, $c1, $f1)
+				switch("Counter Light", 1, $c2, $f2)
+				</elements>
+				<programs>
+				</programs>
+				}
+				2("Kitchen Panel", "kitchenPanel", [DELEGATE])
+				{
+				<meta>
+				epoh=3
+				username="kitchenUser"
+				password="%s"
+				</meta>
+				<reading>
+				$1$temp "°C" "Kitchen Temp"
+				</reading>
+				<writing>
+				array [$1$f1, $1$f2, $1$temp, $1$sig] "" "Kitchen Panel"
+				float $1$standaloneSen
+				</writing>
+				}
+				""".formatted(delHash);
+
+		try {
+			java.nio.file.Files.createDirectories(workingFn.getParent());
+			java.nio.file.Files.writeString(workingFn, scriptWithArraySensor);
+
+			MvcResult loginRes = mockMvc.perform(post("/api/delegate/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"username\":\"kitchenUser\",\"password\":\"panelPass\",\"topic\":\"kitchenPanel\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.delegate.items.length()").value(2))
+					.andExpect(jsonPath("$.delegate.items[0].kind").value("group"))
+					.andExpect(jsonPath("$.delegate.items[0].writable").value(true))
+					.andExpect(jsonPath("$.delegate.items[0].subItems.length()").value(4))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[0].role").value("switch_force"))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[0].writable").value(true))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[1].role").value("switch_force"))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[1].writable").value(true))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[2].ref").value("$1$temp"))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[2].kind").value("sensor"))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[2].role").value("sensor"))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[2].writable").value(false))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[2].unit").value("°C"))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[2].label").value("Kitchen Temp"))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[3].ref").value("$1$sig"))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[3].kind").value("sensor"))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[3].role").value("sensor"))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[3].writable").value(false))
+					.andExpect(jsonPath("$.delegate.items[0].subItems[3].label").value("Door Signal"))
+					.andExpect(jsonPath("$.delegate.items[1].ref").value("$1$standaloneSen"))
+					.andExpect(jsonPath("$.delegate.items[1].kind").value("sensor"))
+					.andExpect(jsonPath("$.delegate.items[1].role").value("sensor"))
+					.andExpect(jsonPath("$.delegate.items[1].writable").value(false))
+					.andExpect(jsonPath("$.delegate.items[1].label").value("Outdoor Humidity"))
+					.andReturn();
+
+			String delToken = tools.jackson.databind.json.JsonMapper.builder().build()
+					.readTree(loginRes.getResponse().getContentAsString())
+					.get("token").asText();
+
+			mockMvc.perform(post("/api/delegate/write")
+							.header("Authorization", "Bearer " + delToken)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"ref\":\"$1$temp\",\"value\":\"99.9\"}"))
+					.andExpect(status().isForbidden())
+					.andExpect(jsonPath("$.ok").value(false));
+
+			mockMvc.perform(post("/api/delegate/write")
+							.header("Authorization", "Bearer " + delToken)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"ref\":\"$1$sig\",\"value\":\"test\"}"))
+					.andExpect(status().isForbidden())
+					.andExpect(jsonPath("$.ok").value(false));
+
+			mockMvc.perform(post("/api/delegate/write")
+							.header("Authorization", "Bearer " + delToken)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"ref\":\"$1$standaloneSen\",\"value\":\"55.0\"}"))
+					.andExpect(status().isForbidden())
+					.andExpect(jsonPath("$.ok").value(false));
+		} finally {
+			if (origWorkingFn != null) {
+				java.nio.file.Files.writeString(workingFn, origWorkingFn);
+			} else {
+				java.nio.file.Files.deleteIfExists(workingFn);
+			}
+		}
+	}
+
+	@Test
+	void userDashboardsStudioScopedAuthAnonymousAndWidgetsWorkEndToEnd() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path workingFn = root.resolve("AAU/script/working.fn");
+		String origWorkingFn = java.nio.file.Files.exists(workingFn) ? java.nio.file.Files.readString(workingFn) : null;
+		java.nio.file.Path dashFile = root.resolve("AAU/script/user-dashboards/dashboards.json");
+		String origDashboardsJson = java.nio.file.Files.exists(dashFile) ? java.nio.file.Files.readString(dashFile) : null;
+
+		String delHash = java.util.HexFormat.of().formatHex(
+				java.security.MessageDigest.getInstance("SHA-256")
+						.digest("dpass".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+		String testFn = """
+				1("Room", "room1", [MASTER])
+				{
+				<variables>
+				int $e1 = 5
+				float $temp = 22.0
+				int $c1 = 0
+				string $f1 = ""
+				</variables>
+				<sensors>
+				sensor("Room Temp", 0, $e1, $temp)
+				</sensors>
+				<elements>
+				switch("Fan", 0, $c1, $f1)
+				</elements>
+				<programs>
+				</programs>
+				}
+				2("Room Panel", "roomDel", [DELEGATE])
+				{
+				<meta>
+				epoh=3
+				username="duser"
+				password="%s"
+				</meta>
+				<reading>
+				$1$temp "°C" "Room Temp"
+				</reading>
+				<writing>
+				array [$1$f1, $1$temp] "" "Panel"
+				</writing>
+				}
+				""".formatted(delHash);
+
+		String uploadedImgFilename = null;
+		try {
+			java.nio.file.Files.createDirectories(workingFn.getParent());
+			java.nio.file.Files.writeString(workingFn, testFn);
+
+			// Studio requires admin auth
+			mockMvc.perform(get("/api/user-dashboards"))
+					.andExpect(status().isUnauthorized());
+			mockMvc.perform(get("/user-dashboards.html").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(content().string(containsString("User Dashboard Studio")));
+			mockMvc.perform(get("/api/user-dashboards").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.delegates.length()").value(1));
+
+			// Upload image in Studio
+			byte[] pngBytes = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+			MvcResult imgRes = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/api/user-dashboards/images/upload")
+							.file(new org.springframework.mock.web.MockMultipartFile("file", "banner.png", "image/png", pngBytes))
+							.cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andReturn();
+			uploadedImgFilename = tools.jackson.databind.json.JsonMapper.builder().build()
+					.readTree(imgRes.getResponse().getContentAsString())
+					.get("filename").asText();
+
+			// Create protected dashboard /u/marko
+			var mapper = new tools.jackson.databind.ObjectMapper();
+			String protectedPayload = mapper.writeValueAsString(java.util.Map.of(
+					"id", "ud_test_marko",
+					"slug", "marko",
+					"title", "Marko Ops",
+					"username", "marko",
+					"password", "markoPass123",
+					"theme", java.util.Map.of("mode", "dark", "bgType", "gradient", "bannerImage", uploadedImgFilename),
+					"widgets", java.util.List.of(
+							java.util.Map.of("id", "w_del", "type", "delegate", "title", "Panel", "colSpan", 6, "config", java.util.Map.of("delegateIndex", 2)),
+							java.util.Map.of("id", "w_ana", "type", "analytics", "title", "Plot", "colSpan", 6, "config", java.util.Map.of("chartRole", "timeline", "chartType", "bar", "theme", "ggplot2")),
+							java.util.Map.of("id", "w_map", "type", "nodemap", "title", "Map", "colSpan", 12, "newRow", true, "config", java.util.Map.of("interactive", true)),
+							java.util.Map.of("id", "w_clk", "type", "clock", "title", "Clock", "colSpan", 4, "newRow", true, "config", java.util.Map.of("format24h", true)),
+							java.util.Map.of("id", "w_img", "type", "image", "title", "Banner", "colSpan", 8, "config", java.util.Map.of("imageSource", "ud", "filename", uploadedImgFilename))
+					)
+			));
+
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(protectedPayload))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.dashboard.url").value("/u/marko"))
+					.andExpect(jsonPath("$.dashboard.requiresAuth").value(true))
+					.andExpect(jsonPath("$.dashboard.passwordHash").doesNotExist());
+
+			// Public page /u/marko renders without admin auth
+			mockMvc.perform(get("/u/marko"))
+					.andExpect(status().isOk())
+					.andExpect(content().string(containsString("udLoginForm")))
+					.andExpect(content().string(containsString("/analytics-charts.js")));
+
+			// Unauthenticated config hides widgets; scoped data endpoints return 401
+			mockMvc.perform(get("/api/u/marko/config"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.requiresAuth").value(true))
+					.andExpect(jsonPath("$.authenticated").value(false))
+					.andExpect(jsonPath("$.widgets").doesNotExist());
+
+			mockMvc.perform(get("/api/u/marko/analytics")).andExpect(status().isUnauthorized());
+			mockMvc.perform(get("/api/u/marko/nodemap")).andExpect(status().isUnauthorized());
+			mockMvc.perform(post("/api/u/marko/write")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"widgetId\":\"w_del\",\"ref\":\"$1$f1\",\"value\":\"1\"}"))
+					.andExpect(status().isUnauthorized());
+
+			// Wrong login rejected; valid login returns scoped token + widgets (sensor remains read-only)
+			mockMvc.perform(post("/api/u/marko/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"username\":\"marko\",\"password\":\"wrong\"}"))
+					.andExpect(status().isUnauthorized());
+
+			MvcResult uLoginRes = mockMvc.perform(post("/api/u/marko/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"username\":\"marko\",\"password\":\"markoPass123\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.token").isNotEmpty())
+					.andExpect(jsonPath("$.dashboard.widgets.length()").value(5))
+					.andExpect(jsonPath("$.dashboard.widgets[0].delegate.items[0].subItems[1].writable").value(false))
+					.andReturn();
+
+			String uToken = tools.jackson.databind.json.JsonMapper.builder().build()
+					.readTree(uLoginRes.getResponse().getContentAsString())
+					.get("token").asText();
+
+			mockMvc.perform(get("/api/u/marko/analytics").header("Authorization", "Bearer " + uToken))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true));
+
+			mockMvc.perform(get("/api/u/marko/nodemap").header("Authorization", "Bearer " + uToken))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.nodes.length()").value(2));
+
+			mockMvc.perform(get("/api/u/marko/images/ud/" + uploadedImgFilename).header("Authorization", "Bearer " + uToken))
+					.andExpect(status().isOk());
+
+			// Attempting to write read-only sensor through user dashboard returns 403
+			mockMvc.perform(post("/api/u/marko/write")
+							.header("Authorization", "Bearer " + uToken)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"widgetId\":\"w_del\",\"ref\":\"$1$temp\",\"value\":\"99\"}"))
+					.andExpect(status().isForbidden());
+
+			// Create anonymous dashboard /u/publicwall (no credentials)
+			String anonPayload = mapper.writeValueAsString(java.util.Map.of(
+					"id", "ud_test_public",
+					"slug", "publicwall",
+					"title", "Public Wall",
+					"username", "",
+					"password", "",
+					"widgets", java.util.List.of(
+							java.util.Map.of("id", "w_pub_ana", "type", "analytics", "title", "Live Plot", "colSpan", 12, "config", java.util.Map.of("chartRole", "distribution"))
+					)
+			));
+
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(anonPayload))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.dashboard.requiresAuth").value(false));
+
+			mockMvc.perform(get("/api/u/publicwall/config"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.requiresAuth").value(false))
+					.andExpect(jsonPath("$.authenticated").value(true))
+					.andExpect(jsonPath("$.widgets.length()").value(1));
+
+			// Public wall has analytics but NOT nodemap
+			mockMvc.perform(get("/api/u/publicwall/analytics"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true));
+			mockMvc.perform(get("/api/u/publicwall/nodemap"))
+					.andExpect(status().isForbidden());
+		} finally {
+			if (uploadedImgFilename != null) {
+				mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/user-dashboards/images/" + uploadedImgFilename)
+						.cookie(tokenCookie));
+			}
+			if (origDashboardsJson != null) {
+				java.nio.file.Files.writeString(dashFile, origDashboardsJson);
+			} else {
+				java.nio.file.Files.deleteIfExists(dashFile);
+			}
+			if (origWorkingFn != null) {
+				java.nio.file.Files.writeString(workingFn, origWorkingFn);
+			} else {
+				java.nio.file.Files.deleteIfExists(workingFn);
+			}
+			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie));
+		}
+	}
+
+	@Test
+	void multiUserDelegateVisualDashboardMonitoringAndOverride() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path workingFn = root.resolve("AAU/script/working.fn");
+		String origWorkingFn = java.nio.file.Files.exists(workingFn) ? java.nio.file.Files.readString(workingFn) : null;
+		java.nio.file.Path vizFile = root.resolve("AAU/script/visualizations/widgets.json");
+		String origVizJson = java.nio.file.Files.exists(vizFile) ? java.nio.file.Files.readString(vizFile) : null;
+		java.nio.file.Path dashFile = root.resolve("AAU/script/user-dashboards/dashboards.json");
+		String origDashJson = java.nio.file.Files.exists(dashFile) ? java.nio.file.Files.readString(dashFile) : null;
+
+		var sha = java.security.MessageDigest.getInstance("SHA-256");
+		String hDel1 = java.util.HexFormat.of().formatHex(sha.digest("pDel1".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+		sha.reset();
+		String hAliceDel = java.util.HexFormat.of().formatHex(sha.digest("pAliceDel".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+		sha.reset();
+		String hBobDel = java.util.HexFormat.of().formatHex(sha.digest("pBobDel".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+		sha.reset();
+		String hViz1 = java.util.HexFormat.of().formatHex(sha.digest("pViz1".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+		sha.reset();
+		String hAliceViz = java.util.HexFormat.of().formatHex(sha.digest("pAliceViz".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+		String script = """
+				1("Room", "roomTopic", [MASTER])
+				{
+				<variables>
+				int $e1 = 5
+				float $temp = 21.0
+				int $c1 = 0
+				global string $f1 = ""
+				</variables>
+				<sensors>
+				sensor("Temp", 0, $e1, $temp)
+				</sensors>
+				<elements>
+				switch("Light", 0, $c1, $f1)
+				</elements>
+				<programs>
+				</programs>
+				}
+				2("Multi Delegate", "multiDel", [DELEGATE])
+				{
+				<meta>
+				epoh=3
+				user "delPrimary" "%s"
+				user "aliceDel" "%s"
+				user "bobDel" "%s"
+				</meta>
+				<reading>
+				$1$temp "°C" "Temp"
+				</reading>
+				<writing>
+				string $1$f1
+				</writing>
+				}
+				""".formatted(hDel1, hAliceDel, hBobDel);
+
+		try {
+			java.nio.file.Files.createDirectories(workingFn.getParent());
+			java.nio.file.Files.writeString(workingFn, script);
+
+			// Create multi-user 2D visual
+			var mapper = new tools.jackson.databind.ObjectMapper();
+			String vizBody = mapper.writeValueAsString(java.util.Map.of(
+					"id", "viz_multi_1",
+					"name", "Multi Floorplan",
+					"username", "vizPrimary",
+					"passwordHash", hViz1,
+					"users", java.util.List.of(
+							java.util.Map.of("username", "aliceViz", "passwordHash", hAliceViz)
+					),
+					"items", java.util.List.of(
+							java.util.Map.of("id", "it1", "kind", "switch", "label", "Light", "nodeIndex", 1, "readingVar", "$c1", "forceVar", "$f1", "x", 20, "y", 20)
+					)
+			));
+			mockMvc.perform(post("/api/visualizations/2d")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(vizBody))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.widget.users[0].username").value("aliceViz"))
+					.andExpect(jsonPath("$.widget.users[0].hasPassword").value(true));
+
+			// Create multi-user User Dashboard embedding both the credential-protected Delegate and 2D Visual
+			String dashBody = mapper.writeValueAsString(java.util.Map.of(
+					"id", "ud_multi_ops",
+					"slug", "ops",
+					"title", "Multi Ops",
+					"username", "dashPrimary",
+					"password", "pDash1",
+					"users", java.util.List.of(
+							java.util.Map.of("username", "aliceDash", "password", "pAliceDash")
+					),
+					"widgets", java.util.List.of(
+							java.util.Map.of("id", "wd1", "type", "delegate", "title", "Del", "colSpan", 6, "config", java.util.Map.of("delegateIndex", 2)),
+							java.util.Map.of("id", "wv1", "type", "viz2d", "title", "Viz", "colSpan", 6, "config", java.util.Map.of("vizWidgetId", "viz_multi_1"))
+					)
+			));
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(dashBody))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.dashboard.users[0].username").value("aliceDash"));
+
+			// Verify Telemetry targets list all users for DELEGATE, VISUAL_2D, and USER_DASHBOARD
+			mockMvc.perform(get("/api/monitor/targets").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.delegates[?(@.targetKey=='delegate:2')].users[0]").value("delPrimary"))
+					.andExpect(jsonPath("$.delegates[?(@.targetKey=='delegate:2')].users[1]").value("aliceDel"))
+					.andExpect(jsonPath("$.delegates[?(@.targetKey=='delegate:2')].users[2]").value("bobDel"))
+					.andExpect(jsonPath("$.delegates[?(@.targetKey=='visual:viz_multi_1')].users[1]").value("aliceViz"))
+					.andExpect(jsonPath("$.delegates[?(@.targetKey=='dashboard:ud_multi_ops')].users[1]").value("aliceDash"));
+
+			// 1. Multiple users log into same Delegate & are strictly tracked separately
+			MvcResult delAlice = mockMvc.perform(post("/api/delegate/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"username\":\"aliceDel\",\"password\":\"pAliceDel\",\"topic\":\"multiDel\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.username").value("aliceDel"))
+					.andReturn();
+			String aliceDelTok = tools.jackson.databind.json.JsonMapper.builder().build()
+					.readTree(delAlice.getResponse().getContentAsString()).get("token").asText();
+
+			mockMvc.perform(post("/api/delegate/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"username\":\"bobDel\",\"password\":\"pBobDel\",\"topic\":\"multiDel\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.username").value("bobDel"));
+
+			// Delegate token & user credentials cannot access admin UI/APIs
+			mockMvc.perform(get("/api/user-dashboards").header("Authorization", "Bearer " + aliceDelTok))
+					.andExpect(status().isUnauthorized());
+			mockMvc.perform(post("/api/auth/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"username\":\"aliceDel\",\"password\":\"pAliceDel\"}"))
+					.andExpect(status().isUnauthorized());
+
+			// 2. Multiple users log into same 2D Visual
+			mockMvc.perform(post("/api/delegate/visual/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"setName\":\"Multi Floorplan\",\"username\":\"aliceViz\",\"passwordHash\":\"" + hAliceViz + "\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.token").isNotEmpty());
+
+			// 3. Dashboard user overrides embedded Delegate and 2D Visual credentials in a single login
+			MvcResult dashAliceRes = mockMvc.perform(post("/api/u/ops/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"username\":\"aliceDash\",\"password\":\"pAliceDash\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.username").value("aliceDash"))
+					.andExpect(jsonPath("$.dashboard.widgets[0].delegate.index").value(2))
+					.andExpect(jsonPath("$.dashboard.widgets[1].viz2d.id").value("viz_multi_1"))
+					.andReturn();
+			String dashTok = tools.jackson.databind.json.JsonMapper.builder().build()
+					.readTree(dashAliceRes.getResponse().getContentAsString()).get("token").asText();
+
+			// Dashboard user token cannot touch admin endpoints
+			mockMvc.perform(get("/api/user-dashboards").header("Authorization", "Bearer " + dashTok))
+					.andExpect(status().isUnauthorized());
+
+			// Confirm monitor recorded distinct subjects for aliceDel, bobDel, aliceViz, and aliceDash
+			mockMvc.perform(get("/api/monitor/records?search=aliceDel").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.records[0].subject").value("aliceDel"));
+			mockMvc.perform(get("/api/monitor/records?search=bobDel").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.records[0].subject").value("bobDel"));
+			mockMvc.perform(get("/api/monitor/records?search=aliceViz").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.records[0].subject").value("aliceViz"));
+			mockMvc.perform(get("/api/monitor/records?search=aliceDash").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.records[0].subject").value("aliceDash"));
+		} finally {
+			if (origDashJson != null) java.nio.file.Files.writeString(dashFile, origDashJson);
+			else java.nio.file.Files.deleteIfExists(dashFile);
+			if (origVizJson != null) java.nio.file.Files.writeString(vizFile, origVizJson);
+			else java.nio.file.Files.deleteIfExists(vizFile);
+			if (origWorkingFn != null) java.nio.file.Files.writeString(workingFn, origWorkingFn);
+			else java.nio.file.Files.deleteIfExists(workingFn);
+			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie));
+		}
+	}
+
+	@Test
+	void numpadsPhaseDelegateVisualAndDashboardOverrideEndToEnd() throws Exception {
+		// Unauthenticated access to admin numpad studio is blocked
+		mockMvc.perform(get("/api/numpads")).andExpect(status().isUnauthorized());
+		mockMvc.perform(get("/numpads.html")).andExpect(status().is3xxRedirection());
+
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path workingFn = root.resolve("AAU/script/working.fn");
+		String origWorkingFn = java.nio.file.Files.exists(workingFn) ? java.nio.file.Files.readString(workingFn) : null;
+		java.nio.file.Path vizFile = root.resolve("AAU/script/visualizations/widgets.json");
+		String origVizJson = java.nio.file.Files.exists(vizFile) ? java.nio.file.Files.readString(vizFile) : null;
+		java.nio.file.Path dashFile = root.resolve("AAU/script/user-dashboards/dashboards.json");
+		String origDashJson = java.nio.file.Files.exists(dashFile) ? java.nio.file.Files.readString(dashFile) : null;
+		java.nio.file.Path numpadFile = root.resolve("AAU/script/numpads/numpads.json");
+		String origNumpadJson = java.nio.file.Files.exists(numpadFile) ? java.nio.file.Files.readString(numpadFile) : null;
+
+		var sha = java.security.MessageDigest.getInstance("SHA-256");
+		String hDel = java.util.HexFormat.of().formatHex(sha.digest("delSecret".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+		sha.reset();
+		String hViz = java.util.HexFormat.of().formatHex(sha.digest("vizSecret".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+		String script = """
+				1("Hallway", "hallTopic", [MASTER])
+				{
+				<variables>
+				int $e1 = 5
+				float $temp = 22.0
+				int $c1 = 0
+				global string $f1 = ""
+				int $nightPhase = 0
+				</variables>
+				<sensors>
+				sensor("Temp", 0, $e1, $temp)
+				</sensors>
+				<elements>
+				switch("Gate", 0, $c1, $f1)
+				</elements>
+				<programs>
+				$nightPhase = phase(
+				    $f1 = "0"
+				)
+				</programs>
+				}
+				2("Gate Delegate", "gateDel", [DELEGATE])
+				{
+				<meta>
+				epoh=3
+				user "gateUser" "%s"
+				</meta>
+				<reading>
+				$1$temp "°C" "Temp"
+				</reading>
+				<writing>
+				string $1$f1
+				</writing>
+				}
+				""".formatted(hDel);
+
+		try {
+			java.nio.file.Files.createDirectories(workingFn.getParent());
+			java.nio.file.Files.writeString(workingFn, script);
+
+			var mapper = new tools.jackson.databind.ObjectMapper();
+
+			// Create credential-protected 2D visual and User Dashboard
+			mockMvc.perform(post("/api/visualizations/2d")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(mapper.writeValueAsString(java.util.Map.of(
+									"id", "viz_np_1",
+									"name", "Numpad Viz",
+									"username", "vizUser",
+									"passwordHash", hViz,
+									"items", java.util.List.of(
+											java.util.Map.of("id", "i1", "kind", "switch", "label", "Gate", "nodeIndex", 1, "readingVar", "$c1", "forceVar", "$f1", "x", 15, "y", 15)
+									)
+							))))
+					.andExpect(status().isOk());
+
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(mapper.writeValueAsString(java.util.Map.of(
+									"id", "ud_np_1",
+									"slug", "npdash",
+									"title", "Numpad Protected Ops",
+									"username", "dashUser",
+									"password", "dashSecret",
+									"widgets", java.util.List.of(
+											java.util.Map.of("id", "w1", "type", "delegate", "title", "Gate Del", "colSpan", 6, "config", java.util.Map.of("delegateIndex", 2))
+									)
+							))))
+					.andExpect(status().isOk());
+
+			// 1. Create Phase Numpad
+			mockMvc.perform(post("/api/numpads")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(mapper.writeValueAsString(java.util.Map.of(
+									"id", "np_phase_1",
+									"name", "Night Phase Keypad",
+									"pin", "1111",
+									"errorMessage", "Bad phase PIN!",
+									"successMessage", "Night routine running",
+									"targetType", "phase",
+									"phaseNodeIndex", 1,
+									"phaseVar", "$nightPhase"
+							))))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.numpad.hasPin").value(true));
+
+			// 2. Create Delegate Numpad (overrides gateUser credentials)
+			mockMvc.perform(post("/api/numpads")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(mapper.writeValueAsString(java.util.Map.of(
+									"id", "np_del_1",
+									"name", "Gate Delegate Keypad",
+									"pin", "2222",
+									"errorMessage", "Wrong gate code",
+									"targetType", "delegate",
+									"delegateIndex", 2
+							))))
+					.andExpect(status().isOk());
+
+			// 3. Create 2D Visual Numpad (overrides vizUser credentials)
+			mockMvc.perform(post("/api/numpads")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(mapper.writeValueAsString(java.util.Map.of(
+									"id", "np_viz_1",
+									"name", "Floorplan Keypad",
+									"pin", "3333",
+									"errorMessage", "Wrong floorplan code",
+									"targetType", "viz2d",
+									"vizWidgetId", "viz_np_1"
+							))))
+					.andExpect(status().isOk());
+
+			// 4. Create User Dashboard Numpad (overrides dashUser credentials)
+			mockMvc.perform(post("/api/numpads")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(mapper.writeValueAsString(java.util.Map.of(
+									"id", "np_dash_1",
+									"name", "Dashboard Keypad",
+									"pin", "4444",
+									"errorMessage", "Wrong dashboard PIN!",
+									"targetType", "dashboard",
+									"dashboardId", "ud_np_1"
+							))))
+					.andExpect(status().isOk());
+
+			// Studio lists detected phase + all 4 numpads without leaking pinHash
+			mockMvc.perform(get("/api/numpads").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.phases[0].varName").value("$nightPhase"))
+					.andExpect(jsonPath("$.numpads[?(@.id=='np_phase_1')].pinHash").isEmpty());
+
+			// Wrong PIN returns custom error message (401)
+			mockMvc.perform(post("/api/numpads/public/np_phase_1/unlock")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"pin\":\"9999\"}"))
+					.andExpect(status().isUnauthorized())
+					.andExpect(jsonPath("$.error").value("Bad phase PIN!"));
+
+			// Correct Phase PIN executes writeVar(1, $nightPhase, 1)
+			mockMvc.perform(post("/api/numpads/public/np_phase_1/unlock")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"pin\":\"1111\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.targetType").value("phase"))
+					.andExpect(jsonPath("$.command").value("writeVar(1, $nightPhase, 1)"))
+					.andExpect(jsonPath("$.message").value("Night routine running"));
+
+			// Public resolve by name works for DelegateAndroid
+			mockMvc.perform(get("/api/numpads/public/resolve").param("query", "Gate Delegate Keypad"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.numpad.id").value("np_del_1"))
+					.andExpect(jsonPath("$.numpad.targetType").value("delegate"));
+
+			// Delegate Numpad unlocks credential-protected delegate without delegate password
+			MvcResult delUnlock = mockMvc.perform(post("/api/numpads/public/np_del_1/unlock")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"pin\":\"2222\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.token").isNotEmpty())
+					.andExpect(jsonPath("$.delegate.index").value(2))
+					.andReturn();
+			String delTok = mapper.readTree(delUnlock.getResponse().getContentAsString()).get("token").asText();
+			mockMvc.perform(get("/api/delegate/config").header("Authorization", "Bearer " + delTok))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.delegate.topic").value("gateDel"));
+
+			// 2D Visual Numpad unlocks credential-protected visual without visual password
+			MvcResult vizUnlock = mockMvc.perform(post("/api/numpads/public/np_viz_1/unlock")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"pin\":\"3333\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.token").isNotEmpty())
+					.andExpect(jsonPath("$.visual.id").value("viz_np_1"))
+					.andReturn();
+			String vizTok = mapper.readTree(vizUnlock.getResponse().getContentAsString()).get("token").asText();
+			mockMvc.perform(get("/api/delegate/visual/config").header("Authorization", "Bearer " + vizTok))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.visual.name").value("Numpad Viz"));
+
+			// Web /u/npdash exposes numpad authMode and rejects username/password login (Numpad override!)
+			mockMvc.perform(get("/api/u/npdash/config"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.requiresAuth").value(true))
+					.andExpect(jsonPath("$.authenticated").value(false))
+					.andExpect(jsonPath("$.authMode").value("numpad"))
+					.andExpect(jsonPath("$.numpadId").value("np_dash_1"));
+			mockMvc.perform(post("/api/u/npdash/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"username\":\"dashUser\",\"password\":\"dashSecret\"}"))
+					.andExpect(status().isForbidden());
+
+			// Correct Dashboard Numpad PIN unlocks /u/npdash & embedded Delegate without dashboard credentials
+			MvcResult dashUnlock = mockMvc.perform(post("/api/numpads/public/np_dash_1/unlock")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"pin\":\"4444\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.slug").value("npdash"))
+					.andExpect(jsonPath("$.token").isNotEmpty())
+					.andExpect(jsonPath("$.dashboard.widgets[0].delegate.index").value(2))
+					.andReturn();
+			String dashTok = mapper.readTree(dashUnlock.getResponse().getContentAsString()).get("token").asText();
+			mockMvc.perform(get("/api/u/npdash/config").header("Authorization", "Bearer " + dashTok))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.authenticated").value(true));
+
+			// Numpad token cannot access admin APIs
+			mockMvc.perform(get("/api/numpads").header("Authorization", "Bearer " + dashTok))
+					.andExpect(status().isUnauthorized());
+
+			// Telemetry recorded numpad unlock events
+			mockMvc.perform(get("/api/monitor/records?search=Numpad").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.records").isNotEmpty());
+		} finally {
+			if (origNumpadJson != null) java.nio.file.Files.writeString(numpadFile, origNumpadJson);
+			else java.nio.file.Files.deleteIfExists(numpadFile);
+			if (origDashJson != null) java.nio.file.Files.writeString(dashFile, origDashJson);
+			else java.nio.file.Files.deleteIfExists(dashFile);
+			if (origVizJson != null) java.nio.file.Files.writeString(vizFile, origVizJson);
+			else java.nio.file.Files.deleteIfExists(vizFile);
+			if (origWorkingFn != null) java.nio.file.Files.writeString(workingFn, origWorkingFn);
+			else java.nio.file.Files.deleteIfExists(workingFn);
+			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie));
+		}
+	}
+
+	@Test
+	void simplifiedAnalyticsCatalogElementAndAdminIpFilteringEndToEnd() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}")
+						.header("X-Forwarded-For", "10.0.0.55"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path workingFn = root.resolve("AAU/script/working.fn");
+		String origWorkingFn = java.nio.file.Files.exists(workingFn) ? java.nio.file.Files.readString(workingFn) : null;
+		java.nio.file.Path dashFile = root.resolve("AAU/script/user-dashboards/dashboards.json");
+		String origDashJson = java.nio.file.Files.exists(dashFile) ? java.nio.file.Files.readString(dashFile) : null;
+
+		var sha = java.security.MessageDigest.getInstance("SHA-256");
+		String hDel = java.util.HexFormat.of().formatHex(sha.digest("pDel".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+		String script = """
+				1("Garden", "gardenTopic", [MASTER])
+				{
+				<variables>
+				int $e1 = 5
+				float $hum = 50.0
+				int $c1 = 0
+				global string $f1 = ""
+				</variables>
+				<sensors>
+				sensor("Humidity", 0, $e1, $hum)
+				</sensors>
+				<elements>
+				switch("Sprinkler", 0, $c1, $f1)
+				</elements>
+				<programs>
+				</programs>
+				}
+				2("Garden Delegate", "gardenDel", [DELEGATE])
+				{
+				<meta>
+				epoh=3
+				user "gardener" "%s"
+				</meta>
+				<reading>
+				$1$hum "%%" "Humidity"
+				</reading>
+				<writing>
+				string $1$f1
+				</writing>
+				}
+				""".formatted(hDel);
+
+		try {
+			java.nio.file.Files.createDirectories(workingFn.getParent());
+			java.nio.file.Files.writeString(workingFn, script);
+
+			var mapper = new tools.jackson.databind.ObjectMapper();
+			String dashBody = mapper.writeValueAsString(java.util.Map.of(
+					"id", "ud_cat_1",
+					"slug", "gardenops",
+					"title", "Garden Ops",
+					"widgets", java.util.List.of(
+							java.util.Map.of(
+									"id", "wa1",
+									"type", "analytics",
+									"title", "Non-Admin IP Stripped",
+									"colSpan", 6,
+									"config", java.util.Map.of(
+											"trackMode", "user",
+											"subject", "gardener",
+											"isAdminFilter", false,
+											"ipAddress", "10.0.0.99",
+											"chartType", "bar",
+											"window", "24h"
+									)
+							),
+							java.util.Map.of(
+									"id", "wa2",
+									"type", "analytics",
+									"title", "Admin IP Kept",
+									"colSpan", 6,
+									"config", java.util.Map.of(
+											"trackMode", "user",
+											"subject", "testadmin",
+											"isAdminFilter", true,
+											"ipAddress", "10.0.0.55",
+											"chartType", "bar",
+											"window", "24h"
+									)
+							)
+					)
+			));
+
+			// Save verifies IP filter is stripped when isAdminFilter=false and kept when isAdminFilter=true
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(dashBody))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.ipAddress").value(""))
+					.andExpect(jsonPath("$.dashboard.widgets[1].config.ipAddress").value("10.0.0.55"));
+
+			// Studio response includes structured catalog: Main Administrator, gardener delegate user, switches & sensors
+			mockMvc.perform(get("/api/user-dashboards").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.analyticsCatalog.adminUsername").value("testadmin"))
+					.andExpect(jsonPath("$.analyticsCatalog.users[?(@.value=='testadmin')].isAdmin").value(true))
+					.andExpect(jsonPath("$.analyticsCatalog.users[?(@.value=='gardener')].role").value("delegate"))
+					.andExpect(jsonPath("$.analyticsCatalog.elements[?(@.elementName=='Sprinkler')].value").value("node:1 switch \"Sprinkler\""))
+					.andExpect(jsonPath("$.analyticsCatalog.elements[?(@.elementName=='Humidity')].value").value("node:1 sensor \"Humidity\""));
+
+			// Emit element transition and delegate login events
+			mockMvc.perform(post("/api/delegate/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"username\":\"gardener\",\"password\":\"pDel\",\"topic\":\"gardenDel\"}"))
+					.andExpect(status().isOk());
+
+			mockMvc.perform(post("/api/monitor/internal/event")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"typeName\":\"Element State Changed\",\"subject\":\"node:1 switch \\\"Sprinkler\\\"\",\"value\":\"0 -> 1\"}"))
+					.andExpect(status().isOk());
+
+			// Filter analytics strictly by element
+			mockMvc.perform(get("/api/monitor/analytics")
+							.param("elementFilter", "node:1 switch \"Sprinkler\"")
+							.cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.elementTransitions[0].element").value("node:1 switch \"Sprinkler\""))
+					.andExpect(jsonPath("$.elementTransitions[0].newValue").value("1"));
+
+			// Filter analytics strictly by delegate target
+			mockMvc.perform(get("/api/monitor/analytics")
+							.param("targetFilter", "delegate:2")
+							.cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.byActorIp[0].subject").value("gardener"));
+
+			// Filter analytics strictly by Main Administrator + IP
+			mockMvc.perform(get("/api/monitor/analytics")
+							.param("subject", "testadmin")
+							.param("ipAddress", "10.0.0.55")
+							.cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.byEventType[?(@.typeName=='Admin Logged In')]").isNotEmpty());
+		} finally {
+			if (origDashJson != null) java.nio.file.Files.writeString(dashFile, origDashJson);
+			else java.nio.file.Files.deleteIfExists(dashFile);
+			if (origWorkingFn != null) java.nio.file.Files.writeString(workingFn, origWorkingFn);
+			else java.nio.file.Files.deleteIfExists(workingFn);
+			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie));
+		}
+	}
+
+	@Test
+	void userDashboardBannerDimensionsLightThemeAndBrightGgplotThemePersist() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path dashFile = root.resolve("AAU/script/user-dashboards/dashboards.json");
+		String origDashJson = java.nio.file.Files.exists(dashFile) ? java.nio.file.Files.readString(dashFile) : null;
+
+		try {
+			// 1. Minimal save verifies Clean Frost Light default, banner removal, and typography defaults
+			String minimalPayload = """
+					{
+					  "name": "Minimal Light Dash",
+					  "slug": "minimal-light-test",
+					  "widgets": [
+					    {
+					      "type": "image",
+					      "title": "Sample Image Widget",
+					      "config": {
+					        "imageRole": "banner",
+					        "filename": "photo.png"
+					      }
+					    }
+					  ]
+					}
+					""";
+
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(minimalPayload))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.dashboard.theme.mode").value("light"))
+					.andExpect(jsonPath("$.dashboard.theme.bgType").value("gradient"))
+					.andExpect(jsonPath("$.dashboard.theme.bgColor").value("#f1f5f9"))
+					.andExpect(jsonPath("$.dashboard.theme.bgOverlayOpacity").value(0.0))
+					.andExpect(jsonPath("$.dashboard.theme.bannerImage").doesNotExist())
+					.andExpect(jsonPath("$.dashboard.theme.bannerHeightPx").doesNotExist())
+					.andExpect(jsonPath("$.dashboard.theme.fontFamily").value("system"))
+					.andExpect(jsonPath("$.dashboard.theme.fontSizePx").value(14))
+					.andExpect(jsonPath("$.dashboard.theme.fontColor").value(""))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.imageRole").value("custom"))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.imageHeightPx").value(180));
+
+			// 2. Explicit Cyber Dark Glass style, typography, clock, AI toggle & photo dimensions persist
+			String customPayload = """
+					{
+					  "name": "Cyber Glass Ops Dash",
+					  "title": "Greenhouse Ops",
+					  "slug": "custom-cyber-test",
+					  "theme": {
+					    "mode": "cyber_dark",
+					    "bgType": "gradient",
+					    "fontFamily": "serif",
+					    "fontSizePx": 18,
+					    "fontColor": "#38bdf8",
+					    "showBannerClock": true,
+					    "bannerClockStyle": "pill",
+					    "bannerClock24h": false,
+					    "bannerClockSeconds": false,
+					    "bannerClockDate": true,
+					    "bannerClockTz": "Europe/Belgrade",
+					    "showAiAssistant": true
+					  },
+					  "widgets": [
+					    {
+					      "type": "image",
+					      "title": "Hero Logo",
+					      "config": {
+					        "imageRole": "photo",
+					        "filename": "logo.png",
+					        "imageWidthPx": 240,
+					        "imageHeightPx": 110
+					      }
+					    },
+					    {
+					      "type": "analytics",
+					      "title": "Multi-Plot Telemetry",
+					      "config": {
+					        "plotsLayout": "grid",
+					        "plots": [
+					          {
+					            "dataset": "element_values",
+					            "chartType": "line",
+					            "theme": "ggplot2",
+					            "range": "24h"
+					          },
+					          {
+					            "dataset": "events",
+					            "chartType": "bar",
+					            "theme": "quartz",
+					            "range": "24h"
+					          }
+					        ]
+					      }
+					    }
+					  ]
+					}
+					""";
+
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(customPayload))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.dashboard.title").value("Greenhouse Ops"))
+					.andExpect(jsonPath("$.dashboard.theme.mode").value("cyber_dark"))
+					.andExpect(jsonPath("$.dashboard.theme.fontFamily").value("serif"))
+					.andExpect(jsonPath("$.dashboard.theme.fontSizePx").value(18))
+					.andExpect(jsonPath("$.dashboard.theme.fontColor").value("#38bdf8"))
+					.andExpect(jsonPath("$.dashboard.theme.showBannerClock").value(true))
+					.andExpect(jsonPath("$.dashboard.theme.bannerClockStyle").value("pill"))
+					.andExpect(jsonPath("$.dashboard.theme.bannerClock24h").value(false))
+					.andExpect(jsonPath("$.dashboard.theme.bannerClockSeconds").value(false))
+					.andExpect(jsonPath("$.dashboard.theme.bannerClockDate").value(true))
+					.andExpect(jsonPath("$.dashboard.theme.bannerClockTz").value("Europe/Belgrade"))
+					.andExpect(jsonPath("$.dashboard.theme.showAiAssistant").value(true))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.imageWidthPx").value(240))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.imageHeightPx").value(110))
+					.andExpect(jsonPath("$.dashboard.widgets[1].config.plotsLayout").value("grid"))
+					.andExpect(jsonPath("$.dashboard.widgets[1].config.plots.length()").value(2));
+
+			mockMvc.perform(get("/api/u/minimal-light-test/config"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.theme.mode").value("light"))
+					.andExpect(jsonPath("$.activeNodeCount").isNumber())
+					.andExpect(jsonPath("$.theme.fontFamily").value("system"))
+					.andExpect(jsonPath("$.theme.fontSizePx").value(14))
+					.andExpect(jsonPath("$.theme.showBannerClock").value(false))
+					.andExpect(jsonPath("$.theme.showAiAssistant").value(false))
+					.andExpect(jsonPath("$.widgets[0].config.imageHeightPx").value(180));
+
+			mockMvc.perform(get("/api/u/custom-cyber-test/config"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.title").value("Greenhouse Ops"))
+					.andExpect(jsonPath("$.theme.mode").value("cyber_dark"))
+					.andExpect(jsonPath("$.theme.fontFamily").value("serif"))
+					.andExpect(jsonPath("$.theme.fontSizePx").value(18))
+					.andExpect(jsonPath("$.theme.fontColor").value("#38bdf8"))
+					.andExpect(jsonPath("$.theme.showBannerClock").value(true))
+					.andExpect(jsonPath("$.theme.bannerClockStyle").value("pill"))
+					.andExpect(jsonPath("$.theme.showAiAssistant").value(true))
+					.andExpect(jsonPath("$.widgets[1].config.plotsLayout").value("grid"))
+					.andExpect(jsonPath("$.widgets[1].config.plots.length()").value(2));
+
+			// 3. Static JS/HTML assets ship full-width header, side-padded central shell, multiple styles, centered plots, no banner images, and both light/dark chart themes
+			mockMvc.perform(get("/analytics-charts.js"))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("#2f81f7")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("#f2f6fc")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("cyber_glass")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("isDarkDash || key === \"dark\"")));
+
+			mockMvc.perform(get("/user-dashboard-view.html"))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"udTopHeader\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("ud-dark-glass")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("--ud-font-family")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("--ud-font-color")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("justify-content: center")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString(".ud-top-header::after")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString(".ud-panel-card::before")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString(".ud-toggle-switch")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString(".ud-charts-wrap")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("window.__fnDisableWebAi = true")))
+					.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("ud-top-banner-item"))))
+					.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("udLivePill"))))
+					.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("udHeaderCard"))));
+
+			mockMvc.perform(get("/user-dashboards.html").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"stylePresetGrid\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"btnQuickBgPicker\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"bgImageThumbGrid\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"selFontFamily\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"rngFontSizePx\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"inpFontColor\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"chkShowBannerClock\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"chkShowAiAssistant\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("data-wtype=\"image\""))))
+					.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("selBannerImage"))))
+					.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("inpBannerHeightPx"))))
+					.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("data-wtype=\"clock\""))));
+
+			mockMvc.perform(get("/user-dashboards.js").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("STYLE_PRESETS")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("btnAddPlotToCard")));
+		} finally {
+			if (origDashJson != null) java.nio.file.Files.writeString(dashFile, origDashJson);
+			else java.nio.file.Files.deleteIfExists(dashFile);
+			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie));
+		}
+	}
+
+	@Test
+	void userDashboardAnalyticTableModesAndScopedQueriesWorkEndToEnd() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path dashFile = root.resolve("AAU/script/user-dashboards/dashboards.json");
+		String origDashJson = java.nio.file.Files.exists(dashFile) ? java.nio.file.Files.readString(dashFile) : null;
+
+		try {
+			// Seed telemetry records: delegate login, user command, switch ON/OFF transitions, and signal value change
+			String[] events = new String[] {
+					"{\"typeName\":\"User Access Delegate\",\"subject\":\"alice\",\"value\":\"delegate=\\\"Greenhouse\\\" (node=4, topic=\\\"gh\\\"), user=\\\"alice\\\"\",\"source\":\"DELEGATE_ANDROID\",\"ipAddress\":\"10.0.0.14\"}",
+					"{\"typeName\":\"Delegate Command Executed\",\"subject\":\"alice\",\"value\":\"delegate=\\\"Greenhouse\\\" (node=4), user=\\\"alice\\\", cmd=#4.$valve=1\",\"source\":\"DELEGATE_ANDROID\",\"ipAddress\":\"10.0.0.14\"}",
+					"{\"typeName\":\"Element State Changed\",\"subject\":\"node:4 switch \\\"Pump\\\"\",\"value\":\"0 -> 1\",\"source\":\"AAU\"}",
+					"{\"typeName\":\"Element State Changed\",\"subject\":\"node:4 switch \\\"Pump\\\"\",\"value\":\"1 -> 0\",\"source\":\"AAU\"}",
+					"{\"typeName\":\"Element State Changed\",\"subject\":\"node:4 signal \\\"LineVoltage\\\"\",\"value\":\"228.5 -> 231.2\",\"source\":\"AAU\"}"
+			};
+			for (String ev : events) {
+				mockMvc.perform(post("/api/monitor/internal/event")
+								.with(req -> { req.setRemoteAddr("127.0.0.1"); return req; })
+								.contentType(MediaType.APPLICATION_JSON)
+								.content(ev))
+						.andExpect(status().isOk())
+						.andExpect(jsonPath("$.ok").value(true));
+			}
+
+			// Create a dashboard WITHOUT analytics_table to verify 403 scoping guard
+			String noTableDash = """
+					{
+					  "name": "No Table Guard",
+					  "slug": "no-table-guard",
+					  "widgets": [{ "type": "nodemap", "title": "Map", "config": {} }]
+					}
+					""";
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(noTableDash))
+					.andExpect(status().isOk());
+
+			mockMvc.perform(get("/api/u/no-table-guard/analytics-table?tableMode=user_activity"))
+					.andExpect(status().isForbidden());
+
+			// Create a dashboard WITH analytics_table widget
+			String tableDash = """
+					{
+					  "name": "Audit & Sensor Log",
+					  "slug": "audit-table-test",
+					  "widgets": [
+					    {
+					      "type": "analytics_table",
+					      "title": "Live Activity Table",
+					      "colSpan": 12,
+					      "config": {
+					        "tableMode": "user_activity",
+					        "window": "24h",
+					        "userFilter": "alice",
+					        "targetFilter": "delegate:4",
+					        "rowLimit": 25,
+					        "showIpColumn": true,
+					        "showSearch": true
+					      }
+					    }
+					  ]
+					}
+					""";
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(tableDash))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.dashboard.widgets[0].type").value("analytics_table"))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.tableMode").value("user_activity"))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.rowLimit").value(25))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.showIpColumn").value(true));
+
+			// Verify /api/monitor/table requires admin auth
+			mockMvc.perform(get("/api/monitor/table"))
+					.andExpect(status().isUnauthorized());
+			mockMvc.perform(get("/api/monitor/table?tableMode=user_activity").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true));
+
+			// 1. Delegate Logins mode shows delegate activated, username, and timestamp
+			mockMvc.perform(get("/api/u/audit-table-test/analytics-table?tableMode=delegate_logins&targetFilter=delegate:4&window=24h"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.rows[0].user").value("alice"))
+					.andExpect(jsonPath("$.rows[0].target").value("Delegate: Greenhouse (Node #4)"))
+					.andExpect(jsonPath("$.rows[0].action").value("Delegate Activated (Login)"))
+					.andExpect(jsonPath("$.rows[0].time").isNotEmpty());
+
+			// 2. User Activity mode shows commands + logins for user alice on delegate 4
+			mockMvc.perform(get("/api/u/audit-table-test/analytics-table?tableMode=user_activity&userFilter=alice&targetFilter=delegate:4&window=24h"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.rows[0].user").value("alice"))
+					.andExpect(jsonPath("$.rows[0].action").value("Command Executed"))
+					.andExpect(jsonPath("$.rows[0].details").value("#4.$valve=1"));
+
+			// 3. Element Changes mode for switch shows ON / OFF transitions
+			mockMvc.perform(get("/api/u/audit-table-test/analytics-table?tableMode=element_changes&elementKind=switch&window=24h"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.rows[0].elementKind").value("switch"))
+					.andExpect(jsonPath("$.rows[0].elementName").value("Pump"))
+					.andExpect(jsonPath("$.rows[0].oldValue").value("1"))
+					.andExpect(jsonPath("$.rows[0].newValue").value("0"))
+					.andExpect(jsonPath("$.rows[0].action").value("Turned OFF"))
+					.andExpect(jsonPath("$.rows[1].action").value("Turned ON"));
+
+			// 4. Element Changes mode for signal shows previous and new signal values
+			mockMvc.perform(get("/api/u/audit-table-test/analytics-table?tableMode=element_changes&elementKind=signal&window=24h"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.rows[0].elementKind").value("signal"))
+					.andExpect(jsonPath("$.rows[0].elementName").value("LineVoltage"))
+					.andExpect(jsonPath("$.rows[0].oldValue").value("228.5"))
+					.andExpect(jsonPath("$.rows[0].newValue").value("231.2"));
+
+			// 5. Verify Studio and Viewer static assets expose the Analytic Table widget, doubled shell side padding, and Studio drag-and-drop swap
+			mockMvc.perform(get("/user-dashboards.html").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("data-wtype=\"analytics_table\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString(".ud-widget-tile.is-drag-over")));
+
+			mockMvc.perform(get("/user-dashboards.js").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wcTblMode")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("draggable=\"true\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("dragstart")));
+
+			mockMvc.perform(get("/user-dashboard-view.html"))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString(".ud-analytics-table")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("clamp(48px, 9vw, 144px)")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("body.ud-android .ud-grid")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString(".ud-row-has-viz2d")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("aspect-ratio: 16 / 9")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString(".ud-card-viz2d")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("aspect-ratio: auto !important")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("@media (orientation: landscape)")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("@media (orientation: portrait)")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"udAndroidFocusOverlay\"")));
+
+			mockMvc.perform(get("/user-dashboard-view.js"))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("mountAnalyticsTableWidget")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("ud-card-viz2d")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("ud-row-has-viz2d")))
+					.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("ud-switch-state-pill"))))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("launchDashboardWidget")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("openAndroidCardFocus")));
+		} finally {
+			if (origDashJson != null) java.nio.file.Files.writeString(dashFile, origDashJson);
+			else java.nio.file.Files.deleteIfExists(dashFile);
+			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie));
+		}
+	}
+
+	@Test
+	void userDashboardScopedAiStrictlyIsolatedFromSparkAdminAndMissingWidgets() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path dashFile = root.resolve("AAU/script/user-dashboards/dashboards.json");
+		java.nio.file.Path aiFile = root.resolve("AAU/script/ai-assistant/ai-config.json");
+		String origDashJson = java.nio.file.Files.exists(dashFile) ? java.nio.file.Files.readString(dashFile) : null;
+		String origAiJson = java.nio.file.Files.exists(aiFile) ? java.nio.file.Files.readString(aiFile) : null;
+
+		try {
+			// Ensure Spark global AI config is FULL_ADMIN to verify User Dashboard AI STILL refuses Spark admin tools
+			mockMvc.perform(post("/api/ai/config")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"accessMode\":\"FULL_ADMIN\",\"saveProfile\":{\"provider\":\"LM_STUDIO\",\"name\":\"Test Local\",\"baseUrl\":\"http://127.0.0.1:1234/v1\",\"model\":\"local-test\"}}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.accessMode").value("FULL_ADMIN"));
+
+			// 1. Dashboard with AI disabled -> 403 on status and chat
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("""
+									{
+									  "name": "AI Disabled Dash",
+									  "slug": "ai-disabled-dash",
+									  "theme": { "showAiAssistant": false },
+									  "widgets": [{ "type": "nodemap", "title": "Map", "config": {} }]
+									}
+									"""))
+					.andExpect(status().isOk());
+
+			mockMvc.perform(get("/api/u/ai-disabled-dash/ai/status"))
+					.andExpect(status().isForbidden());
+			mockMvc.perform(post("/api/u/ai-disabled-dash/ai/chat")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"message\":\"hello\"}"))
+					.andExpect(status().isForbidden());
+
+			// 2. Protected dashboard with ONLY Delegate + Analytic Table (showIpColumn=false) + aiAllowControl=true
+			mockMvc.perform(post("/api/monitor/internal/event")
+							.with(req -> { req.setRemoteAddr("127.0.0.1"); return req; })
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"typeName\":\"User Access Delegate\",\"subject\":\"op1\",\"value\":\"delegate=\\\"Pump\\\" (node=4, topic=\\\"p\\\"), user=\\\"op1\\\"\",\"source\":\"DELEGATE\",\"ipAddress\":\"10.9.9.9\"}"))
+					.andExpect(status().isOk());
+
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("""
+									{
+									  "name": "Operator Scoped AI",
+									  "slug": "op-scoped-ai",
+									  "username": "op1",
+									  "password": "secret123",
+									  "theme": { "showAiAssistant": true, "aiAllowControl": false },
+									  "widgets": [
+									    { "id": "w_tbl1", "type": "analytics_table", "title": "Logins", "config": { "tableMode": "delegate_logins", "window": "24h", "showIpColumn": false } }
+									  ]
+									}
+									"""))
+					.andExpect(status().isOk());
+
+			// Unauthenticated access to scoped AI is rejected with 401
+			mockMvc.perform(get("/api/u/op-scoped-ai/ai/status"))
+					.andExpect(status().isUnauthorized());
+
+			// Dashboard user logs in (not Spark admin!)
+			MvcResult uLogin = mockMvc.perform(post("/api/u/op-scoped-ai/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"username\":\"op1\",\"password\":\"secret123\"}"))
+					.andExpect(status().isOk())
+					.andReturn();
+			String udToken = new tools.jackson.databind.ObjectMapper().readTree(uLogin.getResponse().getContentAsString()).get("token").asText();
+
+			// Scoped status exposes ONLY scoped tools matching widgets present on op-scoped-ai, NEVER API keys or admin tools
+			mockMvc.perform(get("/api/u/op-scoped-ai/ai/status")
+							.header("Authorization", "Bearer " + udToken))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.scoped").value(true))
+					.andExpect(jsonPath("$.accessMode").value("READ_ONLY"))
+					.andExpect(jsonPath("$.allowControl").value(false))
+					.andExpect(jsonPath("$.apiKey").doesNotExist())
+					.andExpect(jsonPath("$.profiles").doesNotExist())
+					.andExpect(jsonPath("$.availableTools.length()").value(2))
+					.andExpect(jsonPath("$.availableTools[0]").value("ud_get_dashboard_overview"))
+					.andExpect(jsonPath("$.availableTools[1]").value("ud_read_analytics_table"));
+
+			// Direct verification of ScopedAiRuntime enforcement even under FULL_ADMIN
+			java.util.Map<String, Object> runtimeDash = new java.util.LinkedHashMap<>();
+			runtimeDash.put("id", "dash_test_scope");
+			runtimeDash.put("slug", "op-scoped-ai");
+			runtimeDash.put("title", "Operator Scoped AI");
+			runtimeDash.put("widgets", java.util.List.of(
+					java.util.Map.of("id", "w_tbl1", "type", "analytics_table", "title", "Logins",
+							"config", java.util.Map.of("tableMode", "delegate_logins", "window", "24h", "showIpColumn", false)),
+					java.util.Map.of("id", "w_del1", "type", "delegate", "title", "Pump",
+							"config", java.util.Map.of("delegateIndex", 4))
+			));
+
+			AiAssistantController.ScopedAiRuntime rt = userDashboardController.buildDashboardAiRuntime(runtimeDash, null, null);
+			java.util.List<String> toolNames = rt.buildToolSpecs(AiAssistantController.AccessMode.FULL_ADMIN).stream()
+					.map(m -> String.valueOf(m.get("name")))
+					.toList();
+			org.junit.jupiter.api.Assertions.assertTrue(toolNames.contains("ud_get_dashboard_overview"));
+			org.junit.jupiter.api.Assertions.assertTrue(toolNames.contains("ud_read_delegate_widgets"));
+			org.junit.jupiter.api.Assertions.assertTrue(toolNames.contains("ud_read_analytics_table"));
+			org.junit.jupiter.api.Assertions.assertTrue(toolNames.contains("ud_control_widget_item"));
+			org.junit.jupiter.api.Assertions.assertFalse(toolNames.contains("ud_read_nodemap"));
+			org.junit.jupiter.api.Assertions.assertFalse(toolNames.contains("ud_read_viz2d_widgets"));
+			org.junit.jupiter.api.Assertions.assertFalse(toolNames.contains("ud_read_analytics"));
+			org.junit.jupiter.api.Assertions.assertFalse(toolNames.contains("save_script"));
+			org.junit.jupiter.api.Assertions.assertFalse(toolNames.contains("control_service"));
+			org.junit.jupiter.api.Assertions.assertFalse(toolNames.contains("run_au_command"));
+
+			// Prompt injection / disallowed tool calls are strictly blocked even if userApproved=true
+			String blockSave = rt.executeTool("save_script", java.util.Map.of("fileName", "x.fn", "content", "hack"), AiAssistantController.AccessMode.FULL_ADMIN, true);
+			org.junit.jupiter.api.Assertions.assertTrue(blockSave.contains("\"ok\":false"));
+
+			String blockAu = rt.executeTool("run_au_command", java.util.Map.of("command", "read-header 1"), AiAssistantController.AccessMode.FULL_ADMIN, true);
+			org.junit.jupiter.api.Assertions.assertTrue(blockAu.contains("\"ok\":false"));
+
+			String blockMap = rt.executeTool("ud_read_nodemap", java.util.Map.of(), AiAssistantController.AccessMode.FULL_ADMIN, true);
+			org.junit.jupiter.api.Assertions.assertTrue(blockMap.contains("\"ok\":false"));
+
+			String blockWrongWidget = rt.executeTool("ud_control_widget_item",
+					java.util.Map.of("widgetId", "w_other_dash_99", "ref", "#9.$f1", "value", "1"),
+					AiAssistantController.AccessMode.FULL_ADMIN, true);
+			org.junit.jupiter.api.Assertions.assertTrue(blockWrongWidget.contains("\"ok\":false"));
+
+			// Analytic table AI tool strips ipAddress when showIpColumn is false
+			String tblOut = rt.executeTool("ud_read_analytics_table", java.util.Map.of("widgetId", "w_tbl1", "limit", 10),
+					AiAssistantController.AccessMode.FULL_ADMIN, true);
+			org.junit.jupiter.api.Assertions.assertTrue(tblOut.contains("\"op1\""));
+			org.junit.jupiter.api.Assertions.assertFalse(tblOut.contains("10.9.9.9"));
+
+			// Widget launch endpoint enforces auth and dashboard widget membership
+			mockMvc.perform(post("/api/u/op-scoped-ai/launch-widget")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"widgetId\":\"w_tbl1\"}"))
+					.andExpect(status().isUnauthorized());
+
+			mockMvc.perform(post("/api/u/op-scoped-ai/launch-widget")
+							.header("Authorization", "Bearer " + udToken)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"widgetId\":\"nonexistent_wid\"}"))
+					.andExpect(status().isForbidden());
+
+			mockMvc.perform(post("/api/u/op-scoped-ai/launch-widget")
+							.header("Authorization", "Bearer " + udToken)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"widgetId\":\"w_tbl1\"}"))
+					.andExpect(status().isBadRequest());
+
+			// Unauthenticated /ai-assistant.js loads cleanly for scoped viewers and ships scoped badge + Studio permission toggle
+			mockMvc.perform(get("/ai-assistant.js"))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("fnAiScopedBadge")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("__fnScopedAiConfig")));
+
+			mockMvc.perform(get("/user-dashboards.html").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"chkAiAllowControl\"")));
+		} finally {
+			if (origDashJson != null) java.nio.file.Files.writeString(dashFile, origDashJson);
+			else java.nio.file.Files.deleteIfExists(dashFile);
+			if (origAiJson != null) java.nio.file.Files.writeString(aiFile, origAiJson);
+			else java.nio.file.Files.deleteIfExists(aiFile);
+			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie));
 		}
 	}
 }

@@ -47,6 +47,9 @@ public class AauConfigController {
 	@org.springframework.context.annotation.Lazy
 	private InstanceConfigController instanceConfigController;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private MonitorService monitorService;
+
 	public AauConfigController() {
 	}
 
@@ -371,6 +374,9 @@ public class AauConfigController {
 				localAauStartupLog = null;
 				String errMsg = buildAauExitError(code, errOut);
 				this.lastAauError = errMsg;
+				if (monitorService != null) {
+					monitorService.recordAdminAction("AAU Error", errMsg);
+				}
 				return ResponseEntity.status(500).body(Map.of(
 						"ok", false,
 						"localAauRunning", false,
@@ -378,6 +384,9 @@ public class AauConfigController {
 				));
 			}
 			startupLog.toFile().deleteOnExit();
+			if (monitorService != null) {
+				monitorService.recordAdminAction("AAU Started", "Local AAU started");
+			}
 
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
@@ -387,6 +396,9 @@ public class AauConfigController {
 			readAndCleanupStartupLog(localAauStartupLog);
 			localAauStartupLog = null;
 			this.lastAauError = "Failed to start AAU/base.py: " + e.getMessage();
+			if (monitorService != null) {
+				monitorService.recordAdminAction("AAU Error", this.lastAauError);
+			}
 			return ResponseEntity.status(500).body(Map.of(
 					"ok", false,
 					"localAauRunning", false,
@@ -420,6 +432,9 @@ public class AauConfigController {
 		localAauProcess = null;
 		readAndCleanupStartupLog(localAauStartupLog);
 		localAauStartupLog = null;
+		if (monitorService != null) {
+			monitorService.recordAdminAction("AAU Stopped", "Local AAU stopped");
+		}
 		return ResponseEntity.ok(Map.of(
 				"ok", true,
 				"localAauRunning", false
@@ -541,6 +556,9 @@ public class AauConfigController {
 		out.put("remoteAau", true);
 		out.put("commandType", commandType);
 		out.put("restarted", restarted);
+		if (monitorService != null) {
+			monitorService.recordAdminAction(ok ? "AAU Restarted" : "AAU Error", "mode=remote, command=" + commandType);
+		}
 		return ResponseEntity.status(ok ? 200 : 502).body(out);
 	}
 
@@ -576,6 +594,7 @@ public class AauConfigController {
 		}
 		try (Stream<Path> stream = Files.list(dir)) {
 			stream.filter(Files::isRegularFile)
+					.filter(p -> !MonitorService.isMonitorArtifactFile(p.getFileName().toString()))
 					.sorted()
 					.forEach(p -> {
 						String name = p.getFileName().toString();

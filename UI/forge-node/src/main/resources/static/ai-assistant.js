@@ -32,6 +32,29 @@
   let listening = false;
   let editingProfileId = "";
 
+  function getScopedCfg() {
+    return window.__fnScopedAiConfig && window.__fnScopedAiConfig.slug ? window.__fnScopedAiConfig : null;
+  }
+
+  function isScopedMode() {
+    return Boolean(getScopedCfg());
+  }
+
+  function aiEndpoint(suffix) {
+    const sc = getScopedCfg();
+    if (sc) return `/api/u/${encodeURIComponent(sc.slug)}/ai${suffix}`;
+    return `/api/ai${suffix}`;
+  }
+
+  function aiHeaders(extra = {}) {
+    const headers = Object.assign({}, extra);
+    const sc = getScopedCfg();
+    if (sc && typeof sc.authHeaders === "function") {
+      Object.assign(headers, sc.authHeaders() || {});
+    }
+    return headers;
+  }
+
   function injectStyles() {
     if (document.getElementById("fn-ai-assistant-styles")) return;
     const st = document.createElement("style");
@@ -457,6 +480,14 @@
     }
     btn.addEventListener("click", () => toggleDrawer(true));
 
+    const bannerAiHost = document.getElementById("udBannerAiHost");
+    if (bannerAiHost) {
+      btn.className = "fn-ai-trigger-btn";
+      bannerAiHost.innerHTML = "";
+      bannerAiHost.appendChild(btn);
+      return btn;
+    }
+
     const topbarActions = document.querySelector(".topbar-actions");
     if (topbarActions) {
       topbarActions.appendChild(btn);
@@ -491,7 +522,7 @@
           <div class="fn-ai-title-wrap">
             <span style="font-size:18px;">✨</span>
             <div style="min-width:0;">
-              <div class="fn-ai-title">Spark AI Assistant</div>
+              <div class="fn-ai-title" id="fnAiMainTitle">Spark AI Assistant</div>
               <div class="fn-ai-sub" id="fnAiProviderSubtitle">Not configured</div>
             </div>
           </div>
@@ -508,6 +539,7 @@
             <option value="READ_ONLY">👁 Read-Only Diagnostics</option>
             <option value="FULL_ADMIN">⚡ Full Admin (Approval Required)</option>
           </select>
+          <div id="fnAiScopedBadge" class="fn-ai-access-select" style="display:none;cursor:default;">🔒 Scoped to This Dashboard</div>
         </div>
       </div>
       <div class="fn-ai-feed" id="fnAiFeed"></div>
@@ -654,7 +686,8 @@
 
   async function loadConfigFromServer() {
     try {
-      const res = await fetch("/api/ai/config", { cache: "no-store" });
+      const endpoint = isScopedMode() ? aiEndpoint("/status") : "/api/ai/config";
+      const res = await fetch(endpoint, { headers: aiHeaders(), cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
       if (data && data.ok) {
@@ -665,45 +698,58 @@
     } catch (_) {}
   }
 
-  async function saveAccessMode(mode) {
-    try {
-      const res = await fetch("/api/ai/config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accessMode: mode })
-      });
-      const data = await res.json();
-      if (res.ok && data.ok) {
-        aiConfig = data;
-        sessionId = "";
-        updateHeaderUi();
-        renderMessages();
-      }
-    } catch (_) {}
-  }
-
   function getActiveProfile() {
+    if (isScopedMode()) {
+      return aiConfig.configured ? { provider: aiConfig.provider, providerDisplay: aiConfig.providerDisplay, model: aiConfig.model } : null;
+    }
     if (!aiConfig.profiles || aiConfig.profiles.length === 0) return null;
     return aiConfig.profiles.find((p) => p.id === aiConfig.activeProfileId) || aiConfig.profiles[0];
   }
 
   function updateHeaderUi() {
+    const scoped = isScopedMode();
+    const settingsBtn = document.getElementById("fnAiSettingsBtn");
+    const sel = document.getElementById("fnAiAccessModeSelect");
+    const scopedBadge = document.getElementById("fnAiScopedBadge");
+    const titleEl = document.getElementById("fnAiMainTitle");
+    if (settingsBtn) settingsBtn.style.display = scoped ? "none" : "";
+    if (sel) sel.style.display = scoped ? "none" : "";
+    if (scopedBadge) scopedBadge.style.display = scoped ? "block" : "none";
+    if (titleEl) titleEl.textContent = scoped ? "Dashboard AI Assistant" : "Spark AI Assistant";
+
     const modeInfo = ACCESS_MODES[aiConfig.accessMode] || ACCESS_MODES.PRIVACY;
+    const scopedShort = aiConfig.accessMode === "PRIVACY"
+      ? "🔒 Private"
+      : (aiConfig.allowControl ? "🎛️ Scoped AI" : "👁 Scoped Read-Only");
     const pill = document.getElementById("fnAiTriggerModePill");
-    if (pill) pill.textContent = modeInfo.short;
+    if (pill) pill.textContent = scoped ? scopedShort : modeInfo.short;
     const triggerBtn = document.getElementById("btnOpenSparkAi");
     if (triggerBtn && triggerBtn.hasAttribute("data-tooltip")) {
-      triggerBtn.setAttribute("data-tooltip", `Spark AI Assistant (${modeInfo.short.replace(/^[^\w]+/, "").trim()})`);
+      triggerBtn.setAttribute("data-tooltip", scoped ? `Dashboard AI (${scopedShort})` : `Spark AI Assistant (${modeInfo.short.replace(/^[^\w]+/, "").trim()})`);
     }
-    const sel = document.getElementById("fnAiAccessModeSelect");
-    if (sel) sel.value = aiConfig.accessMode || "PRIVACY";
+    if (sel && !scoped) sel.value = aiConfig.accessMode || "PRIVACY";
+    if (scopedBadge && scoped) {
+      const slug = getScopedCfg()?.slug || "";
+      const modeDesc = aiConfig.accessMode === "PRIVACY"
+        ? "🔒 Private Mode (No Dashboard Data)"
+        : (aiConfig.allowControl
+            ? `🎛️ Scoped to /u/${slug} (Controls Require Approval)`
+            : `👁 Scoped Read-Only (/u/${slug})`);
+      scopedBadge.textContent = modeDesc;
+    }
 
     const sub = document.getElementById("fnAiProviderSubtitle");
     const active = getActiveProfile();
     if (sub) {
-      sub.textContent = active && aiConfig.configured
-        ? `${active.providerDisplay || active.provider} · ${active.model}`
-        : "Not configured — click ⚙";
+      if (scoped) {
+        sub.textContent = active && aiConfig.configured
+          ? `${active.providerDisplay || active.provider || "AI"} · ${active.model || ""}`
+          : "Not configured by administrator";
+      } else {
+        sub.textContent = active && aiConfig.configured
+          ? `${active.providerDisplay || active.provider} · ${active.model}`
+          : "Not configured — click ⚙";
+      }
     }
   }
 
@@ -713,25 +759,60 @@
     feed.innerHTML = "";
 
     if (messages.length === 0) {
+      const scoped = isScopedMode();
       const modeInfo = ACCESS_MODES[aiConfig.accessMode] || ACCESS_MODES.PRIVACY;
       const active = getActiveProfile();
       const welcome = document.createElement("div");
       welcome.className = "fn-ai-welcome";
-      const suggestions = aiConfig.accessMode === "PRIVACY"
-        ? [
-            "Explain how a [DELEGATE] node works in .fn scripts",
-            "Write an example valCondition + timeLim script for hallway lights",
-            "What is the difference between programmable and force variables?"
-          ]
-        : [
-            "Check Spark service status (AAU, AU, MQTT, Bridge)",
-            "Show me the active .fn script and explain what each node does",
-            "Inspect recent AAU logs for any errors"
+      let heading = modeInfo.label;
+      let desc = modeInfo.desc;
+      let suggestions;
+      if (scoped) {
+        const slug = getScopedCfg()?.slug || "";
+        const tools = Array.isArray(aiConfig.availableTools) ? aiConfig.availableTools : [];
+        if (aiConfig.accessMode === "PRIVACY") {
+          heading = `🔒 Scoped Dashboard AI (/u/${slug}) — Private`;
+          desc = "Spark AI is currently in Full Privacy mode and cannot read widgets or live states.";
+          suggestions = [
+            "What can this dashboard show me?",
+            "How do switches and sensors work in Forge Node?"
           ];
+        } else {
+          heading = aiConfig.allowControl
+            ? `🎛️ Scoped Dashboard AI (/u/${slug})`
+            : `👁 Read-Only Dashboard AI (/u/${slug})`;
+          desc = aiConfig.allowControl
+            ? "Limited strictly to the widgets on THIS User Dashboard. Cannot access Spark scripts, services, or other nodes. Control actions require your approval."
+            : "Limited strictly to reading the widgets shown on THIS User Dashboard.";
+          suggestions = ["Summarize what widgets are on this dashboard and their current state"];
+          if (tools.includes("ud_read_delegate_widgets") || tools.includes("ud_read_viz2d_widgets")) {
+            suggestions.push("Check the current status of controls and readings shown here");
+          }
+          if (tools.includes("ud_read_analytics") || tools.includes("ud_read_analytics_table")) {
+            suggestions.push("Summarize recent events and changes shown on this dashboard");
+          }
+        }
+      } else {
+        suggestions = aiConfig.accessMode === "PRIVACY"
+          ? [
+              "Explain how a [DELEGATE] node works in .fn scripts",
+              "Write an example valCondition + timeLim script for hallway lights",
+              "What is the difference between programmable and force variables?"
+            ]
+          : [
+              "Check Spark service status (AAU, AU, MQTT, Bridge)",
+              "Show me the active .fn script and explain what each node does",
+              "Inspect recent AAU logs for any errors"
+            ];
+      }
       welcome.innerHTML = `
-        <h4>${escapeHtml(modeInfo.label)}</h4>
-        <p>${escapeHtml(modeInfo.desc)}</p>
-        ${(!active || !aiConfig.configured) ? `<button type="button" class="fn-ai-send-btn" id="fnAiQuickConfigBtn" style="align-self:flex-start;">Configure AI Provider ⚙</button>` : ""}
+        <h4>${escapeHtml(heading)}</h4>
+        <p>${escapeHtml(desc)}</p>
+        ${(!active || !aiConfig.configured)
+          ? (scoped
+              ? `<div style="font-size:12px;color:var(--text-muted,#8b949e);">Ask your Spark administrator to configure an AI provider.</div>`
+              : `<button type="button" class="fn-ai-send-btn" id="fnAiQuickConfigBtn" style="align-self:flex-start;">Configure AI Provider ⚙</button>`)
+          : ""}
       `;
       if (active && aiConfig.configured) {
         for (const s of suggestions) {
@@ -747,7 +828,9 @@
         }
       }
       feed.appendChild(welcome);
-      document.getElementById("fnAiQuickConfigBtn")?.addEventListener("click", openSettingsModal);
+      if (!scoped) {
+        document.getElementById("fnAiQuickConfigBtn")?.addEventListener("click", openSettingsModal);
+      }
       return;
     }
 
@@ -800,7 +883,7 @@
       if (msg.steps && msg.steps.length > 0) {
         const det = document.createElement("details");
         det.className = "fn-ai-steps-details";
-        det.innerHTML = `<summary>⚙ ${msg.steps.length} Spark tool step(s)</summary>`;
+        det.innerHTML = `<summary>⚙ ${msg.steps.length} ${isScopedMode() ? "Dashboard" : "Spark"} tool step(s)</summary>`;
         for (const st of msg.steps) {
           const stEl = document.createElement("div");
           stEl.className = "fn-ai-step-item";
@@ -823,6 +906,24 @@
     feed.scrollTop = feed.scrollHeight;
   }
 
+  async function saveAccessMode(mode) {
+    if (isScopedMode()) return;
+    try {
+      const res = await fetch("/api/ai/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accessMode: mode })
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        aiConfig = data;
+        sessionId = "";
+        updateHeaderUi();
+        renderMessages();
+      }
+    } catch (_) {}
+  }
+
   async function handleSend() {
     if (busy) return;
     const inp = document.getElementById("fnAiInput");
@@ -830,7 +931,12 @@
     if (!text) return;
 
     if (!aiConfig.configured) {
-      openSettingsModal();
+      if (isScopedMode()) {
+        messages.push({ role: "error", text: "AI Assistant has not been configured by the Spark administrator yet." });
+        renderMessages();
+      } else {
+        openSettingsModal();
+      }
       return;
     }
 
@@ -841,9 +947,9 @@
     renderMessages();
 
     try {
-      const res = await fetch("/api/ai/chat", {
+      const res = await fetch(aiEndpoint("/chat"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: aiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           sessionId,
           message: text,
@@ -869,9 +975,9 @@
     renderMessages();
 
     try {
-      const res = await fetch("/api/ai/approve", {
+      const res = await fetch(aiEndpoint("/approve"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: aiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           sessionId,
           approvalId: msgObj.approval.approvalId,
@@ -913,9 +1019,9 @@
   async function clearChatSession() {
     if (busy) return;
     if (sessionId) {
-      fetch("/api/ai/session/clear", {
+      fetch(aiEndpoint("/session/clear"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: aiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ sessionId })
       }).catch(() => {});
     }
@@ -1151,6 +1257,11 @@
     injectStyles();
     createTriggerButton();
     buildDrawerDom();
+    window.__fnRefreshScopedAiStatus = () => {
+      sessionId = "";
+      messages = [];
+      loadConfigFromServer();
+    };
     loadConfigFromServer();
   }
 

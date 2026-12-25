@@ -22,6 +22,9 @@
   const btnOpenWidgetPassModal = document.getElementById("btnOpenWidgetPassModal");
   const btnClearWidgetAuth = document.getElementById("btnClearWidgetAuth");
   const widgetAuthHint = document.getElementById("widgetAuthHint");
+  const vizExtraUsersList = document.getElementById("vizExtraUsersList");
+  const btnAddVizExtraUser = document.getElementById("btnAddVizExtraUser");
+  let pendingPassUserIdx = -1;
   const widgetPassModalBackdrop = document.getElementById("widgetPassModalBackdrop");
   const btnCloseWidgetPassModal = document.getElementById("btnCloseWidgetPassModal");
   const btnCancelWidgetPass = document.getElementById("btnCancelWidgetPass");
@@ -201,6 +204,7 @@
       description: "",
       username: "",
       passwordHash: "",
+      users: [],
       passwordHashMasked: "",
       hasPassword: false,
       clearPassword: false,
@@ -450,9 +454,14 @@
         inpWidgetPasswordHash.value = "";
       }
     }
-    if (!u && !hasAnyPass) {
+    const extraUsers = Array.isArray(currentWidget && currentWidget.users) ? currentWidget.users : [];
+    const activeExtra = extraUsers.filter((eu) => (eu.username || "").trim() && (eu.passwordHash || eu.hasPassword)).length;
+    if (!u && !hasAnyPass && activeExtra === 0) {
       widgetAuthHint.textContent = "Blank username or password: Android login disabled.";
       widgetAuthHint.style.color = "var(--text-muted)";
+    } else if (activeExtra > 0) {
+      widgetAuthHint.textContent = `Multi-user enabled (${(u && hasAnyPass ? 1 : 0) + activeExtra} user(s)).`;
+      widgetAuthHint.style.color = "var(--success, #2ea043)";
     } else if (u && hasPendingHash) {
       widgetAuthHint.textContent = `SHA-256 hash ready for "${u}".`;
       widgetAuthHint.style.color = "var(--success, #2ea043)";
@@ -475,6 +484,14 @@
     currentWidget.passwordHashMasked = currentWidget.passwordHashMasked || "";
     currentWidget.passwordHash = "";
     currentWidget.clearPassword = false;
+    currentWidget.users = Array.isArray(currentWidget.users)
+      ? currentWidget.users.map((eu) => ({
+          username: eu.username || "",
+          hasPassword: Boolean(eu.hasPassword),
+          passwordHashMasked: eu.passwordHashMasked || "",
+          passwordHash: "",
+        }))
+      : [];
     delete currentWidget.password;
     currentPageIndex = 0;
     ensurePagesNormalized(currentWidget);
@@ -484,6 +501,7 @@
     inpWidgetName.value = currentWidget.name || "";
     inpWidgetDesc.value = currentWidget.description || "";
     if (inpWidgetUsername) inpWidgetUsername.value = currentWidget.username;
+    renderVizExtraUsers();
     updateAuthHintUi();
     markDirty(false);
     renderLeftWidgetsList();
@@ -1477,8 +1495,65 @@
       markDirty(true);
     });
   }
+  function renderVizExtraUsers() {
+    if (!vizExtraUsersList) return;
+    const users = Array.isArray(currentWidget.users) ? currentWidget.users : [];
+    if (users.length === 0) {
+      vizExtraUsersList.innerHTML = `<div style="font-size:10.5px;color:var(--text-muted);">No additional users.</div>`;
+      return;
+    }
+    vizExtraUsersList.innerHTML = users
+      .map((eu, idx) => {
+        const passState = eu.passwordHash ? "SHA-256 ready" : eu.hasPassword ? "Hash stored" : "Needs pass";
+        return `
+          <div style="display:flex;gap:4px;align-items:center;">
+            <input type="text" class="input input-sm inp-viz-eu-name" data-idx="${idx}" value="${escapeHtml(eu.username || "")}" placeholder="username" style="flex:1;min-width:0;" />
+            <button type="button" class="btn btn-secondary btn-xs btn-viz-eu-pass" data-idx="${idx}" title="${passState}">🔐 ${eu.passwordHash || eu.hasPassword ? "Pass ✓" : "Pass"}</button>
+            <button type="button" class="btn btn-danger btn-xs btn-viz-eu-rm" data-idx="${idx}" title="Remove">✕</button>
+          </div>
+        `;
+      })
+      .join("");
+    vizExtraUsersList.querySelectorAll(".inp-viz-eu-name").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const i = Number(inp.dataset.idx);
+        if (currentWidget.users[i]) {
+          currentWidget.users[i].username = inp.value.trim();
+          updateAuthHintUi();
+          markDirty(true);
+        }
+      });
+    });
+    vizExtraUsersList.querySelectorAll(".btn-viz-eu-pass").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        pendingPassUserIdx = Number(btn.dataset.idx);
+        openWidgetPasswordModal();
+      });
+    });
+    vizExtraUsersList.querySelectorAll(".btn-viz-eu-rm").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        currentWidget.users.splice(Number(btn.dataset.idx), 1);
+        renderVizExtraUsers();
+        updateAuthHintUi();
+        markDirty(true);
+      });
+    });
+  }
+
+  if (btnAddVizExtraUser) {
+    btnAddVizExtraUser.addEventListener("click", () => {
+      if (!Array.isArray(currentWidget.users)) currentWidget.users = [];
+      currentWidget.users.push({ username: "", passwordHash: "", hasPassword: false });
+      renderVizExtraUsers();
+      markDirty(true);
+    });
+  }
+
   if (btnOpenWidgetPassModal) {
-    btnOpenWidgetPassModal.addEventListener("click", openWidgetPasswordModal);
+    btnOpenWidgetPassModal.addEventListener("click", () => {
+      pendingPassUserIdx = -1;
+      openWidgetPasswordModal();
+    });
   }
   if (btnCloseWidgetPassModal) {
     btnCloseWidgetPassModal.addEventListener("click", closeWidgetPasswordModal);
@@ -1518,6 +1593,17 @@
         return;
       }
       const hex = await sha256Hex(p1);
+      if (pendingPassUserIdx >= 0 && currentWidget.users && currentWidget.users[pendingPassUserIdx]) {
+        currentWidget.users[pendingPassUserIdx].passwordHash = hex;
+        currentWidget.users[pendingPassUserIdx].hasPassword = true;
+        pendingPassUserIdx = -1;
+        closeWidgetPasswordModal();
+        renderVizExtraUsers();
+        updateAuthHintUi();
+        markDirty(true);
+        showToast("User password hashed (SHA-256) — click Save to persist");
+        return;
+      }
       currentWidget.passwordHash = hex;
       currentWidget.hasPassword = true;
       currentWidget.clearPassword = false;

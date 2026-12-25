@@ -52,6 +52,9 @@ public class FileTransferController {
     @org.springframework.context.annotation.Lazy
     private InstanceConfigController instanceConfigController;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private MonitorService monitorService;
+
     private void mirrorToFullConfiguration() {
         if (instanceConfigController != null) {
             instanceConfigController.mirrorIfPreconfiguredAndPresent();
@@ -222,7 +225,11 @@ public class FileTransferController {
     @PostMapping("/certs/upload")
     public ResponseEntity<Map<String, Object>> uploadCerts(@RequestParam("files") MultipartFile[] files)
             throws IOException {
-        return uploadFiles(getSharedDir(), files, ALLOWED_CERT_EXTENSIONS);
+        ResponseEntity<Map<String, Object>> resp = uploadFiles(getSharedDir(), files, ALLOWED_CERT_EXTENSIONS);
+        if (resp.getStatusCode().is2xxSuccessful() && monitorService != null && resp.getBody() != null) {
+            monitorService.recordAdminAction("Certificates Uploaded", "files=" + resp.getBody().get("files"));
+        }
+        return resp;
     }
 
     // --- Scripts (AAU/script/) ---
@@ -248,6 +255,9 @@ public class FileTransferController {
         ResponseEntity<Map<String, Object>> resp = uploadFiles(getScriptsDir(), files, ALLOWED_SCRIPT_EXTENSIONS);
         if (resp.getStatusCode().is2xxSuccessful()) {
             mirrorToFullConfiguration();
+            if (monitorService != null && resp.getBody() != null) {
+                monitorService.recordAdminAction("Script Uploaded", "files=" + resp.getBody().get("files"));
+            }
         }
         return resp;
     }
@@ -804,6 +814,7 @@ public class FileTransferController {
             if (!target.startsWith(dir)) {
                 return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Invalid file path"));
             }
+            String previousContent = Files.isRegularFile(target) ? Files.readString(target, StandardCharsets.UTF_8) : "";
             Files.writeString(target, content, StandardCharsets.UTF_8);
             if ("working.fn".equalsIgnoreCase(fileName)) {
                 Path scriptFn = dir.resolve("script.fn").normalize();
@@ -838,6 +849,15 @@ public class FileTransferController {
             }
 
             mirrorToFullConfiguration();
+            if (monitorService != null) {
+                jakarta.servlet.http.HttpServletRequest req = MonitorService.currentRequest();
+                String actor = monitorService.resolveAdminActor(req);
+                String src = req == null ? "SYSTEM" : MonitorService.detectAdminSource(req);
+                monitorService.diffAndRecordNodeChanges(fileName, previousContent, content, actor, src, req);
+                monitorService.recordEvent("Script Saved", actor,
+                        "file=" + fileName + ", chars=" + content.length() + ", operational=" + isOperational,
+                        src, req);
+            }
             Map<String, Object> resp = new LinkedHashMap<>();
             resp.put("ok", true);
             resp.put("fileName", fileName);
@@ -1088,6 +1108,10 @@ print(json.dumps({
         }
         Map<String, Object> parsed = publishAdminCommands(commands, 2.0);
         int code = parsed.containsKey("_httpStatus") ? ((Number) parsed.remove("_httpStatus")).intValue() : 200;
+        if (monitorService != null && code < 400) {
+            String summary = commands.size() == 1 ? commands.get(0) : (commands.size() + " commands");
+            monitorService.recordAdminAction("Live Admin Command Applied", summary);
+        }
         return ResponseEntity.status(code).body(parsed);
     }
 

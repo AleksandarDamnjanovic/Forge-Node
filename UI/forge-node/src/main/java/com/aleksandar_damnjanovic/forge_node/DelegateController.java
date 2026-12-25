@@ -62,6 +62,9 @@ public class DelegateController {
 	private volatile Path extractedWorkerScript;
 	private final StreamerController streamerController;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private MonitorService monitorService;
+
 	public DelegateController(
 			@org.springframework.beans.factory.annotation.Autowired(required = false)
 			@org.springframework.context.annotation.Lazy
@@ -75,13 +78,19 @@ public class DelegateController {
 		final int delegateIndex;
 		final String topic;
 		final String username;
+		final boolean numpadOverride;
 		volatile long expiresAt;
 
 		DelegateSession(String token, int delegateIndex, String topic, String username) {
+			this(token, delegateIndex, topic, username, false);
+		}
+
+		DelegateSession(String token, int delegateIndex, String topic, String username, boolean numpadOverride) {
 			this.token = token;
 			this.delegateIndex = delegateIndex;
 			this.topic = topic;
 			this.username = username;
+			this.numpadOverride = numpadOverride;
 			this.expiresAt = Instant.now().getEpochSecond() + TOKEN_TTL_SECONDS;
 		}
 
@@ -150,6 +159,8 @@ public class DelegateController {
 		}
 	}
 
+	private record DelegateAccount(String username, String password) {}
+
 	private static final class DelegateDef {
 		final int index;
 		final String name;
@@ -157,6 +168,7 @@ public class DelegateController {
 		final int epoh;
 		final String username;
 		final String password;
+		final List<DelegateAccount> accounts = new ArrayList<>();
 		final List<String> readingRefs = new ArrayList<>();
 		final List<ReadingEntry> readingEntries = new ArrayList<>();
 		final List<WritingEntry> writingEntries = new ArrayList<>();
@@ -167,13 +179,34 @@ public class DelegateController {
 		final Map<String, String> syncGroupLabels = new LinkedHashMap<>();
 		final List<Map<String, Object>> items = new ArrayList<>();
 
-		DelegateDef(int index, String name, String topic, int epoh, String username, String password) {
+		DelegateDef(int index, String name, String topic, int epoh, String username, String password, List<DelegateAccount> extraAccounts) {
 			this.index = index;
 			this.name = name;
 			this.topic = topic;
 			this.epoh = epoh;
 			this.username = username;
 			this.password = password;
+			if (!username.isEmpty() && !password.isEmpty()) {
+				this.accounts.add(new DelegateAccount(username, password));
+			}
+			if (extraAccounts != null) {
+				for (DelegateAccount acc : extraAccounts) {
+					if (acc != null && !acc.username().isEmpty() && !acc.password().isEmpty()) {
+						boolean dup = this.accounts.stream().anyMatch(a -> a.username().equals(acc.username()));
+						if (!dup) {
+							this.accounts.add(acc);
+						}
+					}
+				}
+			}
+		}
+
+		boolean hasAccount(String u) {
+			if (u == null || u.isEmpty()) return false;
+			for (DelegateAccount acc : accounts) {
+				if (acc.username().equals(u)) return true;
+			}
+			return false;
 		}
 
 		Map<String, Object> toPublicMap(String connectedStreamerUrl) {
@@ -479,7 +512,9 @@ public class DelegateController {
 	}
 
 	@PostMapping(value = "/login", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<Map<String, Object>> login(@RequestBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<Map<String, Object>> login(
+			@RequestBody(required = false) Map<String, Object> body,
+			HttpServletRequest request) {
 		if (body == null) {
 			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing request body"));
 		}
@@ -502,6 +537,7 @@ public class DelegateController {
 
 		List<DelegateDef> delegates = parseDelegatesFromWorkingFn();
 		DelegateDef matched = null;
+		DelegateAccount matchedAccount = null;
 		for (DelegateDef d : delegates) {
 			if (requestedNodeId != null && d.index != requestedNodeId) {
 				continue;
@@ -509,28 +545,51 @@ public class DelegateController {
 			if (!delegateFilter.isEmpty() && !d.topic.equals(delegateFilter) && !d.name.equals(delegateFilter)) {
 				continue;
 			}
-			if (d.username.isEmpty() || d.password.isEmpty()) {
-				continue;
+			for (DelegateAccount acc : d.accounts) {
+				if (acc.username().equals(username) && verifyDelegatePassword(password, acc.password())) {
+					matched = d;
+					matchedAccount = acc;
+					break;
+				}
 			}
-			if (d.username.equals(username) && verifyDelegatePassword(password, d.password)) {
-				matched = d;
+			if (matched != null) {
 				break;
 			}
 		}
 
-		if (matched == null) {
+		if (matched == null || matchedAccount == null) {
+			if (monitorService != null) {
+				monitorService.recordEvent(
+						"Delegate Login Failed",
+						username,
+						"filter=" + (delegateFilter.isEmpty() ? "(any)" : delegateFilter),
+						MonitorService.detectDelegateSource(request, "DELEGATE"),
+						request
+				);
+			}
 			return ResponseEntity.status(401).body(Map.of("ok", false, "error", "Invalid delegate credentials"));
 		}
 
 		byte[] raw = new byte[32];
 		SECURE_RANDOM.nextBytes(raw);
 		String token = "fnd_" + HexFormat.of().formatHex(raw);
-		sessions.put(token, new DelegateSession(token, matched.index, matched.topic, matched.username));
+		sessions.put(token, new DelegateSession(token, matched.index, matched.topic, matchedAccount.username()));
+
+		if (monitorService != null && monitorService.isDelegateMonitored("delegate:" + matched.index)) {
+			monitorService.recordEvent(
+					"User Access Delegate",
+					matchedAccount.username(),
+					"delegate=\"" + matched.name + "\" (node=" + matched.index + ", topic=\"" + matched.topic + "\"), user=\"" + matchedAccount.username() + "\"",
+					MonitorService.detectDelegateSource(request, "DELEGATE"),
+					request
+			);
+		}
 
 		String sUrl = streamerController != null ? streamerController.getConnectedStreamerUrl() : "";
 		return ResponseEntity.ok(Map.of(
 				"ok", true,
 				"token", token,
+				"username", matchedAccount.username(),
 				"delegate", matched.toPublicMap(sUrl)
 		));
 	}
@@ -539,7 +598,16 @@ public class DelegateController {
 	public ResponseEntity<Map<String, Object>> logout(HttpServletRequest request) {
 		String token = extractBearerToken(request, null);
 		if (token != null) {
-			sessions.remove(token);
+			DelegateSession removed = sessions.remove(token);
+			if (removed != null && monitorService != null && monitorService.isDelegateMonitored("delegate:" + removed.delegateIndex)) {
+				monitorService.recordEvent(
+						"Delegate Logged Out",
+						removed.username,
+						"delegateNode=" + removed.delegateIndex + ", topic=\"" + removed.topic + "\", user=\"" + removed.username + "\"",
+						MonitorService.detectDelegateSource(request, "DELEGATE"),
+						request
+				);
+			}
 		}
 		return ResponseEntity.ok(Map.of("ok", true));
 	}
@@ -553,6 +621,10 @@ public class DelegateController {
 		DelegateDef def = findDelegateByIndex(session.delegateIndex);
 		if (def == null) {
 			return ResponseEntity.status(404).body(Map.of("ok", false, "error", "Delegate node not found in working.fn"));
+		}
+		if (!session.numpadOverride && !def.hasAccount(session.username)) {
+			sessions.remove(extractBearerToken(request, null));
+			return ResponseEntity.status(401).body(Map.of("ok", false, "error", "User access revoked"));
 		}
 		String sUrl = streamerController != null ? streamerController.getConnectedStreamerUrl() : "";
 		return ResponseEntity.ok(Map.of(
@@ -619,16 +691,31 @@ public class DelegateController {
 				? def.syncGroups.get(ref)
 				: List.of(ref);
 		if (targetRefs.isEmpty()) {
+			if (monitorService != null && monitorService.isDelegateMonitored("delegate:" + def.index)) {
+				monitorService.recordEvent("Delegate Unauthorized Action", session.username,
+						"delegate=\"" + def.name + "\" (node=" + def.index + "), user=\"" + session.username + "\", blocked=" + ref,
+						MonitorService.detectDelegateSource(request, "DELEGATE"), request);
+			}
 			return ResponseEntity.status(403).body(Map.of("ok", false, "error", "Variable is not permitted in <writing>"));
 		}
 
 		List<String> riCommands = new ArrayList<>();
 		for (String targetRef : targetRefs) {
 			if (!def.writingRefTypes.containsKey(targetRef)) {
+				if (monitorService != null && monitorService.isDelegateMonitored("delegate:" + def.index)) {
+					monitorService.recordEvent("Delegate Unauthorized Action", session.username,
+							"delegate=\"" + def.name + "\" (node=" + def.index + "), user=\"" + session.username + "\", blocked=" + targetRef,
+							MonitorService.detectDelegateSource(request, "DELEGATE"), request);
+				}
 				return ResponseEntity.status(403).body(Map.of("ok", false, "error", "Variable is not permitted in <writing>"));
 			}
 			for (Map<String, Object> item : def.items) {
 				if (isNonWritableItemMatch(item, targetRef)) {
+					if (monitorService != null && monitorService.isDelegateMonitored("delegate:" + def.index)) {
+						monitorService.recordEvent("Delegate Unauthorized Action", session.username,
+								"delegate=\"" + def.name + "\" (node=" + def.index + "), user=\"" + session.username + "\", blockedProg=" + targetRef,
+								MonitorService.detectDelegateSource(request, "DELEGATE"), request);
+					}
 					return ResponseEntity.status(403).body(Map.of(
 							"ok", false,
 							"error", "Only force variables can be written by a delegate; programmable variables are controlled by programs."
@@ -648,6 +735,11 @@ public class DelegateController {
 		boolean sent = bridge.publishLine(combinedCommand);
 		if (!sent) {
 			return ResponseEntity.status(502).body(Map.of("ok", false, "error", "Failed to publish to MQTT broker"));
+		}
+		if (monitorService != null && monitorService.isDelegateMonitored("delegate:" + def.index)) {
+			monitorService.recordEvent("Delegate Command Executed", session.username,
+					"delegate=\"" + def.name + "\" (node=" + def.index + "), user=\"" + session.username + "\", cmd=" + ref + "=" + value,
+					MonitorService.detectDelegateSource(request, "DELEGATE"), request);
 		}
 		scheduler.schedule(() -> bridge.requestTelemetry(def), 250, TimeUnit.MILLISECONDS);
 		return ResponseEntity.ok(Map.of("ok", true, "command", combinedCommand, "commands", riCommands));
@@ -709,6 +801,98 @@ public class DelegateController {
 		}
 	}
 
+	List<Map<String, Object>> listPublicDelegates() {
+		String sUrl = streamerController != null ? streamerController.getConnectedStreamerUrl() : "";
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (DelegateDef d : parseDelegatesFromWorkingFn()) {
+			out.add(d.toPublicMap(sUrl));
+		}
+		return out;
+	}
+
+	Map<String, Object> findPublicDelegateByIndex(int index) {
+		DelegateDef d = findDelegateByIndex(index);
+		if (d == null) {
+			return null;
+		}
+		String sUrl = streamerController != null ? streamerController.getConnectedStreamerUrl() : "";
+		return d.toPublicMap(sUrl);
+	}
+
+	Map<String, Object> issueNumpadOverrideLogin(int delegateIndex, String actorSubject) {
+		DelegateDef d = findDelegateByIndex(delegateIndex);
+		if (d == null) {
+			return null;
+		}
+		byte[] raw = new byte[32];
+		SECURE_RANDOM.nextBytes(raw);
+		String token = "fnd_" + HexFormat.of().formatHex(raw);
+		String actor = (actorSubject == null || actorSubject.isBlank()) ? "numpad" : actorSubject;
+		sessions.put(token, new DelegateSession(token, d.index, d.topic, actor, true));
+		String sUrl = streamerController != null ? streamerController.getConnectedStreamerUrl() : "";
+		Map<String, Object> res = new LinkedHashMap<>();
+		res.put("token", token);
+		res.put("username", actor);
+		res.put("delegate", d.toPublicMap(sUrl));
+		return res;
+	}
+
+	static final class DelegateWritePlan {
+		final boolean allowed;
+		final int status;
+		final String error;
+		final String topic;
+		final String combinedCommand;
+		final List<String> commands;
+
+		DelegateWritePlan(boolean allowed, int status, String error, String topic, String combinedCommand, List<String> commands) {
+			this.allowed = allowed;
+			this.status = status;
+			this.error = error;
+			this.topic = topic;
+			this.combinedCommand = combinedCommand;
+			this.commands = commands;
+		}
+	}
+
+	DelegateWritePlan buildDelegateWritePlan(int delegateIndex, String ref, String value) {
+		DelegateDef def = findDelegateByIndex(delegateIndex);
+		if (def == null) {
+			return new DelegateWritePlan(false, 404, "Delegate node not found", "", "", List.of());
+		}
+		List<String> targetRefs = def.syncGroups.containsKey(ref)
+				? def.syncGroups.get(ref)
+				: List.of(ref);
+		if (targetRefs.isEmpty()) {
+			return new DelegateWritePlan(false, 403, "Variable is not permitted in <writing>", def.topic, "", List.of());
+		}
+		List<String> riCommands = new ArrayList<>();
+		for (String targetRef : targetRefs) {
+			if (!def.writingRefTypes.containsKey(targetRef)) {
+				return new DelegateWritePlan(false, 403, "Variable is not permitted in <writing>", def.topic, "", List.of());
+			}
+			for (Map<String, Object> item : def.items) {
+				if (isNonWritableItemMatch(item, targetRef)) {
+					return new DelegateWritePlan(
+							false,
+							403,
+							"Only force variables can be written by a delegate; programmable variables and sensors are read-only.",
+							def.topic,
+							"",
+							List.of()
+					);
+				}
+			}
+			int[] parsed = parseRef(targetRef);
+			if (parsed == null) {
+				return new DelegateWritePlan(false, 400, "Invalid variable reference: " + targetRef, def.topic, "", List.of());
+			}
+			String varName = targetRef.substring(targetRef.indexOf('$', 1) + 1);
+			riCommands.add("RI_" + parsed[0] + "_$" + varName + "_" + value);
+		}
+		return new DelegateWritePlan(true, 200, "", def.topic, String.join(" ", riCommands), riCommands);
+	}
+
 	private DelegateDef findDelegateByIndex(int index) {
 		for (DelegateDef d : parseDelegatesFromWorkingFn()) {
 			if (d.index == index) {
@@ -758,6 +942,7 @@ public class DelegateController {
 				int epoh = 3;
 				String username = "";
 				String password = "";
+				List<DelegateAccount> extraAccounts = new ArrayList<>();
 				Map<String, List<String>> parsedSyncGroups = new LinkedHashMap<>();
 				Map<String, String> parsedSyncGroupLabels = new LinkedHashMap<>();
 				if (meta != null) {
@@ -772,6 +957,11 @@ public class DelegateController {
 							username = unquote(line.substring(line.indexOf('=') + 1).trim());
 						} else if (line.startsWith("password") && line.contains("=")) {
 							password = unquote(line.substring(line.indexOf('=') + 1).trim());
+						} else if (line.startsWith("user") && !line.contains("=")) {
+							Matcher uM = Pattern.compile("^user\\s+\"([^\"]+)\"\\s+\"([^\"]*)\"\\s*$").matcher(line);
+							if (uM.matches()) {
+								extraAccounts.add(new DelegateAccount(uM.group(1).trim(), uM.group(2).trim()));
+							}
 						} else if (line.startsWith("array")) {
 							Matcher sgM = Pattern.compile("^array\\s+(\\$[A-Za-z0-9_]+)\\s*=\\s*\\[([^\\]]*)\\](?:\\s+\"([^\"]*)\")?\\s*$").matcher(line);
 							if (sgM.matches()) {
@@ -792,7 +982,7 @@ public class DelegateController {
 					}
 				}
 
-				DelegateDef def = new DelegateDef(idx, name, topic, epoh, username, password);
+				DelegateDef def = new DelegateDef(idx, name, topic, epoh, username, password, extraAccounts);
 				def.syncGroups.putAll(parsedSyncGroups);
 				def.syncGroupLabels.putAll(parsedSyncGroupLabels);
 				String reading = extractTag(unit, "reading");
@@ -1044,7 +1234,37 @@ public class DelegateController {
 				String sensors = extractTag(unit, "sensors");
 				if (sensors != null) {
 					for (String sLine : sensors.split("\\R")) {
-						Matcher refM = Pattern.compile("\\$[A-Za-z0-9_]+").matcher(sLine.trim());
+						String clean = sLine.trim().replaceAll(";+$", "").trim();
+						if (clean.isEmpty()) {
+							continue;
+						}
+						String sensorDisplayName = "";
+						Matcher qNameM = Pattern.compile("\"([^\"]+)\"").matcher(clean);
+						if (qNameM.find()) {
+							sensorDisplayName = qNameM.group(1).trim();
+						}
+						if (clean.startsWith("signal")) {
+							Matcher sm = Pattern.compile("^signal\\s*\\(\\s*\"[^\"]*\"\\s*,\\s*[^,]+\\s*,\\s*(\\$[A-Za-z0-9_]+)\\s*\\)").matcher(clean);
+							if (sm.find()) {
+								String sigVar = sm.group(1).trim();
+								info.sensorVars.add(sigVar);
+								if (!sensorDisplayName.isEmpty()) {
+									info.elementLabels.putIfAbsent(sigVar, sensorDisplayName);
+								}
+								continue;
+							}
+						} else if (clean.startsWith("sensor")) {
+							Matcher sm = Pattern.compile("^sensor\\s*\\(\\s*\"[^\"]*\"\\s*,\\s*[^,]+\\s*,\\s*[^,]+\\s*,\\s*(\\$[A-Za-z0-9_]+)\\s*\\)").matcher(clean);
+							if (sm.find()) {
+								String resVar = sm.group(1).trim();
+								info.sensorVars.add(resVar);
+								if (!sensorDisplayName.isEmpty()) {
+									info.elementLabels.putIfAbsent(resVar, sensorDisplayName);
+								}
+								continue;
+							}
+						}
+						Matcher refM = Pattern.compile("\\$[A-Za-z0-9_]+").matcher(clean);
 						while (refM.find()) {
 							info.sensorVars.add(refM.group());
 						}
@@ -1154,16 +1374,23 @@ public class DelegateController {
 						}
 					}
 					if (!subItems.isEmpty()) {
+						boolean anyWritableSub = false;
+						for (Map<String, Object> sub : subItems) {
+							if (Boolean.TRUE.equals(sub.get("writable"))) {
+								anyWritableSub = true;
+								break;
+							}
+						}
 						Map<String, Object> groupItem = new LinkedHashMap<>();
 						groupItem.put("ref", "group:" + entry.ref);
 						groupItem.put("targetNodeId", 0);
 						groupItem.put("targetNodeName", firstNodeName);
 						groupItem.put("varName", entry.ref);
-						groupItem.put("label", entry.label.isEmpty() ? "Control Group" : entry.label);
+						groupItem.put("label", entry.label.isEmpty() ? (anyWritableSub ? "Control Group" : "Sensor Group") : entry.label);
 						groupItem.put("unit", entry.unit);
 						groupItem.put("dataType", "array");
 						groupItem.put("readable", true);
-						groupItem.put("writable", true);
+						groupItem.put("writable", anyWritableSub);
 						groupItem.put("kind", "group");
 						groupItem.put("role", "group");
 						groupItem.put("subItems", subItems);
@@ -1237,8 +1464,10 @@ public class DelegateController {
 		String varName = varWithDollar.substring(1);
 		TargetNodeInfo target = targetNodes.get(targetId);
 
+		boolean isSensor = target != null && target.sensorVars.contains(varWithDollar);
+		boolean isProgVar = target != null && target.elementProgVars.contains(varWithDollar);
 		boolean writable = allowWrite;
-		if (writable && target != null && target.elementProgVars.contains(varWithDollar)) {
+		if (writable && (isProgVar || isSensor)) {
 			writable = false;
 		}
 		String dataType = (declaredType != null && !declaredType.isBlank())
@@ -1248,6 +1477,8 @@ public class DelegateController {
 		String kind = "sensor";
 		if (target != null && target.isStream) {
 			kind = "stream";
+		} else if (isSensor) {
+			kind = "sensor";
 		} else if (target != null && target.switchVars.contains(varWithDollar)) {
 			kind = "switch";
 		} else if (writable) {
@@ -1257,13 +1488,13 @@ public class DelegateController {
 			} else {
 				kind = "control";
 			}
-		} else if (target != null && target.sensorVars.contains(varWithDollar)) {
-			kind = "sensor";
 		}
 
 		String role = target != null ? target.elementRoles.getOrDefault(varWithDollar, "") : "";
 		if (target != null && target.isStream) {
 			role = "stream";
+		} else if (isSensor) {
+			role = "sensor";
 		} else if (role.isEmpty()) {
 			if (writable) {
 				role = "fun".equals(dataType) ? "fun" : "variable";

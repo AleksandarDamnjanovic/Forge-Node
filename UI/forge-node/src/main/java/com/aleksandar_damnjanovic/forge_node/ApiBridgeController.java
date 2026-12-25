@@ -45,6 +45,9 @@ public class ApiBridgeController {
 	private volatile int brokerPort = 8883;
 	private volatile String lastSyncError = "";
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private MonitorService monitorService;
+
 	public ApiBridgeController() {
 		this.httpClient = buildTrustAllHttpClient();
 	}
@@ -182,6 +185,9 @@ public class ApiBridgeController {
 			resp.put("brokerHost", reqBrokerHost);
 			resp.put("brokerPort", reqBrokerPort);
 			resp.put("lastSyncError", syncErr);
+			if (monitorService != null) {
+				monitorService.recordAdminAction("Companion Service Connected", "fn-api-bridge: " + url + " (broker=" + reqBrokerHost + ":" + reqBrokerPort + ")");
+			}
 			return ResponseEntity.ok(resp);
 		} catch (Exception e) {
 			this.connected = false;
@@ -191,6 +197,9 @@ public class ApiBridgeController {
 			}
 			if (detail == null || detail.isBlank()) {
 				detail = e.getClass().getSimpleName();
+			}
+			if (monitorService != null) {
+				monitorService.recordAdminAction("Companion Service Error", "fn-api-bridge connect failed: " + detail);
 			}
 			return ResponseEntity.status(502).body(Map.of("ok", false, "error", "Failed to connect to fn-api-bridge: " + detail));
 		}
@@ -208,6 +217,9 @@ public class ApiBridgeController {
 		this.certsSent = false;
 		this.brokerHost = "";
 		this.lastSyncError = "";
+		if (monitorService != null) {
+			monitorService.recordAdminAction("Companion Service Disconnected", "fn-api-bridge disconnected");
+		}
 		return ResponseEntity.ok(Map.of("ok", true, "connected", false));
 	}
 

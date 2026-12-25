@@ -68,6 +68,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class DelegateDashboardActivity extends AppCompatActivity {
 
     public static final String EXTRA_PROFILE_ID = "profile_id";
+    public static final String EXTRA_INLINE_PROFILE_JSON = "inline_profile_json";
 
     private DelegateSession session;
     private DelegateSession.DelegateProfile profile;
@@ -129,7 +130,6 @@ public class DelegateDashboardActivity extends AppCompatActivity {
 
     private final Map<String, TextView> sensorValueViews = new HashMap<>();
     private final Map<String, SwitchCompat> switchViews = new HashMap<>();
-    private final Map<String, TextView> switchStateLabels = new HashMap<>();
     private final Map<String, TextView> controlCurrentViews = new HashMap<>();
     private final Map<String, ValueUpdater> roleUpdaters = new HashMap<>();
     private final Map<String, List<ValueUpdater>> companionUpdaters = new HashMap<>();
@@ -145,6 +145,9 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         session = new DelegateSession(this);
         String profileId = getIntent() != null ? getIntent().getStringExtra(EXTRA_PROFILE_ID) : null;
         profile = session.getProfileById(profileId);
+        if (profile == null && getIntent() != null) {
+            profile = DelegateSession.parseInlineProfile(getIntent().getStringExtra(EXTRA_INLINE_PROFILE_JSON));
+        }
         if (profile == null) {
             goToDelegates();
             return;
@@ -401,7 +404,6 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         cardsContainer.removeAllViews();
         sensorValueViews.clear();
         switchViews.clear();
-        switchStateLabels.clear();
         controlCurrentViews.clear();
         roleUpdaters.clear();
         companionUpdaters.clear();
@@ -702,18 +704,6 @@ public class DelegateDashboardActivity extends AppCompatActivity {
 
         row.addView(textCol);
 
-        TextView tvState = new TextView(this);
-        tvState.setText("OFF");
-        tvState.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
-        tvState.setTextSize(12.5f);
-        tvState.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams stateLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        stateLp.rightMargin = dp(8);
-        tvState.setLayoutParams(stateLp);
-        row.addView(tvState);
-        switchStateLabels.put(ref, tvState);
-
         SwitchCompat sw = new SwitchCompat(this);
         sw.setEnabled(writable);
         registerItemUpdaters(item, val -> {
@@ -722,7 +712,6 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             suppressSwitchEvents.put(ref, true);
             sw.setChecked(isOn);
             suppressSwitchEvents.put(ref, false);
-            updateSwitchLabel(ref, isOn);
         });
         sw.setOnCheckedChangeListener((btn, isChecked) -> {
             if (Boolean.TRUE.equals(suppressSwitchEvents.get(ref))) {
@@ -730,7 +719,6 @@ public class DelegateDashboardActivity extends AppCompatActivity {
             }
             String nextVal = isChecked ? "1" : "0";
             applyLocalTelemetryValue(item, nextVal);
-            updateSwitchLabel(ref, isChecked);
             sendWrite(ref, nextVal);
         });
         row.addView(sw);
@@ -747,9 +735,14 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         String label = resolveEffectiveLabel(item);
 
         LinearLayout container = embedded ? new LinearLayout(this) : makeCardContainer();
+        if (embedded) {
+            container.setOrientation(LinearLayout.VERTICAL);
+        }
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         if (!embedded) {
             row.addView(makeKindIcon(R.drawable.ic_papirus_sensor, DelegateTheme.BADGE_GREEN_BG));
@@ -1028,7 +1021,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         if ("stream".equals(kind) || "stream".equals(role)) {
             return buildStreamCard(item, false);
         }
-        if (!writable) {
+        if (!writable || "sensor".equals(kind) || "sensor".equals(role)) {
             return buildSensorCard(item, false);
         }
         if ("switch_force".equals(role)) {
@@ -1062,7 +1055,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         if ("stream".equals(kind) || "stream".equals(role)) {
             return buildStreamCard(item, true);
         }
-        if (!writable) {
+        if (!writable || "sensor".equals(kind) || "sensor".equals(role)) {
             return buildSensorCard(item, true);
         }
         if ("switch_force".equals(role)) {
@@ -3700,16 +3693,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                 suppressSwitchEvents.put(ref, true);
                 sw.setChecked(isOn);
                 suppressSwitchEvents.put(ref, false);
-                updateSwitchLabel(ref, isOn);
             }
-        }
-    }
-
-    private void updateSwitchLabel(String ref, boolean isOn) {
-        TextView tv = switchStateLabels.get(ref);
-        if (tv != null) {
-            tv.setText(isOn ? "ON" : "OFF");
-            tv.setTextColor(Color.parseColor(isOn ? DelegateTheme.SUCCESS : DelegateTheme.TEXT_MUTED));
         }
     }
 

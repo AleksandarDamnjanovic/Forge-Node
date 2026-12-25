@@ -645,6 +645,7 @@ function parseFnScript(text) {
     let epoh = 3;
     let username = "";
     let password = "";
+    let delegateUsers = [];
     let streamUser = "";
     let streamControls = [];
     let syncGroups = [];
@@ -695,6 +696,11 @@ function parseFnScript(text) {
             val = val.slice(1, -1);
           }
           streamUser = val;
+        } else if (unitType === "DELEGATE" && mLine.startsWith("user") && !mLine.includes("=")) {
+          const usrM = mLine.match(/^user\s+"([^"]+)"\s+"([^"]*)"\s*$/);
+          if (usrM) {
+            delegateUsers.push({ username: usrM[1].trim(), password: usrM[2].trim() });
+          }
         } else if (unitType === "DELEGATE" && /^array\s+\$[a-zA-Z0-9_]+\s*=/.test(mLine)) {
           const sgMatch = mLine.match(/^array\s+(\$[a-zA-Z0-9_]+)\s*=\s*\[([^\]]*)\](?:\s+"([^"]*)")?\s*$/);
           if (sgMatch) {
@@ -715,6 +721,13 @@ function parseFnScript(text) {
             streamControls.push({ varName: cVar, mode: cMode, extension: cExt });
           }
         }
+      }
+      if (unitType === "DELEGATE" && username) {
+        if (!delegateUsers.some((u) => u.username === username)) {
+          delegateUsers.unshift({ username, password });
+        }
+        username = "";
+        password = "";
       }
     }
 
@@ -827,6 +840,7 @@ function parseFnScript(text) {
         epoh,
         username,
         password,
+        users: delegateUsers,
         streamUser,
         streamControls,
         syncGroups,
@@ -880,13 +894,21 @@ function serializeFnScript(model) {
           : 3;
       out += `    <meta>\n`;
       out += `        epoh=${epVal}\n`;
+      const usersToWrite = [];
+      for (const du of node.meta?.users || []) {
+        const u = String(du?.username ?? "").trim();
+        const p = String(du?.password ?? "").trim();
+        if (u && !usersToWrite.some((x) => x.username === u)) {
+          usersToWrite.push({ username: u, password: p });
+        }
+      }
       const dUser = String(node.meta?.username ?? "").trim();
       const dPass = String(node.meta?.password ?? "").trim();
-      if (dUser) {
-        out += `        username="${dUser}"\n`;
+      if (dUser && !usersToWrite.some((x) => x.username === dUser)) {
+        usersToWrite.unshift({ username: dUser, password: dPass });
       }
-      if (dPass) {
-        out += `        password="${dPass}"\n`;
+      for (const du of usersToWrite) {
+        out += `        user "${du.username}" "${du.password}"\n`;
       }
       for (const sg of node.meta?.syncGroups || []) {
         if (!sg || !sg.name) continue;
@@ -2070,6 +2092,282 @@ function validateFnModel(model) {
   }
 
   return diagnostics;
+}
+
+function autoCorrectFnModel(model) {
+  const changes = [];
+  if (!model || !Array.isArray(model.nodes) || model.nodes.length === 0) {
+    return { model, changes };
+  }
+
+  const nodeMap = new Map();
+  for (const n of model.nodes) {
+    if (n && n.index !== undefined && n.index !== null) {
+      nodeMap.set(Number(n.index), n);
+    }
+  }
+
+  const resolveRef = (targetNodeId, varName) => {
+    const tNode = nodeMap.get(Number(targetNodeId));
+    if (!tNode || tNode.type === "DELEGATE" || tNode.type === "STREAM") return null;
+    const clean = varName.startsWith("$") ? varName : `$${varName}`;
+    const vObj = (tNode.variables || []).find((v) => v.name === clean);
+    return vObj ? { node: tNode, v: vObj } : null;
+  };
+
+  const ensureGlobalVar = (targetNodeId, varName, reason) => {
+    const found = resolveRef(targetNodeId, varName);
+    if (found && !found.v.isGlobal) {
+      found.v.isGlobal = true;
+      changes.push(`Node #${found.node.index}: Declared ${found.v.name} global (${reason})`);
+      return true;
+    }
+    return false;
+  };
+
+  const sanitizeForceToString = (node, fv) => {
+    if (!fv) return;
+    let changed = false;
+    if (fv.type !== "string") {
+      const oldType = fv.type;
+      fv.type = "string";
+      const rawVal = String(fv.value ?? "").trim();
+      if (rawVal === "0" || rawVal === "0.0" || rawVal.toLowerCase() === "null" || rawVal === "") {
+        fv.value = "";
+      }
+      changes.push(`Node #${node.index}: Changed force variable ${fv.name} type ${oldType} → string`);
+      changed = true;
+    }
+    return changed;
+  };
+
+  // Pass 1: Element force variables across all nodes (declare if missing, ensure type = string)
+  for (const node of model.nodes) {
+    if (!node || node.type === "DELEGATE" || node.type === "STREAM") continue;
+    if (!Array.isArray(node.variables)) node.variables = [];
+    const localVars = new Map(node.variables.map((v) => [v.name, v]));
+
+    for (const el of node.elements || []) {
+      const forceName = String(el?.force ?? "").trim();
+      if (!/^\$[a-zA-Z0-9_]+$/.test(forceName)) continue;
+      if (!localVars.has(forceName)) {
+        const created = { isGlobal: false, type: "string", name: forceName, value: "" };
+        node.variables.push(created);
+        localVars.set(forceName, created);
+        changes.push(`Node #${node.index}: Declared missing force variable ${forceName} as string = ""`);
+      } else {
+        sanitizeForceToString(node, localVars.get(forceName));
+      }
+    }
+  }
+
+  // Pass 2: Signal strings, counter/serial timestamps, and phase functional variables
+  for (const node of model.nodes) {
+    if (!node || node.type === "DELEGATE" || node.type === "STREAM") continue;
+    const localVars = new Map((node.variables || []).map((v) => [v.name, v]));
+
+    for (const s of node.sensors || []) {
+      if (s.senType !== "signal") continue;
+      const sv = localVars.get(s.readings);
+      if (!sv) continue;
+      if (sv.type !== "string") {
+        const oldType = sv.type;
+        sv.type = "string";
+        const rawVal = String(sv.value ?? "").trim();
+        if (rawVal === "0" || rawVal === "0.0" || rawVal.toLowerCase() === "null") {
+          sv.value = "";
+        } else {
+          sv.value = rawVal.replace(/^"|"$/g, "").replace(/\s+/g, "_").slice(0, 10);
+        }
+        changes.push(`Node #${node.index}: Changed signal variable ${sv.name} type ${oldType} → string`);
+      } else {
+        const cleanVal = String(sv.value ?? "").replace(/^"|"$/g, "");
+        if (/\s/.test(cleanVal) || cleanVal.length > 10) {
+          sv.value = cleanVal.replace(/\s+/g, "_").slice(0, 10);
+          changes.push(`Node #${node.index}: Normalized signal variable ${sv.name} value to "${sv.value}"`);
+        }
+      }
+    }
+
+    for (const p of node.programs || []) {
+      if (p.progType === "serial" || p.progType === "counter") {
+        const tsRef = String(p.progType === "serial" ? p.time : p.tick || "").trim();
+        if (!tsRef.startsWith("$")) continue;
+        const crossMatch = tsRef.match(/^\$([0-9]+)(\$[a-zA-Z0-9_]+)$/);
+        if (crossMatch) {
+          const found = resolveRef(crossMatch[1], crossMatch[2]);
+          if (found) {
+            if (!found.v.isGlobal) {
+              found.v.isGlobal = true;
+              changes.push(`Node #${found.node.index}: Declared timestamp ${found.v.name} global (referenced by Node #${node.index})`);
+            }
+            if (found.v.type !== "int" || String(found.v.value ?? "").trim() !== "0") {
+              found.v.type = "int";
+              found.v.value = "0";
+              changes.push(`Node #${found.node.index}: Fixed timestamp variable ${found.v.name} → int = 0`);
+            }
+          }
+        } else {
+          const tv = localVars.get(tsRef);
+          if (tv && (tv.type !== "int" || String(tv.value ?? "").trim() !== "0")) {
+            tv.type = "int";
+            tv.value = "0";
+            changes.push(`Node #${node.index}: Fixed timestamp variable ${tv.name} → int = 0`);
+          }
+        }
+      } else if (p.progType === "phase" && p.funName) {
+        const fv = localVars.get(String(p.funName).trim());
+        if (fv) {
+          if (fv.type !== "fun" && fv.type !== "int") {
+            const oldType = fv.type;
+            fv.type = "fun";
+            fv.value = "0";
+            changes.push(`Node #${node.index}: Changed phase variable ${fv.name} type ${oldType} → fun = 0`);
+          } else if (String(fv.value ?? "").trim() !== "0") {
+            fv.value = "0";
+            changes.push(`Node #${node.index}: Reset phase variable ${fv.name} initial value → 0`);
+          }
+        }
+      }
+    }
+  }
+
+  // Pass 3: Cross-node global flags, DELEGATE syncGroups/writing array fixes, type alignment
+  const scanCrossRefsInText = (text, ownerNodeIdx, contextLabel) => {
+    const str = String(text ?? "");
+    const re = /\$([0-9]+)(\$[a-zA-Z0-9_]+)/g;
+    let m;
+    while ((m = re.exec(str)) !== null) {
+      ensureGlobalVar(m[1], m[2], `referenced in Node #${ownerNodeIdx} ${contextLabel}`);
+    }
+  };
+
+  for (const node of model.nodes) {
+    if (!node) continue;
+    if (node.type === "STREAM") continue;
+
+    if (node.type === "DELEGATE") {
+      if (!node.meta) node.meta = {};
+      const epVal = Number(node.meta.epoh);
+      if (!Number.isInteger(epVal) || epVal <= 0) {
+        node.meta.epoh = 3;
+        changes.push(`DELEGATE #${node.index}: Set valid <meta> epoh = 3`);
+      }
+
+      for (const sg of node.meta.syncGroups || []) {
+        if (!sg || !Array.isArray(sg.refs)) continue;
+        for (let i = 0; i < sg.refs.length; i++) {
+          let memberRef = String(sg.refs[i] ?? "").trim();
+          const mm = memberRef.match(/^\$([0-9]+)(\$[a-zA-Z0-9_]+)$/);
+          if (!mm) continue;
+          const tId = parseInt(mm[1], 10);
+          let tVar = mm[2];
+          const tNode = nodeMap.get(tId);
+          if (tNode && tNode.type !== "DELEGATE" && tNode.type !== "STREAM") {
+            for (const el of tNode.elements || []) {
+              const progVar = el.elType === "list" ? el.state : el.value;
+              if (tVar === progVar && el.force && el.force !== tVar) {
+                const nextRef = `$${tId}${el.force}`;
+                sg.refs[i] = nextRef;
+                changes.push(`DELEGATE #${node.index} sync group ${sg.name}: Switched programmable var ${memberRef} → force var ${nextRef}`);
+                memberRef = nextRef;
+                tVar = el.force;
+                break;
+              }
+            }
+          }
+          ensureGlobalVar(tId, tVar, `used in DELEGATE #${node.index} sync group ${sg.name}`);
+        }
+      }
+
+      for (const wItem of node.delegateWriting || []) {
+        if (!wItem) continue;
+        const wType = String(wItem.type ?? "").trim();
+        const ref = String(wItem.ref ?? "").trim();
+        if (wType === "array" && ref.startsWith("[") && ref.endsWith("]")) {
+          const members = Array.isArray(wItem.refs) && wItem.refs.length > 0
+            ? wItem.refs
+            : ref.slice(1, -1).split(",").map((s) => s.trim()).filter(Boolean);
+          for (const mRef of members) {
+            const mm = String(mRef).trim().match(/^\$([0-9]+)(\$[a-zA-Z0-9_]+)$/);
+            if (mm) {
+              ensureGlobalVar(mm[1], mm[2], `used in DELEGATE #${node.index} <writing> array`);
+            }
+          }
+          continue;
+        }
+        const mm = ref.match(/^\$([0-9]+)(\$[a-zA-Z0-9_]+)$/);
+        if (mm) {
+          ensureGlobalVar(mm[1], mm[2], `used in DELEGATE #${node.index} <writing>`);
+          const found = resolveRef(mm[1], mm[2]);
+          if (found && found.v.type && wType !== found.v.type) {
+            const oldWType = wType;
+            wItem.type = found.v.type;
+            changes.push(`DELEGATE #${node.index} <writing>: Updated ${ref} type ${oldWType || "?"} → ${found.v.type}`);
+          }
+        }
+      }
+      continue;
+    }
+
+    for (const v of node.variables || []) {
+      if (v.type === "array") {
+        scanCrossRefsInText(v.value, node.index, `array ${v.name}`);
+      }
+    }
+    for (const s of node.sensors || []) {
+      scanCrossRefsInText(s.epoch, node.index, `sensor "${s.name}"`);
+      scanCrossRefsInText(s.readings, node.index, `sensor "${s.name}"`);
+    }
+    for (const el of node.elements || []) {
+      scanCrossRefsInText(el.value, node.index, `element "${el.name}"`);
+      scanCrossRefsInText(el.state, node.index, `element "${el.name}"`);
+      scanCrossRefsInText(el.force, node.index, `element "${el.name}"`);
+      scanCrossRefsInText(el.listValues, node.index, `element "${el.name}"`);
+      scanCrossRefsInText(el.listNames, node.index, `element "${el.name}"`);
+    }
+    for (const p of node.programs || []) {
+      scanCrossRefsInText(p.funName, node.index, p.progType || "program");
+      if (p.progType === "valCondition") {
+        for (const c of p.conditions || []) {
+          scanCrossRefsInText(c.left, node.index, `valCondition "${p.name}"`);
+          scanCrossRefsInText(c.right, node.index, `valCondition "${p.name}"`);
+        }
+        for (const r of p.results || []) {
+          scanCrossRefsInText(r.left, node.index, `valCondition "${p.name}"`);
+          scanCrossRefsInText(r.right, node.index, `valCondition "${p.name}"`);
+        }
+      } else if (p.progType === "phase") {
+        for (const st of p.statements || []) {
+          scanCrossRefsInText(st.left, node.index, `phase`);
+          scanCrossRefsInText(st.right, node.index, `phase`);
+        }
+      } else if (p.progType === "serial") {
+        scanCrossRefsInText(p.switches, node.index, `serial "${p.name}"`);
+        scanCrossRefsInText(p.epoch, node.index, `serial "${p.name}"`);
+        scanCrossRefsInText(p.time, node.index, `serial "${p.name}"`);
+        scanCrossRefsInText(p.lastIndex, node.index, `serial "${p.name}"`);
+      } else if (p.progType === "counter") {
+        scanCrossRefsInText(p.epoch, node.index, `counter "${p.name}"`);
+        scanCrossRefsInText(p.targetVar, node.index, `counter "${p.name}"`);
+        scanCrossRefsInText(p.tick, node.index, `counter "${p.name}"`);
+      } else if (p.progType === "timeLim") {
+        scanCrossRefsInText(p.functionVar, node.index, `timeLim`);
+        scanCrossRefsInText(p.startVar, node.index, `timeLim`);
+        scanCrossRefsInText(p.endVar, node.index, `timeLim`);
+      }
+    }
+  }
+
+  return { model, changes };
+}
+
+function getFnAutoCorrections(model) {
+  if (!model || !Array.isArray(model.nodes) || model.nodes.length === 0) {
+    return [];
+  }
+  const cloned = JSON.parse(JSON.stringify(model));
+  return autoCorrectFnModel(cloned).changes;
 }
 
 function normalizeArrayStringForDiff(rawVal) {

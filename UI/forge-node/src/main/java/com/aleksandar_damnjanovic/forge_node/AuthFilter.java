@@ -41,13 +41,18 @@ public class AuthFilter extends OncePerRequestFilter {
 			return;
 		}
 
-		if (isPublicPath(path) || path.startsWith("/api/delegate/")) {
+		if (isPublicPath(path)
+				|| path.startsWith("/api/delegate/")
+				|| path.startsWith("/api/numpads/public/")
+				|| path.startsWith("/api/u/")
+				|| path.equals("/u")
+				|| path.startsWith("/u/")) {
 			filterChain.doFilter(request, response);
 			return;
 		}
 
-		// Allow local AAU process to notify StreamerController of stream control transitions
-		if ("/api/streamer/internal/channel".equals(path)) {
+		// Allow local AAU process to notify StreamerController and MonitorController
+		if ("/api/streamer/internal/channel".equals(path) || "/api/monitor/internal/event".equals(path)) {
 			String addr = request.getRemoteAddr();
 			if ("127.0.0.1".equals(addr) || "0:0:0:0:0:0:0:1".equals(addr) || "::1".equals(addr)) {
 				filterChain.doFilter(request, response);
@@ -103,15 +108,24 @@ public class AuthFilter extends OncePerRequestFilter {
 	private boolean isPublicPath(String path) {
 		return "/login".equals(path)
 				|| "/login.html".equals(path)
+				|| "/user-dashboard-view.html".equals(path)
+				|| "/user-dashboard-view.js".equals(path)
 				|| "/api/auth/login".equals(path)
 				|| "/api/auth/logout".equals(path)
 				|| "/api/auth/status".equals(path)
 				|| "/api/theme".equals(path)
 				|| "/theme.js".equals(path)
+				|| "/analytics-charts.js".equals(path)
+				|| "/ai-assistant.js".equals(path)
+				|| "/viz-2d-live.js".equals(path)
+				|| "/viz-2d.css".equals(path)
+				|| "/script-editor/parser.js".equals(path)
+				|| "/script-editor/node-map-core.js".equals(path)
 				|| "/script-editor/styles.css".equals(path)
 				|| "/Forge Node Studio Icon.png".equals(path)
 				|| "/Forge%20Node%20Studio%20Icon.png".equals(path)
 				|| path.startsWith("/icons/")
+				|| path.startsWith("/vendor/vega/")
 				|| "/favicon.ico".equals(path);
 	}
 }

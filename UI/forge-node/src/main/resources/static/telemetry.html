@@ -1,0 +1,1810 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Forge Node — Telemetry and Analytics</title>
+  <link rel="icon" type="image/png" href="Forge Node Studio Icon.png" />
+  <link rel="stylesheet" href="script-editor/styles.css?v=7" />
+  <script src="/theme.js?v=2"></script>
+  <script src="/vendor/vega/vega.min.js"></script>
+  <script src="/vendor/vega/vega-lite.min.js"></script>
+  <script src="/vendor/vega/vega-embed.min.js"></script>
+  <script src="/vendor/vega/vega-themes.min.js"></script>
+  <script src="/analytics-charts.js?v=2"></script>
+  <style>
+    body {
+      height: auto;
+      min-height: 100vh;
+      overflow-y: auto;
+      overflow-x: hidden;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-app);
+    }
+    .telemetry-page {
+      width: 100%;
+      max-width: 1480px;
+      margin: 0 auto;
+      padding: 18px 20px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 1080px) {
+      .kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+    .kpi-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--fn-radius-sm, 8px);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: var(--text-muted);
+    }
+    .kpi-val {
+      font-size: 20px;
+      font-weight: 800;
+      color: var(--text-main);
+      font-family: var(--font-mono);
+    }
+    .telemetry-tabs {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .telemetry-tab-btn {
+      padding: 7px 14px;
+      border-radius: var(--fn-radius-sm, 8px);
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-muted);
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+    }
+    .telemetry-tab-btn.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .panel-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--fn-radius-md, 10px);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .master-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      padding: 12px 14px;
+      border-radius: var(--fn-radius-sm, 8px);
+      border: 1px solid var(--border);
+      background: var(--bg-app);
+    }
+    .master-toggle-group {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+    .category-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 960px) {
+      .category-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .category-box {
+      border: 1px solid var(--border);
+      border-radius: var(--fn-radius-sm, 8px);
+      background: var(--bg-app);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .category-box-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px dashed var(--border);
+    }
+    .category-title {
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: var(--text-main);
+    }
+    .event-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .event-item {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      cursor: pointer;
+      transition: border-color 0.12s ease;
+    }
+    .event-item:hover {
+      border-color: var(--primary);
+    }
+    .event-item-left {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      min-width: 0;
+    }
+    .event-item-left input[type="checkbox"] {
+      margin-top: 2px;
+      cursor: pointer;
+      width: 15px;
+      height: 15px;
+      accent-color: var(--primary);
+    }
+    .event-name {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text-main);
+    }
+    .event-desc {
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.35;
+      margin-top: 1px;
+    }
+    .sev-badge {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      white-space: nowrap;
+    }
+    .sev-INFO {
+      background: rgba(47, 129, 247, 0.14);
+      color: var(--primary);
+      border: 1px solid rgba(47, 129, 247, 0.35);
+    }
+    .sev-WARNING {
+      background: rgba(210, 153, 34, 0.16);
+      color: #d29922;
+      border: 1px solid rgba(210, 153, 34, 0.45);
+    }
+    .sev-ERROR {
+      background: rgba(229, 72, 77, 0.16);
+      color: #e5484d;
+      border: 1px solid rgba(229, 72, 77, 0.45);
+    }
+    .sev-CRITICAL {
+      background: rgba(229, 72, 77, 0.28);
+      color: #ff6b6b;
+      border: 1px solid rgba(229, 72, 77, 0.65);
+    }
+    .records-filter-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .records-table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--fn-radius-sm, 8px);
+      background: var(--bg-app);
+    }
+    table.records-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    table.records-table th,
+    table.records-table td {
+      text-align: left;
+      padding: 9px 11px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    table.records-table th {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: var(--text-muted);
+      background: var(--bg-panel);
+      position: sticky;
+      top: 0;
+    }
+    table.records-table tr:hover td {
+      background: var(--bg-hover);
+    }
+    .ip-pill {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-main);
+      white-space: nowrap;
+    }
+    .mono-cell {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      word-break: break-word;
+    }
+    .toast-banner {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-main);
+      font-size: 12.5px;
+      font-weight: 600;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+      z-index: 9999;
+    }
+    .analytics-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 10px 12px;
+      border-radius: var(--fn-radius-sm, 8px);
+      border: 1px solid var(--border);
+      background: var(--bg-app);
+    }
+    .analytics-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    @media (max-width: 1080px) {
+      .analytics-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .chart-card {
+      border: 1px solid var(--border);
+      border-radius: var(--fn-radius-sm, 8px);
+      background: var(--bg-app);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+    .chart-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-bottom: 8px;
+      border-bottom: 1px dashed var(--border);
+    }
+    .chart-card-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--text-main);
+    }
+    .chart-card-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .chart-host {
+      flex: 1 1 auto;
+      width: 100%;
+      min-height: 290px;
+      display: flex !important;
+      flex-direction: column;
+      align-items: center !important;
+      justify-content: center !important;
+      overflow-x: auto;
+      position: relative;
+    }
+    .chart-card .chart-host.vega-embed {
+      display: flex !important;
+      padding-left: 0 !important;
+      padding-right: 0 !important;
+      margin: 0 auto !important;
+    }
+    .chart-card .chart-host.vega-embed > details {
+      position: absolute;
+      top: 0;
+      right: 0;
+    }
+    .chart-card .chart-host svg,
+    .chart-card .chart-host canvas {
+      display: block;
+      margin: 0 auto !important;
+      max-width: 100%;
+    }
+    .chart-empty {
+      color: var(--text-muted);
+      font-size: 12px;
+      text-align: center;
+      padding: 40px 16px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="Forge Node Studio Icon.png" alt="Forge Node" class="brand-logo-img" />
+      <div>
+        <h1 class="brand-title">Telemetry and Analytics</h1>
+        <span class="brand-subtitle">Configure event tracking parameters, client IP auditing &amp; monitor records (<code>SHARED/monitor.sql</code>)</span>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="aau-status-pill" id="telemetryHeaderPill">
+        <span class="aau-dot" id="telemetryHeaderDot"></span>
+        <span id="telemetryHeaderLabel">Loading…</span>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm btn-icon-action" id="btnRefreshAll" data-tooltip="Refresh Telemetry" aria-label="Refresh Telemetry">
+        <span data-fn-icon="refresh">🔄</span>
+      </button>
+      <a href="/index.html" class="btn btn-secondary btn-icon-action" style="text-decoration:none;" data-tooltip="Return to Main Dashboard" aria-label="Return to Main Dashboard">
+        <span data-fn-icon="home">🏠</span>
+      </a>
+    </div>
+  </header>
+
+  <main class="telemetry-page">
+    <section class="kpi-grid" aria-label="Telemetry Summary">
+      <div class="kpi-card">
+        <span class="kpi-label">Telemetry Collection</span>
+        <span class="kpi-val" id="kpiTelemetryState">—</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">IP Address Tracking</span>
+        <span class="kpi-val" id="kpiIpState">—</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Enabled Event Types</span>
+        <span class="kpi-val" id="kpiEnabledTypes">—</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Stored Records</span>
+        <span class="kpi-val" id="kpiTotalRecords">—</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Unique Client IPs</span>
+        <span class="kpi-val" id="kpiUniqueIps">—</span>
+      </div>
+    </section>
+
+    <div class="telemetry-tabs">
+      <button type="button" class="telemetry-tab-btn active" id="tabBtnParameters">⚙️ Event Tracking Parameters</button>
+      <button type="button" class="telemetry-tab-btn" id="tabBtnDelegates">👤 Delegate &amp; Visual Tracking</button>
+      <button type="button" class="telemetry-tab-btn" id="tabBtnElements">🎛️ Element Change Tracking</button>
+      <button type="button" class="telemetry-tab-btn" id="tabBtnRecords">📜 Telemetry &amp; IP Records</button>
+      <button type="button" class="telemetry-tab-btn" id="tabBtnAnalytics">📈 Analytics &amp; Plots</button>
+    </div>
+
+    <!-- Tab 1: Parameters & Checkboxes -->
+    <section class="panel-card" id="panelParameters">
+      <div class="panel-head">
+        <div>
+          <span class="card-title">Telemetry Parameters</span>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+            Choose which system, security, delegate, script, and service events are recorded in <code>SHARED/monitor.sql</code>.
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnEnableAllTypes">Enable All</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnDisableAllTypes">Disable All</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btnSaveParameters">
+            <span data-fn-icon="save">💾</span><span>Save Parameters</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="master-controls">
+        <div class="master-toggle-group">
+          <label class="checkbox-label" style="font-size:13px;font-weight:700;">
+            <input type="checkbox" id="chkMasterTelemetry" checked />
+            <span>Enable Telemetry Collection</span>
+          </label>
+          <label class="checkbox-label" style="font-size:13px;font-weight:700;">
+            <input type="checkbox" id="chkTrackIpAddress" checked />
+            <span>Track Client IP Address (Admin &amp; Delegate Connections)</span>
+          </label>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <label for="inpMaxRecords" style="font-size:12px;font-weight:600;color:var(--text-muted);">Max Stored Records</label>
+          <input type="number" id="inpMaxRecords" class="input input-sm input-mono" min="100" max="1000000" value="50000" style="width:105px;" />
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <input type="text" id="inpFilterTypes" class="input input-sm" placeholder="Filter event types (e.g. Admin Logged In, IP, Delegate, Node)…" style="min-width:280px;flex:1;max-width:420px;" />
+        <span id="unsavedHint" style="font-size:12px;color:var(--warning);font-weight:600;" class="hidden">Unsaved parameter changes</span>
+      </div>
+
+      <div class="category-grid" id="eventTypesGrid"></div>
+    </section>
+
+    <!-- Tab 2: Delegate & 2D Visual Behavior Tracking -->
+    <section class="panel-card hidden" id="panelDelegates">
+      <div class="panel-head">
+        <div>
+          <span class="card-title">Delegate &amp; 2D Visual Tracking</span>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+            Track which credentials, username, IP address, and executed commands are used on specific <code>[DELEGATE]</code> nodes and Android <code>2D Visual</code> widgets. Sensor/poll reads are never logged.
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnEnableAllDelegates">Select All</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnDisableAllDelegates">Deselect All</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btnSaveDelegates">
+            <span data-fn-icon="save">💾</span><span>Save Delegate Tracking</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="master-controls">
+        <div class="master-toggle-group">
+          <label class="checkbox-label" style="font-size:13px;font-weight:700;">
+            <input type="checkbox" id="chkTrackAllDelegates" checked />
+            <span>Track All Delegates &amp; 2D Visuals (uncheck specific items below to exclude)</span>
+          </label>
+        </div>
+        <span id="delegatesUnsavedHint" style="font-size:12px;color:var(--warning);font-weight:600;" class="hidden">Unsaved delegate tracking changes</span>
+      </div>
+
+      <div class="category-grid" id="delegateTargetsGrid"></div>
+    </section>
+
+    <!-- Tab 3: Element Change Tracking (Switches, Triggers, Lists, Sensors, Signals) -->
+    <section class="panel-card hidden" id="panelElements">
+      <div class="panel-head">
+        <div>
+          <span class="card-title">Element State Change Tracking</span>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+            Select specific elements from <code>AAU/script/working.fn</code> to record <strong>only actual value changes</strong> (<code>old → new</code>) without bloating the database.
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnSelectSwitches">Select Switches</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnSelectTriggers">Select Triggers</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnDisableAllElements">Clear All</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btnSaveElements">
+            <span data-fn-icon="save">💾</span><span>Save Element Tracking</span>
+          </button>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <input type="text" id="inpFilterElements" class="input input-sm" placeholder="Filter by node or element name…" style="min-width:240px;flex:1;max-width:360px;" />
+        <select id="selElementKindFilter" class="select select-sm">
+          <option value="">All Element Kinds</option>
+          <option value="switch">switch</option>
+          <option value="trigger">trigger</option>
+          <option value="list">list</option>
+          <option value="sensor">sensor</option>
+          <option value="signal">signal</option>
+        </select>
+        <span id="elementsUnsavedHint" style="font-size:12px;color:var(--warning);font-weight:600;" class="hidden">Unsaved element tracking changes</span>
+      </div>
+
+      <div class="category-grid" id="elementTargetsGrid"></div>
+    </section>
+
+    <!-- Tab 4: Recorded Events & IP Audit Log -->
+    <section class="panel-card hidden" id="panelRecords">
+      <div class="panel-head">
+        <div>
+          <span class="card-title">Recorded Telemetry &amp; IP Log</span>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+            Shows recorded events with actor, source channel, client IP address, and details.
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <label class="checkbox-label" style="font-size:12px;font-weight:600;">
+            <input type="checkbox" id="chkAutoRefreshRecords" checked />
+            <span>Auto-refresh (5s)</span>
+          </label>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnExportCsv">
+            <span data-fn-icon="download">⬇</span><span>Export CSV</span>
+          </button>
+          <button type="button" class="btn btn-danger btn-sm" id="btnClearRecords">
+            <span data-fn-icon="trash">🗑</span><span>Clear Records</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="records-filter-bar">
+        <input type="text" id="inpSearchRecords" class="input input-sm" placeholder="Search subject, IP address, value, event…" style="min-width:240px;flex:1;" />
+        <select id="selFilterCategory" class="select select-sm">
+          <option value="">All Categories</option>
+          <option value="AUTH">AUTH</option>
+          <option value="SECURITY">SECURITY</option>
+          <option value="DELEGATE">DELEGATE</option>
+          <option value="SCRIPT">SCRIPT</option>
+          <option value="AI">AI</option>
+          <option value="SERVICE">SERVICE</option>
+          <option value="RUNTIME">RUNTIME</option>
+        </select>
+        <select id="selFilterType" class="select select-sm">
+          <option value="">All Event Types</option>
+        </select>
+        <select id="selFilterLimit" class="select select-sm">
+          <option value="50">Last 50</option>
+          <option value="100" selected>Last 100</option>
+          <option value="250">Last 250</option>
+          <option value="500">Last 500</option>
+        </select>
+        <button type="button" class="btn btn-primary btn-sm" id="btnQueryRecords">Apply Filter</button>
+      </div>
+
+      <div class="records-table-wrap">
+        <table class="records-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Event Type</th>
+              <th>Category</th>
+              <th>Severity</th>
+              <th>Subject</th>
+              <th>IP Address</th>
+              <th>Source</th>
+              <th>Details / Value</th>
+            </tr>
+          </thead>
+          <tbody id="recordsTableBody">
+            <tr>
+              <td colspan="8" style="text-align:center;color:var(--text-muted);padding:20px;">Loading telemetry records…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div style="font-size:11.5px;color:var(--text-muted);" id="recordsCountFooter">0 records</div>
+    </section>
+
+    <!-- Tab 5: Interactive Analytics & ggplot2-Styled Plots -->
+    <section class="panel-card hidden" id="panelAnalytics">
+      <div class="panel-head">
+        <div>
+          <span class="card-title">Analytics &amp; Interactive Plots</span>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+            Real-time statistical plots aggregated from <code>SHARED/monitor.sql</code> (powered by Vega-Lite with R <code>ggplot2</code> theme).
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <label class="checkbox-label" style="font-size:12px;font-weight:600;">
+            <input type="checkbox" id="chkAutoRefreshAnalytics" checked />
+            <span>Live Auto-Refresh (5s)</span>
+          </label>
+          <button type="button" class="btn btn-primary btn-sm" id="btnRefreshAnalytics">
+            <span data-fn-icon="refresh">🔄</span><span>Update Plots</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="analytics-toolbar">
+        <label style="font-size:11.5px;font-weight:700;color:var(--text-muted);">Time Window</label>
+        <select id="selAnalyticsWindow" class="select select-sm">
+          <option value="1h">Last 1 Hour</option>
+          <option value="6h">Last 6 Hours</option>
+          <option value="24h" selected>Last 24 Hours</option>
+          <option value="7d">Last 7 Days</option>
+          <option value="30d">Last 30 Days</option>
+          <option value="all">All Time</option>
+        </select>
+
+        <label style="font-size:11.5px;font-weight:700;color:var(--text-muted);">Plot Theme</label>
+        <select id="selAnalyticsTheme" class="select select-sm">
+          <option value="ggplot2" selected>ggplot2 (R Classic)</option>
+          <option value="dark">Dark</option>
+          <option value="quartz">Quartz</option>
+          <option value="vox">Vox</option>
+          <option value="fivethirtyeight">FiveThirtyEight</option>
+          <option value="latimes">LA Times</option>
+          <option value="urbaninstitute">Urban Institute</option>
+          <option value="carbonwhite">Carbon White</option>
+          <option value="carbong90">Carbon Gray 90</option>
+          <option value="excel">Excel</option>
+        </select>
+
+        <label style="font-size:11.5px;font-weight:700;color:var(--text-muted);">Track User</label>
+        <select id="selAnalyticsSubject" class="select select-sm">
+          <option value="">All Users</option>
+        </select>
+
+        <select id="selAnalyticsIp" class="select select-sm hidden" title="Filter Administrator IP Address">
+          <option value="">All Admin IPs</option>
+        </select>
+      </div>
+
+      <div style="font-size:11.5px;color:var(--text-muted);" id="analyticsSummaryLine">Waiting for analytics query…</div>
+
+      <div class="analytics-grid">
+        <div class="chart-card">
+          <div class="chart-card-head">
+            <span class="chart-card-title">Activity Over Time</span>
+            <div class="chart-card-controls">
+              <select id="selTimelineMark" class="select select-sm">
+                <option value="bar" selected>Bar Plot</option>
+                <option value="line">Line Plot</option>
+                <option value="area">Area Plot</option>
+              </select>
+              <select id="selTimelineGroup" class="select select-sm">
+                <option value="typeName" selected>By Event Type</option>
+                <option value="category">By System Area</option>
+              </select>
+            </div>
+          </div>
+          <div class="chart-host" id="chartTimeline"></div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-card-head">
+            <span class="chart-card-title">Event Breakdown</span>
+            <div class="chart-card-controls">
+              <select id="selDistMark" class="select select-sm">
+                <option value="donut" selected>Donut Plot</option>
+                <option value="bar">Bar Plot</option>
+                <option value="pie">Pie Plot</option>
+              </select>
+              <select id="selDistDim" class="select select-sm">
+                <option value="typeName" selected>Event Type</option>
+                <option value="category">System Area</option>
+                <option value="severity">Severity</option>
+              </select>
+            </div>
+          </div>
+          <div class="chart-host" id="chartDistribution"></div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-card-head">
+            <span class="chart-card-title">User, Delegate &amp; Admin IP Activity</span>
+            <div class="chart-card-controls">
+              <select id="selActorMark" class="select select-sm">
+                <option value="bar" selected>Bar Plot</option>
+                <option value="heatmap">Heatmap (User × IP)</option>
+                <option value="donut">Donut Plot (Top IPs)</option>
+              </select>
+            </div>
+          </div>
+          <div class="chart-host" id="chartActorIp"></div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-card-head">
+            <span class="chart-card-title">Element State Transitions</span>
+            <div class="chart-card-controls">
+              <select id="selElementFilter" class="select select-sm">
+                <option value="">All Monitored Elements</option>
+              </select>
+              <select id="selElementMark" class="select select-sm">
+                <option value="step" selected>Step Plot</option>
+                <option value="line">Line Plot</option>
+                <option value="point">Point Plot</option>
+                <option value="bar">Transition Count Bar</option>
+              </select>
+            </div>
+          </div>
+          <div class="chart-host" id="chartElements"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toastBanner" class="toast-banner hidden"></div>
+
+  <script>
+    (function () {
+      const CATEGORY_ORDER = ["AUTH", "SECURITY", "DELEGATE", "SCRIPT", "AI", "SERVICE", "RUNTIME"];
+      const CATEGORY_LABELS = {
+        AUTH: "Authentication & Access",
+        SECURITY: "Security & Certificates",
+        DELEGATE: "Delegate & Visualizations",
+        SCRIPT: "Scripts & Nodes",
+        AI: "AI Assistant & AU",
+        SERVICE: "Core Services & Companion Apps",
+        RUNTIME: "Hardware & Runtime Telemetry"
+      };
+
+      const elHeaderDot = document.getElementById("telemetryHeaderDot");
+      const elHeaderLabel = document.getElementById("telemetryHeaderLabel");
+      const elKpiTelemetry = document.getElementById("kpiTelemetryState");
+      const elKpiIp = document.getElementById("kpiIpState");
+      const elKpiEnabled = document.getElementById("kpiEnabledTypes");
+      const elKpiTotal = document.getElementById("kpiTotalRecords");
+      const elKpiIps = document.getElementById("kpiUniqueIps");
+
+      const tabBtnParameters = document.getElementById("tabBtnParameters");
+      const tabBtnDelegates = document.getElementById("tabBtnDelegates");
+      const tabBtnElements = document.getElementById("tabBtnElements");
+      const tabBtnRecords = document.getElementById("tabBtnRecords");
+      const tabBtnAnalytics = document.getElementById("tabBtnAnalytics");
+      const panelParameters = document.getElementById("panelParameters");
+      const panelDelegates = document.getElementById("panelDelegates");
+      const panelElements = document.getElementById("panelElements");
+      const panelRecords = document.getElementById("panelRecords");
+      const panelAnalytics = document.getElementById("panelAnalytics");
+
+      const selAnalyticsWindow = document.getElementById("selAnalyticsWindow");
+      const selAnalyticsTheme = document.getElementById("selAnalyticsTheme");
+      const selAnalyticsSubject = document.getElementById("selAnalyticsSubject");
+      const selAnalyticsIp = document.getElementById("selAnalyticsIp");
+      const chkAutoRefreshAnalytics = document.getElementById("chkAutoRefreshAnalytics");
+      const btnRefreshAnalytics = document.getElementById("btnRefreshAnalytics");
+      const analyticsSummaryLine = document.getElementById("analyticsSummaryLine");
+      const selTimelineMark = document.getElementById("selTimelineMark");
+      const selTimelineGroup = document.getElementById("selTimelineGroup");
+      const selDistMark = document.getElementById("selDistMark");
+      const selDistDim = document.getElementById("selDistDim");
+      const selActorMark = document.getElementById("selActorMark");
+      const selElementFilter = document.getElementById("selElementFilter");
+      const selElementMark = document.getElementById("selElementMark");
+
+      const chkTrackAllDelegates = document.getElementById("chkTrackAllDelegates");
+      const delegateTargetsGrid = document.getElementById("delegateTargetsGrid");
+      const delegatesUnsavedHint = document.getElementById("delegatesUnsavedHint");
+      const btnEnableAllDelegates = document.getElementById("btnEnableAllDelegates");
+      const btnDisableAllDelegates = document.getElementById("btnDisableAllDelegates");
+      const btnSaveDelegates = document.getElementById("btnSaveDelegates");
+
+      const inpFilterElements = document.getElementById("inpFilterElements");
+      const selElementKindFilter = document.getElementById("selElementKindFilter");
+      const elementTargetsGrid = document.getElementById("elementTargetsGrid");
+      const elementsUnsavedHint = document.getElementById("elementsUnsavedHint");
+      const btnSelectSwitches = document.getElementById("btnSelectSwitches");
+      const btnSelectTriggers = document.getElementById("btnSelectTriggers");
+      const btnDisableAllElements = document.getElementById("btnDisableAllElements");
+      const btnSaveElements = document.getElementById("btnSaveElements");
+
+      const chkMasterTelemetry = document.getElementById("chkMasterTelemetry");
+      const chkTrackIpAddress = document.getElementById("chkTrackIpAddress");
+      const inpMaxRecords = document.getElementById("inpMaxRecords");
+      const inpFilterTypes = document.getElementById("inpFilterTypes");
+      const eventTypesGrid = document.getElementById("eventTypesGrid");
+      const unsavedHint = document.getElementById("unsavedHint");
+
+      const btnSaveParameters = document.getElementById("btnSaveParameters");
+      const btnEnableAllTypes = document.getElementById("btnEnableAllTypes");
+      const btnDisableAllTypes = document.getElementById("btnDisableAllTypes");
+      const btnRefreshAll = document.getElementById("btnRefreshAll");
+
+      const inpSearchRecords = document.getElementById("inpSearchRecords");
+      const selFilterCategory = document.getElementById("selFilterCategory");
+      const selFilterType = document.getElementById("selFilterType");
+      const selFilterLimit = document.getElementById("selFilterLimit");
+      const chkAutoRefreshRecords = document.getElementById("chkAutoRefreshRecords");
+      const btnQueryRecords = document.getElementById("btnQueryRecords");
+      const btnExportCsv = document.getElementById("btnExportCsv");
+      const btnClearRecords = document.getElementById("btnClearRecords");
+      const recordsTableBody = document.getElementById("recordsTableBody");
+      const recordsCountFooter = document.getElementById("recordsCountFooter");
+      const toastBanner = document.getElementById("toastBanner");
+
+      let allTypes = [];
+      let draftEnabledMap = {};
+      let dirty = false;
+      let targetDelegates = [];
+      let targetElements = [];
+      let trackAllDelegates = true;
+      let dirtyDelegates = false;
+      let dirtyElements = false;
+      let autoRefreshTimer = null;
+      let latestAnalyticsData = null;
+      let analyticsCatalog = { adminUsername: "admin", users: [], targets: [], elements: [] };
+
+      function esc(s) {
+        return String(s ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      let toastTimeout = null;
+      function showToast(msg, isError = false) {
+        if (!toastBanner) return;
+        toastBanner.textContent = msg;
+        toastBanner.style.borderColor = isError ? "#e5484d" : "var(--primary)";
+        toastBanner.classList.remove("hidden");
+        if (toastTimeout) clearTimeout(toastTimeout);
+        toastTimeout = setTimeout(() => toastBanner.classList.add("hidden"), 3200);
+      }
+
+      function markDirty(state) {
+        dirty = state;
+        if (unsavedHint) unsavedHint.classList.toggle("hidden", !dirty);
+      }
+
+      function switchTab(tab) {
+        tabBtnParameters.classList.toggle("active", tab === "params");
+        tabBtnDelegates.classList.toggle("active", tab === "delegates");
+        tabBtnElements.classList.toggle("active", tab === "elements");
+        tabBtnRecords.classList.toggle("active", tab === "records");
+        tabBtnAnalytics.classList.toggle("active", tab === "analytics");
+
+        panelParameters.classList.toggle("hidden", tab !== "params");
+        panelDelegates.classList.toggle("hidden", tab !== "delegates");
+        panelElements.classList.toggle("hidden", tab !== "elements");
+        panelRecords.classList.toggle("hidden", tab !== "records");
+        panelAnalytics.classList.toggle("hidden", tab !== "analytics");
+
+        if (tab === "records") {
+          loadRecords();
+        } else if (tab === "delegates" || tab === "elements") {
+          loadTargets();
+        } else if (tab === "analytics") {
+          loadTargets().then(loadAnalytics);
+        }
+      }
+
+      tabBtnParameters.addEventListener("click", () => switchTab("params"));
+      tabBtnDelegates.addEventListener("click", () => switchTab("delegates"));
+      tabBtnElements.addEventListener("click", () => switchTab("elements"));
+      tabBtnRecords.addEventListener("click", () => switchTab("records"));
+      tabBtnAnalytics.addEventListener("click", () => switchTab("analytics"));
+
+      function renderEventTypesGrid() {
+        const needle = (inpFilterTypes.value || "").trim().toLowerCase();
+        const groups = new Map();
+        CATEGORY_ORDER.forEach((c) => groups.set(c, []));
+
+        allTypes.forEach((t) => {
+          const match = !needle
+            || t.name.toLowerCase().includes(needle)
+            || t.description.toLowerCase().includes(needle)
+            || t.category.toLowerCase().includes(needle);
+          if (!match) return;
+          if (!groups.has(t.category)) groups.set(t.category, []);
+          groups.get(t.category).push(t);
+        });
+
+        const htmlParts = [];
+        groups.forEach((items, cat) => {
+          if (items.length === 0) return;
+          const catTitle = CATEGORY_LABELS[cat] || cat;
+          const rowsHtml = items.map((t) => {
+            const checked = draftEnabledMap[t.id] !== undefined ? draftEnabledMap[t.id] : t.enabled;
+            return `
+              <label class="event-item">
+                <span class="event-item-left">
+                  <input type="checkbox" data-type-id="${t.id}" ${checked ? "checked" : ""} />
+                  <span>
+                    <div class="event-name">${esc(t.name)}</div>
+                    <div class="event-desc">${esc(t.description)}</div>
+                  </span>
+                </span>
+                <span class="sev-badge sev-${esc(t.severity)}">${esc(t.severity)}</span>
+              </label>
+            `;
+          }).join("");
+
+          htmlParts.push(`
+            <div class="category-box" data-category="${esc(cat)}">
+              <div class="category-box-head">
+                <span class="category-title">${esc(catTitle)} (${items.length})</span>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn btn-secondary btn-xs" data-cat-toggle="1" data-cat="${esc(cat)}">All</button>
+                  <button type="button" class="btn btn-secondary btn-xs" data-cat-toggle="0" data-cat="${esc(cat)}">None</button>
+                </div>
+              </div>
+              <div class="event-list">${rowsHtml}</div>
+            </div>
+          `);
+        });
+
+        eventTypesGrid.innerHTML = htmlParts.length
+          ? htmlParts.join("")
+          : `<div style="color:var(--text-muted);font-size:12.5px;">No event types match "${esc(needle)}".</div>`;
+
+        eventTypesGrid.querySelectorAll('input[type="checkbox"][data-type-id]').forEach((cb) => {
+          cb.addEventListener("change", () => {
+            const id = Number(cb.getAttribute("data-type-id"));
+            draftEnabledMap[id] = cb.checked;
+            markDirty(true);
+          });
+        });
+
+        eventTypesGrid.querySelectorAll("button[data-cat-toggle]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const cat = btn.getAttribute("data-cat");
+            const val = btn.getAttribute("data-cat-toggle") === "1";
+            allTypes.forEach((t) => {
+              if (t.category === cat) draftEnabledMap[t.id] = val;
+            });
+            markDirty(true);
+            renderEventTypesGrid();
+          });
+        });
+      }
+
+      function populateTypeFilterSelect() {
+        const current = selFilterType.value;
+        const opts = ['<option value="">All Event Types</option>'];
+        allTypes.forEach((t) => {
+          opts.push(`<option value="${t.id}">${esc(t.name)}</option>`);
+        });
+        selFilterType.innerHTML = opts.join("");
+        if (current) selFilterType.value = current;
+      }
+
+      async function loadStatus() {
+        try {
+          const res = await fetch("/api/monitor/status", { cache: "no-store" });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || "Status error");
+
+          const active = Boolean(data.telemetryEnabled);
+          elHeaderDot.style.background = active ? "#2ea043" : "#d29922";
+          elHeaderLabel.textContent = active ? "Telemetry: Active" : "Telemetry: Paused";
+
+          elKpiTelemetry.textContent = active ? "Active" : "Paused";
+          elKpiIp.textContent = data.trackIpAddress ? "Enabled" : "Disabled";
+          elKpiEnabled.textContent = `${data.enabledTypesCount} / ${data.totalTypesCount}`;
+          elKpiTotal.textContent = String(data.totalRecords ?? 0);
+          elKpiIps.textContent = String(data.uniqueIpCount ?? 0);
+        } catch (err) {
+          elHeaderDot.style.background = "#e5484d";
+          elHeaderLabel.textContent = "Telemetry: Error";
+        }
+      }
+
+      async function loadConfig() {
+        try {
+          const res = await fetch("/api/monitor/config", { cache: "no-store" });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || "Failed to load telemetry config");
+
+          const settings = data.settings || {};
+          chkMasterTelemetry.checked = settings.telemetry_enabled !== "0";
+          chkTrackIpAddress.checked = settings.track_ip_address !== "0";
+          inpMaxRecords.value = settings.max_records || "50000";
+
+          allTypes = Array.isArray(data.types) ? data.types : [];
+          draftEnabledMap = {};
+          allTypes.forEach((t) => {
+            draftEnabledMap[t.id] = Boolean(t.enabled);
+          });
+          markDirty(false);
+          renderEventTypesGrid();
+          populateTypeFilterSelect();
+        } catch (err) {
+          showToast(err.message || "Failed to load telemetry config", true);
+        }
+      }
+
+      async function saveParameters() {
+        btnSaveParameters.disabled = true;
+        try {
+          const payload = {
+            telemetryEnabled: chkMasterTelemetry.checked,
+            trackIpAddress: chkTrackIpAddress.checked,
+            maxRecords: Math.max(100, parseInt(inpMaxRecords.value || "50000", 10) || 50000),
+            enabledTypes: draftEnabledMap
+          };
+          const res = await fetch("/api/monitor/settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || "Failed to save telemetry parameters");
+
+          allTypes = Array.isArray(data.types) ? data.types : allTypes;
+          draftEnabledMap = {};
+          allTypes.forEach((t) => {
+            draftEnabledMap[t.id] = Boolean(t.enabled);
+          });
+          markDirty(false);
+          renderEventTypesGrid();
+          await loadStatus();
+          showToast("Telemetry parameters saved to SHARED/monitor.sql");
+        } catch (err) {
+          showToast(err.message || "Error saving telemetry parameters", true);
+        } finally {
+          btnSaveParameters.disabled = false;
+        }
+      }
+
+      function buildRecordQueryParams() {
+        const params = new URLSearchParams();
+        if (inpSearchRecords.value.trim()) params.set("search", inpSearchRecords.value.trim());
+        if (selFilterCategory.value) params.set("category", selFilterCategory.value);
+        if (selFilterType.value) params.set("typeId", selFilterType.value);
+        params.set("limit", selFilterLimit.value || "100");
+        return params;
+      }
+
+      function formatRecordTime(iso) {
+        if (!iso) return "";
+        try {
+          const d = new Date(iso);
+          if (isNaN(d.getTime())) return iso;
+          return d.toLocaleString();
+        } catch (_) {
+          return iso;
+        }
+      }
+
+      async function loadRecords() {
+        try {
+          const params = buildRecordQueryParams();
+          const res = await fetch("/api/monitor/records?" + params.toString(), { cache: "no-store" });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || "Failed to query records");
+
+          const rows = Array.isArray(data.records) ? data.records : [];
+          if (rows.length === 0) {
+            recordsTableBody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:20px;">No telemetry records match the current filter.</td></tr>`;
+          } else {
+            recordsTableBody.innerHTML = rows.map((r) => `
+              <tr>
+                <td class="mono-cell" title="${esc(r.time)}">${esc(formatRecordTime(r.time))}</td>
+                <td><strong>${esc(r.typeName)}</strong></td>
+                <td class="mono-cell">${esc(r.category)}</td>
+                <td><span class="sev-badge sev-${esc(r.severity)}">${esc(r.severity)}</span></td>
+                <td class="mono-cell">${esc(r.subject || "—")}</td>
+                <td>${r.ipAddress ? `<span class="ip-pill">${esc(r.ipAddress)}</span>` : `<span style="color:var(--text-muted);">—</span>`}</td>
+                <td class="mono-cell">${esc(r.source || "—")}</td>
+                <td class="mono-cell">${esc(r.value || "")}</td>
+              </tr>
+            `).join("");
+          }
+          recordsCountFooter.textContent = `Showing ${rows.length} of ${data.total ?? rows.length} total matching record(s)`;
+        } catch (err) {
+          recordsTableBody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:#e5484d;padding:20px;">${esc(err.message)}</td></tr>`;
+        }
+      }
+
+      chkMasterTelemetry.addEventListener("change", () => markDirty(true));
+      chkTrackIpAddress.addEventListener("change", () => markDirty(true));
+      inpMaxRecords.addEventListener("input", () => markDirty(true));
+      inpFilterTypes.addEventListener("input", renderEventTypesGrid);
+
+      btnEnableAllTypes.addEventListener("click", () => {
+        allTypes.forEach((t) => { draftEnabledMap[t.id] = true; });
+        markDirty(true);
+        renderEventTypesGrid();
+      });
+
+      btnDisableAllTypes.addEventListener("click", () => {
+        allTypes.forEach((t) => { draftEnabledMap[t.id] = false; });
+        markDirty(true);
+        renderEventTypesGrid();
+      });
+
+      btnSaveParameters.addEventListener("click", saveParameters);
+
+      btnRefreshAll.addEventListener("click", () => {
+        loadStatus();
+        if (!panelRecords.classList.contains("hidden")) {
+          loadRecords();
+        } else if (!panelAnalytics.classList.contains("hidden")) {
+          loadAnalytics();
+        } else if (!panelDelegates.classList.contains("hidden") || !panelElements.classList.contains("hidden")) {
+          loadTargets();
+        } else {
+          loadConfig();
+        }
+      });
+
+      function renderDelegateTargets() {
+        chkTrackAllDelegates.checked = trackAllDelegates;
+        delegatesUnsavedHint.classList.toggle("hidden", !dirtyDelegates);
+
+        if (targetDelegates.length === 0) {
+          delegateTargetsGrid.innerHTML = `<div style="color:var(--text-muted);font-size:12.5px;">No <code>[DELEGATE]</code> nodes in <code>working.fn</code> or 2D Visual widgets found.</div>`;
+          return;
+        }
+
+        const scriptDelegates = targetDelegates.filter((d) => d.kind === "DELEGATE");
+        const visualDelegates = targetDelegates.filter((d) => d.kind === "VISUAL_2D");
+        const userDashboards = targetDelegates.filter((d) => d.kind === "USER_DASHBOARD");
+
+        const renderGroup = (title, items) => {
+          if (items.length === 0) return "";
+          const rows = items.map((d) => {
+            const metaLine = d.kind === "DELEGATE"
+              ? `Node #${esc(d.nodeIndex)} · topic: <code>${esc(d.topic)}</code>`
+              : d.kind === "USER_DASHBOARD"
+              ? `URL: <code>${esc(d.topic)}</code>`
+              : `Widget ID: <code>${esc(d.widgetId || d.topic)}</code>`;
+            const userLabel = d.username
+              ? esc(d.username)
+              : (d.kind === "USER_DASHBOARD" ? "(anonymous)" : "(none)");
+            return `
+            <label class="event-item">
+              <span class="event-item-left">
+                <input type="checkbox" data-target-key="${esc(d.targetKey)}" ${d.enabled ? "checked" : ""} />
+                <span>
+                  <div class="event-name">${esc(d.displayName)}</div>
+                  <div class="event-desc">
+                    ${metaLine}
+                    · authorized user(s): <strong>${userLabel}</strong>
+                  </div>
+                </span>
+              </span>
+              <span class="sev-badge sev-INFO">${esc(d.kind)}</span>
+            </label>
+          `;
+          }).join("");
+          return `
+            <div class="category-box">
+              <div class="category-box-head">
+                <span class="category-title">${esc(title)} (${items.length})</span>
+              </div>
+              <div class="event-list">${rows}</div>
+            </div>
+          `;
+        };
+
+        delegateTargetsGrid.innerHTML =
+          renderGroup("[DELEGATE] Script Nodes", scriptDelegates) +
+          renderGroup("Android / 2D Visual Widgets", visualDelegates) +
+          renderGroup("User Dashboards (/u/<slug>)", userDashboards);
+
+        delegateTargetsGrid.querySelectorAll('input[type="checkbox"][data-target-key]').forEach((cb) => {
+          cb.addEventListener("change", () => {
+            const key = cb.getAttribute("data-target-key");
+            const item = targetDelegates.find((d) => d.targetKey === key);
+            if (item) {
+              item.enabled = cb.checked;
+              dirtyDelegates = true;
+              delegatesUnsavedHint.classList.toggle("hidden", false);
+            }
+          });
+        });
+      }
+
+      function renderElementTargets() {
+        elementsUnsavedHint.classList.toggle("hidden", !dirtyElements);
+        const needle = (inpFilterElements.value || "").trim().toLowerCase();
+        const kindFilter = selElementKindFilter.value;
+
+        const filtered = targetElements.filter((el) => {
+          if (kindFilter && el.elementKind !== kindFilter) return false;
+          if (!needle) return true;
+          return el.elementName.toLowerCase().includes(needle)
+            || (el.nodeName || "").toLowerCase().includes(needle)
+            || String(el.nodeIndex).includes(needle)
+            || el.elementKind.toLowerCase().includes(needle);
+        });
+
+        if (filtered.length === 0) {
+          elementTargetsGrid.innerHTML = `<div style="color:var(--text-muted);font-size:12.5px;">No matching elements found in <code>working.fn</code>.</div>`;
+          return;
+        }
+
+        const byNode = new Map();
+        filtered.forEach((el) => {
+          if (!byNode.has(el.nodeIndex)) {
+            byNode.set(el.nodeIndex, { nodeIndex: el.nodeIndex, nodeName: el.nodeName, nodeType: el.nodeType, nodeTopic: el.nodeTopic, items: [] });
+          }
+          byNode.get(el.nodeIndex).items.push(el);
+        });
+
+        const html = [];
+        byNode.forEach((grp) => {
+          const rows = grp.items.map((el) => `
+            <label class="event-item">
+              <span class="event-item-left">
+                <input type="checkbox" data-element-key="${esc(el.elementKey)}" ${el.enabled ? "checked" : ""} />
+                <span>
+                  <div class="event-name">${esc(el.elementName)}</div>
+                  <div class="event-desc">hwIndex: <code>${esc(el.hwIndex)}</code> · key: <code>${esc(el.elementKey)}</code></div>
+                </span>
+              </span>
+              <span class="sev-badge sev-${el.elementKind === "switch" || el.elementKind === "trigger" ? "WARNING" : "INFO"}">${esc(el.elementKind)}</span>
+            </label>
+          `).join("");
+          html.push(`
+            <div class="category-box">
+              <div class="category-box-head">
+                <span class="category-title">Node #${esc(grp.nodeIndex)} · ${esc(grp.nodeName || grp.nodeTopic)} [${esc(grp.nodeType)}]</span>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn btn-secondary btn-xs" data-node-el-toggle="1" data-node-idx="${esc(grp.nodeIndex)}">All</button>
+                  <button type="button" class="btn btn-secondary btn-xs" data-node-el-toggle="0" data-node-idx="${esc(grp.nodeIndex)}">None</button>
+                </div>
+              </div>
+              <div class="event-list">${rows}</div>
+            </div>
+          `);
+        });
+
+        elementTargetsGrid.innerHTML = html.join("");
+
+        elementTargetsGrid.querySelectorAll('input[type="checkbox"][data-element-key]').forEach((cb) => {
+          cb.addEventListener("change", () => {
+            const key = cb.getAttribute("data-element-key");
+            const item = targetElements.find((el) => el.elementKey === key);
+            if (item) {
+              item.enabled = cb.checked;
+              dirtyElements = true;
+              elementsUnsavedHint.classList.toggle("hidden", false);
+            }
+          });
+        });
+
+        elementTargetsGrid.querySelectorAll("button[data-node-el-toggle]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const nIdx = Number(btn.getAttribute("data-node-idx"));
+            const val = btn.getAttribute("data-node-el-toggle") === "1";
+            targetElements.forEach((el) => {
+              if (el.nodeIndex === nIdx) el.enabled = val;
+            });
+            dirtyElements = true;
+            renderElementTargets();
+          });
+        });
+      }
+
+      async function loadTargets() {
+        try {
+          const res = await fetch("/api/monitor/targets", { cache: "no-store" });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || "Failed to load targets");
+          trackAllDelegates = data.trackAllDelegates !== false;
+          targetDelegates = Array.isArray(data.delegates) ? data.delegates : [];
+          targetElements = Array.isArray(data.elements) ? data.elements : [];
+          if (data.analyticsCatalog) {
+            analyticsCatalog = data.analyticsCatalog;
+          }
+          dirtyDelegates = false;
+          dirtyElements = false;
+          renderDelegateTargets();
+          renderElementTargets();
+        } catch (err) {
+          showToast(err.message || "Failed to load monitored targets", true);
+        }
+      }
+
+      async function saveTargets(kindLabel) {
+        try {
+          const res = await fetch("/api/monitor/targets", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              trackAllDelegates,
+              delegates: targetDelegates,
+              elements: targetElements
+            })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || "Failed to save targets");
+          trackAllDelegates = data.trackAllDelegates !== false;
+          targetDelegates = Array.isArray(data.delegates) ? data.delegates : targetDelegates;
+          targetElements = Array.isArray(data.elements) ? data.elements : targetElements;
+          dirtyDelegates = false;
+          dirtyElements = false;
+          renderDelegateTargets();
+          renderElementTargets();
+          showToast(`${kindLabel} saved to SHARED/monitor.sql`);
+        } catch (err) {
+          showToast(err.message || "Failed to save monitored targets", true);
+        }
+      }
+
+      chkTrackAllDelegates.addEventListener("change", () => {
+        trackAllDelegates = chkTrackAllDelegates.checked;
+        dirtyDelegates = true;
+        delegatesUnsavedHint.classList.toggle("hidden", false);
+      });
+      btnEnableAllDelegates.addEventListener("click", () => {
+        targetDelegates.forEach((d) => { d.enabled = true; });
+        dirtyDelegates = true;
+        renderDelegateTargets();
+      });
+      btnDisableAllDelegates.addEventListener("click", () => {
+        targetDelegates.forEach((d) => { d.enabled = false; });
+        dirtyDelegates = true;
+        renderDelegateTargets();
+      });
+      btnSaveDelegates.addEventListener("click", () => saveTargets("Delegate & visual tracking"));
+
+      inpFilterElements.addEventListener("input", renderElementTargets);
+      selElementKindFilter.addEventListener("change", renderElementTargets);
+      btnSelectSwitches.addEventListener("click", () => {
+        targetElements.forEach((el) => { if (el.elementKind === "switch") el.enabled = true; });
+        dirtyElements = true;
+        renderElementTargets();
+      });
+      btnSelectTriggers.addEventListener("click", () => {
+        targetElements.forEach((el) => { if (el.elementKind === "trigger") el.enabled = true; });
+        dirtyElements = true;
+        renderElementTargets();
+      });
+      btnDisableAllElements.addEventListener("click", () => {
+        targetElements.forEach((el) => { el.enabled = false; });
+        dirtyElements = true;
+        renderElementTargets();
+      });
+      btnSaveElements.addEventListener("click", () => saveTargets("Element change tracking"));
+
+      btnQueryRecords.addEventListener("click", loadRecords);
+      selFilterCategory.addEventListener("change", loadRecords);
+      selFilterType.addEventListener("change", loadRecords);
+      selFilterLimit.addEventListener("change", loadRecords);
+      inpSearchRecords.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") loadRecords();
+      });
+
+      btnExportCsv.addEventListener("click", () => {
+        const params = buildRecordQueryParams();
+        window.location.href = "/api/monitor/export?" + params.toString();
+      });
+
+      btnClearRecords.addEventListener("click", async () => {
+        if (!confirm("Delete all stored telemetry records in SHARED/monitor.sql? Event type configuration will be preserved.")) {
+          return;
+        }
+        try {
+          const res = await fetch("/api/monitor/records", { method: "DELETE" });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || "Failed to clear records");
+          showToast("Telemetry records cleared");
+          await loadStatus();
+          await loadRecords();
+        } catch (err) {
+          showToast(err.message || "Failed to clear records", true);
+        }
+      });
+
+      function resolveVegaThemeConfig() {
+        const key = selAnalyticsTheme.value || "ggplot2";
+        if (window.ForgeAnalyticsCharts && typeof window.ForgeAnalyticsCharts.resolveThemeConfig === "function") {
+          return window.ForgeAnalyticsCharts.resolveThemeConfig(key);
+        }
+        if (window.vegaThemes && window.vegaThemes[key]) {
+          return window.vegaThemes[key];
+        }
+        return undefined;
+      }
+
+      async function renderVegaChart(hostId, spec, emptyMsg) {
+        const host = document.getElementById(hostId);
+        if (!host) return;
+        const vals = spec && spec.data && Array.isArray(spec.data.values) ? spec.data.values : [];
+        if (vals.length === 0) {
+          host.innerHTML = `<div class="chart-empty">${esc(emptyMsg)}</div>`;
+          return;
+        }
+        if (typeof window.vegaEmbed !== "function") {
+          host.innerHTML = `<div class="chart-empty">Vega-Lite library failed to load.</div>`;
+          return;
+        }
+        const fullSpec = Object.assign({
+          $schema: "https://vega.github.io/schema/vega-lite/v5.json",
+          width: "container",
+          height: 270,
+          autosize: { type: "fit", contains: "padding" },
+          config: resolveVegaThemeConfig()
+        }, spec);
+        try {
+          await window.vegaEmbed(host, fullSpec, {
+            actions: { export: true, source: false, compiled: false, editor: false },
+            renderer: "svg"
+          });
+        } catch (err) {
+          host.innerHTML = `<div class="chart-empty">Chart error: ${esc(err.message)}</div>`;
+        }
+      }
+
+      function renderAllAnalyticsCharts() {
+        if (!latestAnalyticsData) return;
+        const d = latestAnalyticsData;
+
+        // 1. Timeline Plot
+        const tlMark = selTimelineMark.value;
+        const tlGroup = selTimelineGroup.value;
+        const tlTitle = tlGroup === "category" ? "Category" : "Event Type";
+        const tlAggMap = new Map();
+        (d.timeline || []).forEach((row) => {
+          const gVal = row[tlGroup] || "Other";
+          const k = row.time + "|" + gVal;
+          tlAggMap.set(k, (tlAggMap.get(k) || 0) + row.count);
+        });
+        const tlValues = Array.from(tlAggMap.entries()).map(([k, count]) => {
+          const sep = k.indexOf("|");
+          return { time: k.slice(0, sep), group: k.slice(sep + 1), count };
+        });
+
+        let tlSpec;
+        if (tlMark === "line") {
+          tlSpec = {
+            data: { values: tlValues },
+            mark: { type: "line", point: true, strokeWidth: 2.2 },
+            encoding: {
+              x: { field: "time", type: "temporal", title: "Time" },
+              y: { field: "count", type: "quantitative", title: "Events" },
+              color: { field: "group", type: "nominal", title: tlTitle },
+              tooltip: [
+                { field: "time", type: "temporal", title: "Bucket" },
+                { field: "group", type: "nominal", title: tlTitle },
+                { field: "count", type: "quantitative", title: "Events" }
+              ]
+            }
+          };
+        } else if (tlMark === "area") {
+          tlSpec = {
+            data: { values: tlValues },
+            mark: { type: "area", line: true, opacity: 0.7 },
+            encoding: {
+              x: { field: "time", type: "temporal", title: "Time" },
+              y: { field: "count", type: "quantitative", title: "Events", stack: true },
+              color: { field: "group", type: "nominal", title: tlTitle },
+              tooltip: [
+                { field: "time", type: "temporal", title: "Bucket" },
+                { field: "group", type: "nominal", title: tlTitle },
+                { field: "count", type: "quantitative", title: "Events" }
+              ]
+            }
+          };
+        } else {
+          tlSpec = {
+            data: { values: tlValues },
+            mark: { type: "bar" },
+            encoding: {
+              x: { field: "time", type: "ordinal", title: "Time Bucket", axis: { labelAngle: -30 } },
+              y: { field: "count", type: "quantitative", title: "Events" },
+              color: { field: "group", type: "nominal", title: tlTitle },
+              tooltip: [
+                { field: "time", type: "ordinal", title: "Bucket" },
+                { field: "group", type: "nominal", title: tlTitle },
+                { field: "count", type: "quantitative", title: "Events" }
+              ]
+            }
+          };
+        }
+        renderVegaChart("chartTimeline", tlSpec, "No events recorded in this time window yet.");
+
+        // 2. Distribution Plot (Donut / Bar / Pie)
+        const distMark = selDistMark.value;
+        const distDim = selDistDim.value;
+        let distSource = [];
+        let distLabel = "Category";
+        if (distDim === "typeName") {
+          distSource = (d.byEventType || []).slice(0, 15).map((r) => ({ label: r.typeName, count: r.count }));
+          distLabel = "Event Type";
+        } else if (distDim === "severity") {
+          distSource = (d.bySeverity || []).map((r) => ({ label: r.severity, count: r.count }));
+          distLabel = "Severity";
+        } else {
+          distSource = (d.byCategory || []).map((r) => ({ label: r.category, count: r.count }));
+          distLabel = "Category";
+        }
+
+        let distSpec;
+        if (distMark === "bar") {
+          distSpec = {
+            data: { values: distSource },
+            mark: { type: "bar" },
+            encoding: {
+              y: { field: "label", type: "nominal", sort: "-x", title: distLabel },
+              x: { field: "count", type: "quantitative", title: "Count" },
+              color: { field: "label", type: "nominal", legend: null },
+              tooltip: [
+                { field: "label", type: "nominal", title: distLabel },
+                { field: "count", type: "quantitative", title: "Events" }
+              ]
+            }
+          };
+        } else {
+          distSpec = {
+            data: { values: distSource },
+            mark: { type: "arc", innerRadius: distMark === "donut" ? 62 : 0 },
+            encoding: {
+              theta: { field: "count", type: "quantitative", stack: true },
+              color: { field: "label", type: "nominal", title: distLabel },
+              tooltip: [
+                { field: "label", type: "nominal", title: distLabel },
+                { field: "count", type: "quantitative", title: "Events" }
+              ]
+            }
+          };
+        }
+        renderVegaChart("chartDistribution", distSpec, "No event distribution data available for this window.");
+
+        // 3. Actor / Delegate / IP Activity Plot
+        const actorMark = selActorMark.value;
+        const actorRows = d.byActorIp || [];
+        let actorSpec;
+        if (actorMark === "heatmap") {
+          const hmMap = new Map();
+          actorRows.forEach((r) => {
+            const k = r.subject + "|" + r.ipAddress;
+            hmMap.set(k, (hmMap.get(k) || 0) + r.count);
+          });
+          const hmVals = Array.from(hmMap.entries()).slice(0, 80).map(([k, count]) => {
+            const sep = k.indexOf("|");
+            return { subject: k.slice(0, sep), ipAddress: k.slice(sep + 1), count };
+          });
+          actorSpec = {
+            data: { values: hmVals },
+            mark: "rect",
+            encoding: {
+              x: { field: "ipAddress", type: "nominal", title: "Client IP Address", axis: { labelAngle: -25 } },
+              y: { field: "subject", type: "nominal", title: "User / Subject" },
+              color: { field: "count", type: "quantitative", title: "Events" },
+              tooltip: [
+                { field: "subject", type: "nominal", title: "Subject" },
+                { field: "ipAddress", type: "nominal", title: "IP Address" },
+                { field: "count", type: "quantitative", title: "Events" }
+              ]
+            }
+          };
+        } else if (actorMark === "donut") {
+          const ipMap = new Map();
+          actorRows.forEach((r) => {
+            ipMap.set(r.ipAddress, (ipMap.get(r.ipAddress) || 0) + r.count);
+          });
+          const ipVals = Array.from(ipMap.entries())
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 12)
+            .map(([ipAddress, count]) => ({ ipAddress, count }));
+          actorSpec = {
+            data: { values: ipVals },
+            mark: { type: "arc", innerRadius: 60 },
+            encoding: {
+              theta: { field: "count", type: "quantitative", stack: true },
+              color: { field: "ipAddress", type: "nominal", title: "Client IP" },
+              tooltip: [
+                { field: "ipAddress", type: "nominal", title: "Client IP" },
+                { field: "count", type: "quantitative", title: "Events" }
+              ]
+            }
+          };
+        } else {
+          const barMap = new Map();
+          actorRows.forEach((r) => {
+            const actorLabel = `${r.subject} @ ${r.ipAddress}`;
+            barMap.set(actorLabel, (barMap.get(actorLabel) || 0) + r.count);
+          });
+          const barVals = Array.from(barMap.entries())
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 15)
+            .map(([actor, count]) => ({ actor, count }));
+          actorSpec = {
+            data: { values: barVals },
+            mark: { type: "bar" },
+            encoding: {
+              y: { field: "actor", type: "nominal", sort: "-x", title: "Subject @ IP" },
+              x: { field: "count", type: "quantitative", title: "Events" },
+              color: { field: "actor", type: "nominal", legend: null },
+              tooltip: [
+                { field: "actor", type: "nominal", title: "Subject @ IP" },
+                { field: "count", type: "quantitative", title: "Events" }
+              ]
+            }
+          };
+        }
+        renderVegaChart("chartActorIp", actorSpec, "No user, delegate, or IP activity recorded in this window.");
+
+        // 4. Element State Transitions Plot
+        const allTrans = d.elementTransitions || [];
+        const prevElemSel = selElementFilter.value;
+        const catalogElems = (analyticsCatalog && Array.isArray(analyticsCatalog.elements)) ? analyticsCatalog.elements : [];
+        const elemOptionsMap = new Map();
+        catalogElems.forEach((el) => {
+          if (el.value) elemOptionsMap.set(el.value, el.label || el.value);
+        });
+        allTrans.forEach((t) => {
+          if (t.element && !elemOptionsMap.has(t.element)) elemOptionsMap.set(t.element, t.element);
+        });
+        selElementFilter.innerHTML = ['<option value="">All Monitored Elements</option>']
+          .concat(Array.from(elemOptionsMap.entries()).map(([val, lbl]) => `<option value="${esc(val)}">${esc(lbl)}</option>`))
+          .join("");
+        if (prevElemSel && elemOptionsMap.has(prevElemSel)) {
+          selElementFilter.value = prevElemSel;
+        }
+        const chosenElem = selElementFilter.value;
+        const filteredTrans = chosenElem ? allTrans.filter((t) => t.element === chosenElem) : allTrans;
+        const elMark = selElementMark.value;
+
+        let elSpec;
+        if (elMark === "bar") {
+          const cntMap = new Map();
+          filteredTrans.forEach((t) => {
+            cntMap.set(t.element, (cntMap.get(t.element) || 0) + 1);
+          });
+          const barVals = Array.from(cntMap.entries()).map(([element, transitions]) => ({ element, transitions }));
+          elSpec = {
+            data: { values: barVals },
+            mark: { type: "bar" },
+            encoding: {
+              y: { field: "element", type: "nominal", sort: "-x", title: "Element" },
+              x: { field: "transitions", type: "quantitative", title: "State Changes" },
+              color: { field: "element", type: "nominal", legend: null },
+              tooltip: [
+                { field: "element", type: "nominal", title: "Element" },
+                { field: "transitions", type: "quantitative", title: "State Changes" }
+              ]
+            }
+          };
+        } else {
+          const numericTrans = filteredTrans.filter((t) => t.numericValue !== null && t.numericValue !== undefined);
+          if (numericTrans.length > 0 && (elMark === "step" || elMark === "line")) {
+            elSpec = {
+              data: { values: numericTrans },
+              mark: {
+                type: "line",
+                interpolate: elMark === "step" ? "step-after" : "linear",
+                point: true,
+                strokeWidth: 2.2
+              },
+              encoding: {
+                x: { field: "time", type: "temporal", title: "Time" },
+                y: { field: "numericValue", type: "quantitative", title: "Value" },
+                color: { field: "element", type: "nominal", title: "Element" },
+                tooltip: [
+                  { field: "time", type: "temporal", title: "Time" },
+                  { field: "element", type: "nominal", title: "Element" },
+                  { field: "oldValue", type: "nominal", title: "Previous" },
+                  { field: "newValue", type: "nominal", title: "New Value" }
+                ]
+              }
+            };
+          } else {
+            elSpec = {
+              data: { values: filteredTrans },
+              mark: { type: "point", filled: true, size: 75 },
+              encoding: {
+                x: { field: "time", type: "temporal", title: "Time" },
+                y: { field: "element", type: "nominal", title: "Element" },
+                color: { field: "newValue", type: "nominal", title: "New State" },
+                tooltip: [
+                  { field: "time", type: "temporal", title: "Time" },
+                  { field: "element", type: "nominal", title: "Element" },
+                  { field: "oldValue", type: "nominal", title: "Previous" },
+                  { field: "newValue", type: "nominal", title: "New State" }
+                ]
+              }
+            };
+          }
+        }
+        renderVegaChart("chartElements", elSpec, "No element state changes recorded yet. Enable switches/triggers in Element Change Tracking.");
+      }
+
+      function selectedAnalyticsUserIsAdmin() {
+        const opt = selAnalyticsSubject.options[selAnalyticsSubject.selectedIndex];
+        return Boolean(opt && opt.dataset.admin === "1");
+      }
+
+      async function loadAnalytics() {
+        try {
+          const isAdminSel = selectedAnalyticsUserIsAdmin();
+          selAnalyticsIp.classList.toggle("hidden", !isAdminSel);
+          if (!isAdminSel) {
+            selAnalyticsIp.value = "";
+          }
+
+          const params = new URLSearchParams();
+          params.set("window", selAnalyticsWindow.value || "24h");
+          params.set("bucket", "auto");
+          if (selAnalyticsSubject.value) params.set("subject", selAnalyticsSubject.value);
+          if (isAdminSel && selAnalyticsIp.value) params.set("ipAddress", selAnalyticsIp.value);
+
+          const res = await fetch("/api/monitor/analytics?" + params.toString(), { cache: "no-store" });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || "Failed to load analytics");
+
+          latestAnalyticsData = data;
+          const s = data.summary || {};
+          analyticsSummaryLine.textContent =
+            `${s.totalMatching ?? 0} matching events · ${s.activeTypes ?? 0} event types · ${s.uniqueSubjects ?? 0} unique users · ${s.uniqueIps ?? 0} unique IPs`;
+
+          const prevSubj = selAnalyticsSubject.value;
+          const catalogUsers = (analyticsCatalog && Array.isArray(analyticsCatalog.users)) ? analyticsCatalog.users : [];
+          const userOptHtml = ['<option value="">All Users</option>'];
+          const seenUserVals = new Set();
+          catalogUsers.forEach((u) => {
+            if (!u.value || seenUserVals.has(u.value)) return;
+            seenUserVals.add(u.value);
+            userOptHtml.push(`<option value="${esc(u.value)}" data-admin="${u.isAdmin ? "1" : "0"}">${esc(u.label)}</option>`);
+          });
+          const recSubjs = (data.filterOptions && Array.isArray(data.filterOptions.subjects)) ? data.filterOptions.subjects : [];
+          recSubjs.forEach((v) => {
+            if (v && !seenUserVals.has(v) && !v.startsWith("node:")) {
+              seenUserVals.add(v);
+              userOptHtml.push(`<option value="${esc(v)}" data-admin="0">${esc(v)}</option>`);
+            }
+          });
+          selAnalyticsSubject.innerHTML = userOptHtml.join("");
+          if (prevSubj && seenUserVals.has(prevSubj)) {
+            selAnalyticsSubject.value = prevSubj;
+          }
+          const nowAdminSel = selectedAnalyticsUserIsAdmin();
+          selAnalyticsIp.classList.toggle("hidden", !nowAdminSel);
+
+          const opts = data.filterOptions || {};
+          const prevIp = selAnalyticsIp.value;
+          selAnalyticsIp.innerHTML = ['<option value="">All Admin IPs</option>']
+            .concat((opts.ipAddresses || []).map((v) => `<option value="${esc(v)}">${esc(v)}</option>`))
+            .join("");
+          if (nowAdminSel && prevIp) selAnalyticsIp.value = prevIp;
+
+          renderAllAnalyticsCharts();
+        } catch (err) {
+          analyticsSummaryLine.textContent = err.message || "Failed to load analytics";
+        }
+      }
+
+      [selAnalyticsWindow, selAnalyticsSubject, selAnalyticsIp].forEach((el) => {
+        el.addEventListener("change", loadAnalytics);
+      });
+      [selAnalyticsTheme, selTimelineMark, selTimelineGroup, selDistMark, selDistDim, selActorMark, selElementFilter, selElementMark].forEach((el) => {
+        el.addEventListener("change", renderAllAnalyticsCharts);
+      });
+      btnRefreshAnalytics.addEventListener("click", loadAnalytics);
+
+      function setupAutoRefresh() {
+        if (autoRefreshTimer) clearInterval(autoRefreshTimer);
+        autoRefreshTimer = setInterval(() => {
+          loadStatus();
+          if (chkAutoRefreshRecords.checked && !panelRecords.classList.contains("hidden")) {
+            loadRecords();
+          }
+          if (chkAutoRefreshAnalytics.checked && !panelAnalytics.classList.contains("hidden")) {
+            loadAnalytics();
+          }
+        }, 5000);
+      }
+
+      loadStatus();
+      loadConfig();
+      setupAutoRefresh();
+    })();
+  </script>
+</body>
+</html>

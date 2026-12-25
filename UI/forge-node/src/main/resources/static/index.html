@@ -109,30 +109,6 @@
     .span-1 {
       grid-column: span 1;
     }
-    .viz-cards-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
-    }
-    @media (max-width: 780px) {
-      .viz-cards-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-    .viz-item-card {
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 12px 14px;
-      border-radius: var(--fn-radius-sm, 8px);
-      border: 1px solid var(--border);
-      background: var(--bg-app);
-      transition: border-color 0.15s ease, background-color 0.15s ease;
-    }
-    .viz-item-card:hover {
-      border-color: var(--primary);
-    }
     .viz-map-widget-stage-wrap {
       flex: 1 1 auto;
       display: flex;
@@ -558,59 +534,65 @@
       </div>
     </div>
     <div class="card-body" id="hubCardBody">
-      <div class="subcard span-3" id="visualizationSectionCard">
-        <div class="subcard-top">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span class="card-title"><span data-fn-icon="map">🕸️</span> Visualization</span>
-            <span style="font-size:12px;color:var(--text-muted);">Live interactive visualizations &amp; dashboard widgets</span>
+      <div class="subcard span-2" id="visualizationSectionCard" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div class="subcard-top">
+            <span class="card-title"><span>🖼️</span> 2D Visualization</span>
+            <span class="subcard-badge badge-valCondition" id="viz2dSummaryBadge">2D Studio</span>
           </div>
-          <span class="subcard-badge badge-valCondition">Visualization</span>
+          <p style="color:var(--text-muted);font-size:12px;line-height:1.5;margin:0;">
+            Manage 2D blueprints, 3D renders, or maps with live sensors &amp; switches, or open and pin the live Spark &amp; <code>.fn</code> Node Map on the Main Dashboard.
+          </p>
         </div>
-        <div class="viz-cards-grid" id="visualizationCardsGrid">
-          <div class="viz-item-card" id="vizCardNodeMap">
-            <a href="script-editor/node-map.html" style="text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:6px;">
-              <div class="subcard-top">
-                <span class="card-title"><span data-fn-icon="map">🕸️</span> Node Map</span>
-                <span class="subcard-badge badge-switch">FNN Studio</span>
-              </div>
-              <p style="color:var(--text-muted);font-size:12px;line-height:1.5;margin:0;">
-                Shortcut to the live Spark topology &amp; <code>.fn</code> node map from FNN Studio, or pin it directly on the Main Dashboard.
-              </p>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px dashed var(--border);">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <a href="visualization-2d.html" class="btn btn-secondary btn-sm" style="text-decoration:none;">
+              <span>✏️</span><span>Open 2D Studio</span>
             </a>
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px dashed var(--border);">
-              <a href="script-editor/node-map.html" class="btn btn-secondary btn-sm" style="text-decoration:none;">
-                <span data-fn-icon="map">🕸️</span><span>Open Node Map</span>
-              </a>
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <select id="selNodeMapWidgetSize" class="select select-sm" title="Node Map Dashboard Size" style="min-width:96px;">
-                  <option value="full">Full Size</option>
-                  <option value="half">Half Size</option>
-                </select>
-                <button type="button" class="btn btn-primary btn-sm" id="btnAddNodeMapWidget">
-                  <span data-fn-icon="plus">＋</span><span>Add Node Map Widget</span>
-                </button>
-              </div>
-            </div>
+            <a href="visualization-2d.html?new=1" class="btn btn-primary btn-sm" style="text-decoration:none;" id="btnCreate2dWidget">
+              <span data-fn-icon="plus">＋</span><span>Create 2D Widget</span>
+            </a>
+            <a href="numpads.html" class="btn btn-secondary btn-sm" style="text-decoration:none;" id="btnOpenNumpads" title="Configure Numerical Numpad protections">
+              <span>🔢</span><span>Numpads</span>
+            </a>
+            <a href="script-editor/node-map.html" class="btn btn-secondary btn-sm" style="text-decoration:none;">
+              <span data-fn-icon="map">🕸️</span><span>Open Node Map</span>
+            </a>
           </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <select id="selNodeMapWidgetSize" class="select select-sm" title="Node Map Dashboard Size" style="min-width:96px;">
+              <option value="full">Full Size</option>
+              <option value="half">Half Size</option>
+            </select>
+            <button type="button" class="btn btn-primary btn-sm" id="btnAddNodeMapWidget">
+              <span data-fn-icon="plus">＋</span><span>Add Node Map</span>
+            </button>
+          </div>
+        </div>
+      </div>
 
-          <div class="viz-item-card" id="vizCard2dStudio">
-            <a href="visualization-2d.html" style="text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:6px;">
-              <div class="subcard-top">
-                <span class="card-title"><span>🖼️</span> 2D Visualization</span>
-                <span class="subcard-badge badge-valCondition" id="viz2dSummaryBadge">2D Studio</span>
-              </div>
-              <p style="color:var(--text-muted);font-size:12px;line-height:1.5;margin:0;">
-                Manage multiple 2D blueprints, 3D renders, or maps with live sensors &amp; switches, and choose Full or Half size in 2D Studio.
-              </p>
+      <div class="subcard span-1" id="telemetryAnalyticsCard" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <a href="telemetry.html" style="text-decoration:none;color:inherit;cursor:pointer;display:flex;flex-direction:column;gap:8px;flex:1;">
+          <div class="subcard-top">
+            <span class="card-title"><span>📊</span> Telemetry and Analytics</span>
+            <span class="subcard-badge badge-switch" id="telemetryCardBadge">Monitor</span>
+          </div>
+          <p style="color:var(--text-muted);font-size:12px;line-height:1.5;margin:0;">
+            Configure event tracking checkboxes, client IP auditing, and inspect telemetry records stored in <code>SHARED/monitor.sql</code>.
+          </p>
+        </a>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px dashed var(--border);">
+          <div class="aau-status-pill" id="telemetryStatusPill">
+            <span class="aau-dot" id="telemetryStatusDot"></span>
+            <span id="telemetryStatusLabel">Checking telemetry…</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <a href="telemetry.html" class="btn btn-primary btn-sm" id="btnOpenTelemetry" style="text-decoration:none;">
+              <span data-fn-icon="settings">⚙️</span><span>Configure</span>
             </a>
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px dashed var(--border);">
-              <a href="visualization-2d.html" class="btn btn-secondary btn-sm" style="text-decoration:none;">
-                <span>✏️</span><span>Open 2D Studio</span>
-              </a>
-              <a href="visualization-2d.html?new=1" class="btn btn-primary btn-sm" style="text-decoration:none;" id="btnCreate2dWidget">
-                <span data-fn-icon="plus">＋</span><span>Create 2D Widget</span>
-              </a>
-            </div>
+            <a href="user-dashboards.html" class="btn btn-secondary btn-sm" id="btnOpenUserDashboards" style="text-decoration:none;" title="Open User Dashboard Studio">
+              <span>🎛️</span><span>User Dashboards</span>
+            </a>
           </div>
         </div>
       </div>
@@ -711,10 +693,16 @@
 
         <div style="display:flex;flex-direction:column;gap:8px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-top:8px;border-top:1px dashed var(--border);">
-            <label class="checkbox-label" style="font-size:12.5px;font-weight:600;">
-              <input type="checkbox" id="chkRemoteAau" checked />
-              <span>Remote AAU</span>
-            </label>
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+              <label class="checkbox-label" style="font-size:12.5px;font-weight:600;">
+                <input type="checkbox" id="chkRemoteAau" checked />
+                <span>Remote AAU</span>
+              </label>
+              <label class="checkbox-label" style="font-size:12.5px;font-weight:600;">
+                <input type="checkbox" id="chkAauLogs" />
+                <span>AAU Logs</span>
+              </label>
+            </div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
               <button type="button" class="btn btn-secondary btn-sm btn-icon-action" id="btnDashboardLoadAauConfig" data-tooltip="Load Local AAU Configuration" aria-label="Load Local AAU Configuration" disabled>
                 <span data-fn-icon="open_storage">🗄</span>
@@ -942,18 +930,7 @@
         </div>
       </div>
 
-      <!-- Row 3: Expose AU (always available) & AAU Logs (visible when Local AAU is running) -->
-      <div class="subcard span-2 hidden" id="aauLogsSegment" style="display:flex;flex-direction:column;gap:10px;">
-        <div class="subcard-top">
-          <div style="display:flex;align-items:center;gap:8px;">
-            <span class="card-title">📜 AAU Logs</span>
-            <code style="font-size:11px;color:var(--text-muted);">AAU/script/log.txt</code>
-          </div>
-          <span class="subcard-badge badge-timeLim">Real-Time</span>
-        </div>
-        <pre id="aauLogsOutput" style="margin:0;padding:10px 12px;border-radius:6px;border:1px solid var(--border);background:var(--bg-app);color:var(--text-main);font-family:var(--font-mono);font-size:11.5px;line-height:1.45;height:210px;overflow-y:auto;white-space:pre-wrap;word-break:break-word;">Waiting for log output from AAU/script/log.txt…</pre>
-      </div>
-
+      <!-- Row 3: Expose AU -->
       <div class="subcard span-1" id="exposeAuSegment" style="display:flex;flex-direction:column;justify-content:space-between;">
         <div style="display:flex;flex-direction:column;gap:8px;">
           <div class="subcard-top">
@@ -1324,6 +1301,29 @@
     </div>
   </div>
 
+  <!-- Real-Time AAU Logs Modal -->
+  <div class="modal-backdrop hidden" id="aauLogsModal">
+    <div class="modal" style="width:760px;max-width:95vw;">
+      <div class="modal-header">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h3 style="margin:0;">📜 AAU Logs</h3>
+          <code style="font-size:11px;color:var(--text-muted);">AAU/script/log.txt</code>
+          <span class="subcard-badge badge-timeLim" id="aauLogsStatusBadge">Real-Time</span>
+        </div>
+        <button type="button" class="btn-icon" id="btnCloseAauLogs" title="Close" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+        <pre id="aauLogsOutput" style="margin:0;padding:12px 14px;border-radius:6px;border:1px solid var(--border);background:var(--bg-app);color:var(--text-main);font-family:var(--font-mono);font-size:11.5px;line-height:1.45;height:420px;max-height:65vh;overflow-y:auto;white-space:pre-wrap;word-break:break-word;">Waiting for log output from AAU/script/log.txt…</pre>
+      </div>
+      <div class="modal-footer" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshAauLogs">
+          <span data-fn-icon="refresh">🔄</span><span>Refresh</span>
+        </button>
+        <button type="button" class="btn btn-secondary" id="btnCloseAauLogsFooter">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Spark Basic Setup Instructions Modal -->
   <div class="modal-backdrop hidden" id="basicInstructionsModal">
     <div class="modal" style="width:720px;max-width:95vw;">
@@ -1450,9 +1450,14 @@
     const localAauDot = document.getElementById("localAauDot");
     const localAauLabel = document.getElementById("localAauLabel");
 
-    // --- AAU Logs & Expose AU Controls ---
-    const aauLogsSegment = document.getElementById("aauLogsSegment");
+    // --- AAU Logs Modal & Expose AU Controls ---
+    const chkAauLogs = document.getElementById("chkAauLogs");
+    const aauLogsModal = document.getElementById("aauLogsModal");
     const aauLogsOutput = document.getElementById("aauLogsOutput");
+    const aauLogsStatusBadge = document.getElementById("aauLogsStatusBadge");
+    const btnCloseAauLogs = document.getElementById("btnCloseAauLogs");
+    const btnCloseAauLogsFooter = document.getElementById("btnCloseAauLogsFooter");
+    const btnRefreshAauLogs = document.getElementById("btnRefreshAauLogs");
     const exposeAuSegment = document.getElementById("exposeAuSegment");
     const chkExposeAu = document.getElementById("chkExposeAu");
     const exposeAuControlsWrap = document.getElementById("exposeAuControlsWrap");
@@ -1574,8 +1579,9 @@
       }
     }
 
-    async function fetchAauLogs() {
-      if (!isLocalRunning) return;
+    async function fetchAauLogs(force = false) {
+      const modalOpen = aauLogsModal && !aauLogsModal.classList.contains("hidden");
+      if (!force && !modalOpen) return;
       try {
         const res = await fetch("/api/aau/logs", { cache: "no-store" });
         if (res.ok) {
@@ -1595,6 +1601,36 @@
       } catch (_) {}
     }
 
+    function openAauLogsModal() {
+      if (!aauLogsModal) return;
+      aauLogsModal.classList.remove("hidden");
+      if (chkAauLogs) chkAauLogs.checked = true;
+      fetchAauLogs(true);
+    }
+
+    function closeAauLogsModal() {
+      if (aauLogsModal) aauLogsModal.classList.add("hidden");
+      if (chkAauLogs) chkAauLogs.checked = false;
+    }
+
+    if (chkAauLogs) {
+      chkAauLogs.addEventListener("change", () => {
+        if (chkAauLogs.checked) {
+          openAauLogsModal();
+        } else {
+          closeAauLogsModal();
+        }
+      });
+    }
+    if (btnCloseAauLogs) btnCloseAauLogs.addEventListener("click", closeAauLogsModal);
+    if (btnCloseAauLogsFooter) btnCloseAauLogsFooter.addEventListener("click", closeAauLogsModal);
+    if (btnRefreshAauLogs) btnRefreshAauLogs.addEventListener("click", () => fetchAauLogs(true));
+    if (aauLogsModal) {
+      aauLogsModal.addEventListener("click", (e) => {
+        if (e.target === aauLogsModal) closeAauLogsModal();
+      });
+    }
+
     function updateAauControls() {
       const isRemote = chkRemoteAau.checked;
 
@@ -1611,23 +1647,21 @@
       btnStartLocalAau.style.opacity = disableStart ? "0.5" : "1";
       btnStartLocalAau.style.cursor = disableStart ? "not-allowed" : "pointer";
 
+      if (aauLogsStatusBadge) {
+        aauLogsStatusBadge.textContent = isLocalRunning ? "Live · Running" : "Stopped";
+      }
+
       if (isLocalRunning) {
         localAauDot.classList.add("running");
         localAauLabel.textContent = "Local AAU: Running";
         localAauLabel.style.color = "var(--success)";
         btnStopLocalAau.classList.remove("hidden");
-
-        aauLogsSegment.classList.remove("hidden");
-        aauLogsSegment.style.display = "flex";
-        fetchAauLogs();
+        fetchAauLogs(false);
       } else {
         localAauDot.classList.remove("running");
         localAauLabel.textContent = "Local AAU: Stopped";
         localAauLabel.style.color = "var(--text-muted)";
         btnStopLocalAau.classList.add("hidden");
-
-        aauLogsSegment.classList.add("hidden");
-        aauLogsSegment.style.display = "none";
       }
     }
 
@@ -4035,7 +4069,7 @@
         btnAddNodeMapWidget.classList.toggle("btn-secondary", widgetActive);
         btnAddNodeMapWidget.innerHTML = widgetActive
           ? '<span data-fn-icon="close">✕</span><span>Remove Node Map</span>'
-          : '<span data-fn-icon="plus">＋</span><span>Add Node Map Widget</span>';
+          : '<span data-fn-icon="plus">＋</span><span>Add Node Map</span>';
       }
 
       function startWidgetMap() {
@@ -4338,6 +4372,28 @@
 
       window.addEventListener("pageshow", loadSaved2dWidgets);
       loadSaved2dWidgets();
+
+      async function refreshTelemetrySummary() {
+        const dot = document.getElementById("telemetryStatusDot");
+        const label = document.getElementById("telemetryStatusLabel");
+        const badge = document.getElementById("telemetryCardBadge");
+        if (!label) return;
+        try {
+          const res = await fetch("/api/monitor/status", { cache: "no-store" });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || "Unavailable");
+          const active = Boolean(data.telemetryEnabled);
+          if (dot) dot.style.background = active ? "#2ea043" : "#d29922";
+          label.textContent = `${active ? "Active" : "Paused"} · ${data.enabledTypesCount}/${data.totalTypesCount} events`;
+          if (badge) badge.textContent = `${data.totalRecords ?? 0} records`;
+        } catch (_) {
+          if (dot) dot.style.background = "#8b949e";
+          label.textContent = "Telemetry ready";
+        }
+      }
+
+      window.addEventListener("pageshow", refreshTelemetrySummary);
+      refreshTelemetrySummary();
     })();
   </script>
   </script>

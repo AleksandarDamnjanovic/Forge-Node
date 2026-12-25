@@ -53,19 +53,125 @@ public final class DelegateTheme {
     public static final float SUBCARD_RADIUS_DP = 14f;
     public static final float BTN_RADIUS_DP = 10f;
 
+    public static final String STYLE_LIGHT = "light";
+    public static final String STYLE_CYBER_DARK = "cyber_dark";
+    public static final String STYLE_OBSIDIAN = "obsidian";
+    public static final String STYLE_COBALT = "cobalt";
+    public static final String STYLE_SLATE = "slate";
+
+    public static final String[] STYLE_KEYS = {
+            STYLE_LIGHT, STYLE_CYBER_DARK, STYLE_OBSIDIAN, STYLE_COBALT, STYLE_SLATE
+    };
+
+    public static final String[] STYLE_LABELS = {
+            "Clean Frost Light (Default)",
+            "Cyber Glass Dark",
+            "Obsidian HUD Dark",
+            "Deep Cobalt Glow",
+            "Slate Charcoal"
+    };
+
+    public static final class StylePalette {
+        public final String key;
+        public final String label;
+        public final boolean isLight;
+        public final String bgApp;
+        public final String bgPanel;
+        public final String bgCard;
+        public final String bgHover;
+        public final String border;
+        public final String textMain;
+        public final String textMuted;
+        public final String primary;
+
+        public StylePalette(
+                String key, String label, boolean isLight,
+                String bgApp, String bgPanel, String bgCard, String bgHover,
+                String border, String textMain, String textMuted, String primary) {
+            this.key = key;
+            this.label = label;
+            this.isLight = isLight;
+            this.bgApp = bgApp;
+            this.bgPanel = bgPanel;
+            this.bgCard = bgCard;
+            this.bgHover = bgHover;
+            this.border = border;
+            this.textMain = textMain;
+            this.textMuted = textMuted;
+            this.primary = primary;
+        }
+    }
+
+    public static String resolveStyleKey(String raw) {
+        if (raw == null) return STYLE_LIGHT;
+        String k = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if ("dark".equals(k)) return STYLE_CYBER_DARK;
+        if ("midnight".equals(k)) return STYLE_COBALT;
+        for (String valid : STYLE_KEYS) {
+            if (valid.equals(k)) return valid;
+        }
+        return STYLE_LIGHT;
+    }
+
+    public static StylePalette getPalette(String rawKey) {
+        String key = resolveStyleKey(rawKey);
+        switch (key) {
+            case STYLE_CYBER_DARK:
+                return new StylePalette(
+                        STYLE_CYBER_DARK, "Cyber Glass Dark", false,
+                        "#060B16", "#0A1122", "#101A33", "#18274B",
+                        "#284378", "#F1F5F9", "#94A3B8", "#38BDF8"
+                );
+            case STYLE_OBSIDIAN:
+                return new StylePalette(
+                        STYLE_OBSIDIAN, "Obsidian HUD Dark", false,
+                        "#050A14", "#070D19", "#0B1628", "#13243E",
+                        "#1D4D6B", "#F1F5F9", "#94A3B8", "#22D3EE"
+                );
+            case STYLE_COBALT:
+                return new StylePalette(
+                        STYLE_COBALT, "Deep Cobalt Glow", false,
+                        "#070D1B", "#0A142C", "#0E1D3F", "#172D5C",
+                        "#2E5FA8", "#F8FAFC", "#94A3B8", "#60A5FA"
+                );
+            case STYLE_SLATE:
+                return new StylePalette(
+                        STYLE_SLATE, "Slate Charcoal", false,
+                        "#0F172A", "#162033", "#1E293B", "#28364C",
+                        "#3B4D6B", "#F1F5F9", "#94A3B8", "#38BDF8"
+                );
+            case STYLE_LIGHT:
+            default:
+                return new StylePalette(
+                        STYLE_LIGHT, "Clean Frost Light", true,
+                        BG_APP, BG_PANEL, BG_CARD, BG_HOVER,
+                        BORDER, TEXT_MAIN, TEXT_MUTED, PRIMARY
+                );
+        }
+    }
+
     private DelegateTheme() {
     }
 
     public static void applyLightSystemBars(Activity activity) {
+        applySystemBars(activity, getPalette(STYLE_LIGHT));
+    }
+
+    public static void applySystemBars(Activity activity, StylePalette p) {
         if (activity == null) return;
+        StylePalette pal = p != null ? p : getPalette(STYLE_LIGHT);
         Window window = activity.getWindow();
         if (window == null) return;
-        window.setStatusBarColor(Color.parseColor(BG_PANEL));
-        window.setNavigationBarColor(Color.parseColor(BG_PANEL));
+        window.setStatusBarColor(Color.parseColor(pal.bgPanel));
+        window.setNavigationBarColor(Color.parseColor(pal.bgPanel));
         View decor = window.getDecorView();
         if (decor != null) {
             int flags = decor.getSystemUiVisibility();
-            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            if (pal.isLight) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            } else {
+                flags &= ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            }
             decor.setSystemUiVisibility(flags);
         }
     }

@@ -77,6 +77,9 @@ public class DelegateVisualController {
 	});
 	private volatile Path extractedWorkerScript;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private MonitorService monitorService;
+
 	public DelegateVisualController(Visualization2dController visualization2dController) {
 		this.visualization2dController = visualization2dController;
 	}
@@ -96,13 +99,19 @@ public class DelegateVisualController {
 		final String widgetId;
 		final String setName;
 		final String username;
+		final boolean numpadOverride;
 		volatile long lastAccessMillis;
 
 		VisualSession(String token, String widgetId, String setName, String username) {
+			this(token, widgetId, setName, username, false);
+		}
+
+		VisualSession(String token, String widgetId, String setName, String username, boolean numpadOverride) {
 			this.token = token;
 			this.widgetId = widgetId;
 			this.setName = setName;
 			this.username = username;
+			this.numpadOverride = numpadOverride;
 			this.lastAccessMillis = System.currentTimeMillis();
 		}
 	}
@@ -115,7 +124,7 @@ public class DelegateVisualController {
 		String caPath = "";
 	}
 
-	private static final class WorkingNode {
+	static final class WorkingNode {
 		int index;
 		String name;
 		String topic;
@@ -592,7 +601,9 @@ public class DelegateVisualController {
 	}
 
 	@PostMapping(value = "/login", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<Map<String, Object>> login(@RequestBody(required = false) Map<String, Object> body) {
+	public ResponseEntity<Map<String, Object>> login(
+			@RequestBody(required = false) Map<String, Object> body,
+			HttpServletRequest request) {
 		if (body == null) {
 			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing login request body"));
 		}
@@ -604,12 +615,30 @@ public class DelegateVisualController {
 		String passwordHash = stringVal(body.get("passwordHash"));
 
 		if (setName.isEmpty() || username.isEmpty() || !Visualization2dController.isValidSha256Hex(passwordHash)) {
+			if (monitorService != null) {
+				monitorService.recordEvent(
+						"Delegate Login Failed",
+						username.isEmpty() ? "(empty)" : username,
+						"visual=\"" + setName + "\" (missing/invalid credentials)",
+						MonitorService.detectDelegateSource(request, "DELEGATE_VISUAL"),
+						request
+				);
+			}
 			return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
 					.body(Map.of("ok", false, "error", "Set name, username, and SHA-256 hashed password are required"));
 		}
 
 		Map<String, Object> widget = visualization2dController.authenticateVisualWidget(setName, username, passwordHash);
 		if (widget == null) {
+			if (monitorService != null) {
+				monitorService.recordEvent(
+						"Delegate Login Failed",
+						username,
+						"visual=\"" + setName + "\" (invalid credentials or access disabled)",
+						MonitorService.detectDelegateSource(request, "DELEGATE_VISUAL"),
+						request
+				);
+			}
 			return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
 					.body(Map.of("ok", false, "error", "Invalid set name, username, or password (or Android access disabled)"));
 		}
@@ -619,6 +648,16 @@ public class DelegateVisualController {
 		String token = "fnv_" + UUID.randomUUID().toString().replace("-", "");
 		VisualSession session = new VisualSession(token, widgetId, resolvedName, username);
 		sessions.put(token, session);
+
+		if (monitorService != null && monitorService.isDelegateMonitored("visual:" + widgetId)) {
+			monitorService.recordEvent(
+					"User Access Delegate",
+					username,
+					"visual=\"" + resolvedName + "\" (" + widgetId + "), user=\"" + username + "\"",
+					MonitorService.detectDelegateSource(request, "DELEGATE_VISUAL"),
+					request
+			);
+		}
 
 		Map<Integer, WorkingNode> nodes = parseWorkingNodes();
 		VisualMqttBridge bridge = bridgesByWidgetId.computeIfAbsent(widgetId, VisualMqttBridge::new);
@@ -632,6 +671,48 @@ public class DelegateVisualController {
 		resp.put("topics", bridge.getTopicsSnapshot());
 		resp.put("mqttConnected", bridge.isConnected());
 		return ResponseEntity.ok(resp);
+	}
+
+	Map<String, Object> issueNumpadOverrideLogin(String widgetId, String actorSubject) {
+		Map<String, Object> widget = visualization2dController.findSanitizedWidgetById(widgetId);
+		if (widget == null) {
+			return null;
+		}
+		String resolvedName = stringVal(widget.get("name"));
+		String actor = (actorSubject == null || actorSubject.isBlank()) ? "numpad" : actorSubject;
+		String token = "fnv_" + UUID.randomUUID().toString().replace("-", "");
+		sessions.put(token, new VisualSession(token, widgetId, resolvedName, actor, true));
+
+		Map<Integer, WorkingNode> nodes = parseWorkingNodes();
+		VisualMqttBridge bridge = bridgesByWidgetId.computeIfAbsent(widgetId, VisualMqttBridge::new);
+		bridge.updateContext(widget, nodes);
+
+		Map<String, Object> resp = new LinkedHashMap<>();
+		resp.put("token", token);
+		resp.put("username", actor);
+		resp.put("visual", buildEnrichedVisual(widget, nodes));
+		resp.put("values", bridge.getValuesSnapshot());
+		resp.put("topics", bridge.getTopicsSnapshot());
+		resp.put("mqttConnected", bridge.isConnected());
+		return resp;
+	}
+
+	boolean publishAdminCommand(String command) {
+		if (command == null || command.isBlank()) {
+			return false;
+		}
+		VisualMqttBridge bridge = bridgesByWidgetId.computeIfAbsent("__numpad_admin__", VisualMqttBridge::new);
+		bridge.ensureStarted();
+		long deadline = System.currentTimeMillis() + 2500L;
+		while (!bridge.isConnected() && System.currentTimeMillis() < deadline) {
+			try {
+				Thread.sleep(50L);
+			} catch (InterruptedException ie) {
+				Thread.currentThread().interrupt();
+				break;
+			}
+		}
+		return bridge.publish("admin", command);
 	}
 
 	@GetMapping(value = "/config", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -767,6 +848,11 @@ public class DelegateVisualController {
 		// Enforce strict "force variables only" policy: (nodeIndex, normVar) MUST match forceVar of an interactive item in this visual
 		Map<Integer, WorkingNode> nodes = parseWorkingNodes();
 		if (!isForceVarAllowedInWidget(widget, nodeIndex, normVar, nodes)) {
+			if (monitorService != null && monitorService.isDelegateMonitored("visual:" + session.widgetId)) {
+				monitorService.recordEvent("Delegate Unauthorized Action", session.username,
+						"visual=\"" + session.setName + "\" (" + session.widgetId + "), user=\"" + session.username + "\", blocked=node:" + nodeIndex + ":" + normVar,
+						MonitorService.detectDelegateSource(request, "DELEGATE_VISUAL"), request);
+			}
 			return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
 					"ok", false,
 					"error", "Write rejected: only configured force variables may be written from Delegate Visual"
@@ -788,6 +874,11 @@ public class DelegateVisualController {
 					.body(Map.of("ok", false, "error", "MQTT worker not ready"));
 		}
 		bridge.recordLocalWrite(nodeIndex, normVar, rawVal);
+		if (monitorService != null && monitorService.isDelegateMonitored("visual:" + session.widgetId)) {
+			monitorService.recordEvent("Delegate Command Executed", session.username,
+					"visual=\"" + session.setName + "\" (" + session.widgetId + "), user=\"" + session.username + "\", cmd=node:" + nodeIndex + ":" + normVar + "=" + ("null".equalsIgnoreCase(rawVal) ? "" : rawVal),
+					MonitorService.detectDelegateSource(request, "DELEGATE_VISUAL"), request);
+		}
 		if (rawVal.isEmpty() || "null".equalsIgnoreCase(rawVal)) {
 			scheduler.schedule(bridge::requestReferencedReads, 260, TimeUnit.MILLISECONDS);
 		}
@@ -805,7 +896,16 @@ public class DelegateVisualController {
 			@RequestParam(value = "token", required = false) String queryToken) {
 		String token = extractToken(request, queryToken);
 		if (token != null) {
-			sessions.remove(token);
+			VisualSession removed = sessions.remove(token);
+			if (removed != null && monitorService != null && monitorService.isDelegateMonitored("visual:" + removed.widgetId)) {
+				monitorService.recordEvent(
+						"Delegate Logged Out",
+						removed.username,
+						"visual=\"" + removed.setName + "\" (" + removed.widgetId + "), user=\"" + removed.username + "\"",
+						MonitorService.detectDelegateSource(request, "DELEGATE_VISUAL"),
+						request
+				);
+			}
 		}
 		return ResponseEntity.ok(Map.of("ok", true));
 	}
@@ -834,13 +934,27 @@ public class DelegateVisualController {
 			sessions.remove(session.token);
 			return null;
 		}
+		if (session.numpadOverride) {
+			return w;
+		}
 		String user = stringVal(w.get("username"));
 		boolean hasPass = Boolean.TRUE.equals(w.get("hasPassword"));
-		if (user.isEmpty() || !hasPass || !user.equals(session.username)) {
-			sessions.remove(session.token);
-			return null;
+		if (!user.isEmpty() && hasPass && user.equals(session.username)) {
+			return w;
 		}
-		return w;
+		if (w.get("users") instanceof List<?> extraUsers) {
+			for (Object uObj : extraUsers) {
+				if (uObj instanceof Map<?, ?> um) {
+					String euName = stringVal(um.get("username"));
+					boolean euPass = Boolean.TRUE.equals(um.get("hasPassword"));
+					if (!euName.isEmpty() && euPass && euName.equals(session.username)) {
+						return w;
+					}
+				}
+			}
+		}
+		sessions.remove(session.token);
+		return null;
 	}
 
 	private static String extractToken(HttpServletRequest request, String queryToken) {
@@ -859,7 +973,7 @@ public class DelegateVisualController {
 		return null;
 	}
 
-	private static String formatWriteVarArg(String rawVal) {
+	static String formatWriteVarArg(String rawVal) {
 		if (rawVal.isEmpty() || "null".equalsIgnoreCase(rawVal)) {
 			return "null";
 		}
@@ -1001,7 +1115,7 @@ public class DelegateVisualController {
 		return out;
 	}
 
-	private static Set<Integer> collectReferencedNodeIndices(Map<String, Object> widget) {
+	static Set<Integer> collectReferencedNodeIndices(Map<String, Object> widget) {
 		Set<Integer> refs = new LinkedHashSet<>();
 		for (Map<String, Object> item : collectAllItems(widget)) {
 			String kind = stringVal(item.get("kind")).toLowerCase(Locale.ROOT);
@@ -1016,7 +1130,7 @@ public class DelegateVisualController {
 		return refs;
 	}
 
-	private Map<String, Object> buildEnrichedVisual(Map<String, Object> widget, Map<Integer, WorkingNode> workingNodes) {
+	Map<String, Object> buildEnrichedVisual(Map<String, Object> widget, Map<Integer, WorkingNode> workingNodes) {
 		Map<String, Object> visual = new LinkedHashMap<>(widget);
 		visual.remove("password");
 		visual.remove("passwordHash");
@@ -1086,7 +1200,7 @@ public class DelegateVisualController {
 		return lem;
 	}
 
-	private Map<Integer, WorkingNode> parseWorkingNodes() {
+	Map<Integer, WorkingNode> parseWorkingNodes() {
 		Map<Integer, WorkingNode> out = new LinkedHashMap<>();
 		Path fnPath = resolveProjectRoot().resolve("AAU").resolve("script").resolve("working.fn");
 		if (!Files.isRegularFile(fnPath)) {
@@ -1293,7 +1407,7 @@ public class DelegateVisualController {
 		return unit.substring(b + open.length(), e);
 	}
 
-	private synchronized Path resolveWorkerScript() throws Exception {
+	synchronized Path resolveWorkerScript() throws Exception {
 		if (extractedWorkerScript != null && Files.isRegularFile(extractedWorkerScript)) {
 			return extractedWorkerScript;
 		}
@@ -1305,6 +1419,25 @@ public class DelegateVisualController {
 		temp.toFile().deleteOnExit();
 		extractedWorkerScript = temp;
 		return temp;
+	}
+
+	static final class VisualMqttParams {
+		String host = "127.0.0.1";
+		int port = 8883;
+		String user = "";
+		String password = "";
+		String caPath = "";
+	}
+
+	VisualMqttParams resolveVisualMqttParams() {
+		MqttConnectionParams src = resolveMqttParams();
+		VisualMqttParams out = new VisualMqttParams();
+		out.host = src.host;
+		out.port = src.port;
+		out.user = src.user;
+		out.password = src.password;
+		out.caPath = src.caPath;
+		return out;
 	}
 
 	private MqttConnectionParams resolveMqttParams() {

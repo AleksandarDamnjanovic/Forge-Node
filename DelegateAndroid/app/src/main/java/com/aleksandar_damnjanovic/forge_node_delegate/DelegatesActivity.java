@@ -34,6 +34,7 @@ import java.util.List;
 public class DelegatesActivity extends AppCompatActivity {
 
     private DelegateSession session;
+    private DelegateTheme.StylePalette palette;
     private final DelegateApiClient apiClient = new DelegateApiClient();
 
     private TextView txtSubtitle;
@@ -43,7 +44,8 @@ public class DelegatesActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         session = new DelegateSession(this);
-        DelegateTheme.applyLightSystemBars(this);
+        palette = DelegateTheme.getPalette(session.getAppStyle());
+        DelegateTheme.applySystemBars(this, palette);
         buildUi();
         renderProfiles();
     }
@@ -52,21 +54,25 @@ public class DelegatesActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (session != null && cardsContainer != null) {
+            palette = DelegateTheme.getPalette(session.getAppStyle());
             renderProfiles();
         }
     }
 
     private void buildUi() {
+        if (palette == null) {
+            palette = DelegateTheme.getPalette(session.getAppStyle());
+        }
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor(DelegateTheme.BG_APP));
+        root.setBackgroundColor(Color.parseColor(palette.bgApp));
 
         // Header
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(16), dp(14), dp(16), dp(14));
-        header.setBackgroundColor(Color.parseColor(DelegateTheme.BG_PANEL));
+        header.setBackgroundColor(Color.parseColor(palette.bgPanel));
 
         ImageView icon = new ImageView(this);
         icon.setImageResource(R.drawable.ic_papirus_forge_node);
@@ -81,28 +87,37 @@ public class DelegatesActivity extends AppCompatActivity {
 
         TextView txtTitle = new TextView(this);
         txtTitle.setText("FN Delegates");
-        txtTitle.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
+        txtTitle.setTextColor(Color.parseColor(palette.textMain));
         txtTitle.setTextSize(19);
         txtTitle.setTypeface(Typeface.DEFAULT_BOLD);
         titleCol.addView(txtTitle);
 
         txtSubtitle = new TextView(this);
         txtSubtitle.setText("Saved delegates on this phone");
-        txtSubtitle.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
+        txtSubtitle.setTextColor(Color.parseColor(palette.textMuted));
         txtSubtitle.setTextSize(12);
         titleCol.addView(txtSubtitle);
 
         header.addView(titleCol);
 
+        ImageView btnStyle = DelegateTheme.makePapirusIconButton(
+                this, R.drawable.ic_del_palette, "Switch Visual Style",
+                palette.bgHover, palette.border, 40, 38, 8);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(dp(40), dp(38));
+        stLp.rightMargin = dp(8);
+        btnStyle.setLayoutParams(stLp);
+        btnStyle.setOnClickListener(v -> openAppStylePickerDialog());
+        header.addView(btnStyle);
+
         FrameLayout btnAdd = DelegateTheme.makePrimaryPapirusButton(
-                this, R.drawable.ic_papirus_plus, "Add Delegate or Stream", DelegateTheme.PRIMARY, 42, 38);
+                this, R.drawable.ic_papirus_plus, "Add Delegate or Stream", palette.primary, 42, 38);
         btnAdd.setOnClickListener(v -> openAddChoiceDialog());
         header.addView(btnAdd);
 
         root.addView(header);
 
         View divider = new View(this);
-        divider.setBackgroundColor(Color.parseColor(DelegateTheme.BORDER));
+        divider.setBackgroundColor(Color.parseColor(palette.border));
         divider.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
         root.addView(divider);
 
@@ -152,16 +167,16 @@ public class DelegatesActivity extends AppCompatActivity {
         card.addView(icon);
 
         TextView heading = new TextView(this);
-        heading.setText("No Delegates, Visuals or Streams Added");
-        heading.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
+        heading.setText("No Delegates, Visuals, Dashboards or Numpads");
+        heading.setTextColor(Color.parseColor(palette.textMain));
         heading.setTextSize(17);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
         heading.setGravity(Gravity.CENTER);
         card.addView(heading);
 
         TextView desc = new TextView(this);
-        desc.setText("Add delegates, 2D visuals, and stream viewers from one or more Forge Node servers. Each card keeps its own path, credentials, and configuration on this phone.");
-        desc.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
+        desc.setText("Add delegates, 2D visuals, user dashboards, numerical numpads, and stream viewers from one or more Forge Node servers.");
+        desc.setTextColor(Color.parseColor(palette.textMuted));
         desc.setTextSize(13.5f);
         desc.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(
@@ -176,25 +191,41 @@ public class DelegatesActivity extends AppCompatActivity {
         btnRow.setGravity(Gravity.CENTER);
 
         FrameLayout btnAddFirst = DelegateTheme.makePrimaryPapirusButton(
-                this, R.drawable.ic_papirus_add_node, "Add Delegate", DelegateTheme.PRIMARY, 54, 44);
-        LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(dp(54), dp(44));
-        b1Lp.rightMargin = dp(12);
+                this, R.drawable.ic_papirus_add_node, "Add Delegate", DelegateTheme.PRIMARY, 48, 42);
+        LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(dp(48), dp(42));
+        b1Lp.rightMargin = dp(8);
         btnAddFirst.setLayoutParams(b1Lp);
         btnAddFirst.setOnClickListener(v -> openDelegateFormDialog(null));
         btnRow.addView(btnAddFirst);
 
         FrameLayout btnAddStream = DelegateTheme.makePrimaryPapirusButton(
-                this, R.drawable.ic_papirus_camera, "Add Stream", DelegateTheme.CYAN, 54, 44);
-        LinearLayout.LayoutParams b2Lp = new LinearLayout.LayoutParams(dp(54), dp(44));
-        b2Lp.rightMargin = dp(12);
+                this, R.drawable.ic_papirus_camera, "Add Stream", DelegateTheme.CYAN, 48, 42);
+        LinearLayout.LayoutParams b2Lp = new LinearLayout.LayoutParams(dp(48), dp(42));
+        b2Lp.rightMargin = dp(8);
         btnAddStream.setLayoutParams(b2Lp);
         btnAddStream.setOnClickListener(v -> openStreamFormDialog(null));
         btnRow.addView(btnAddStream);
 
         FrameLayout btnAddVisual = DelegateTheme.makePrimaryPapirusButton(
-                this, R.drawable.ic_papirus_open_studio, "Add Visual", DelegateTheme.PURPLE, 54, 44);
+                this, R.drawable.ic_papirus_open_studio, "Add Visual", DelegateTheme.PURPLE, 48, 42);
+        LinearLayout.LayoutParams b3Lp = new LinearLayout.LayoutParams(dp(48), dp(42));
+        b3Lp.rightMargin = dp(8);
+        btnAddVisual.setLayoutParams(b3Lp);
         btnAddVisual.setOnClickListener(v -> openVisualFormDialog(null));
         btnRow.addView(btnAddVisual);
+
+        FrameLayout btnAddDashboard = DelegateTheme.makePrimaryPapirusButton(
+                this, R.drawable.ic_papirus_desktop, "Add User Dashboard", DelegateTheme.SUCCESS, 48, 42);
+        LinearLayout.LayoutParams b4Lp = new LinearLayout.LayoutParams(dp(48), dp(42));
+        b4Lp.rightMargin = dp(8);
+        btnAddDashboard.setLayoutParams(b4Lp);
+        btnAddDashboard.setOnClickListener(v -> openUserDashboardFormDialog(null));
+        btnRow.addView(btnAddDashboard);
+
+        FrameLayout btnAddNumpad = DelegateTheme.makePrimaryPapirusButton(
+                this, R.drawable.ic_papirus_lock, "Add Numpad", DelegateTheme.WARNING, 48, 42);
+        btnAddNumpad.setOnClickListener(v -> openNumpadFormDialog(null));
+        btnRow.addView(btnAddNumpad);
 
         card.addView(btnRow);
 
@@ -229,13 +260,35 @@ public class DelegatesActivity extends AppCompatActivity {
 
         TextView tvName = new TextView(this);
         tvName.setText(profile.getDisplayTitle());
-        tvName.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
+        tvName.setTextColor(Color.parseColor(palette.textMain));
         tvName.setTextSize(16.5f);
         tvName.setTypeface(Typeface.DEFAULT_BOLD);
         infoCol.addView(tvName);
 
         TextView tvMeta = new TextView(this);
-        if (profile.isVisualProfile()) {
+        if (profile.isNumpadProfile()) {
+            String tType = profile.numpadTargetType == null ? "" : profile.numpadTargetType.trim().toUpperCase(java.util.Locale.ROOT);
+            String tLbl = (profile.numpadTargetLabel != null && !profile.numpadTargetLabel.trim().isEmpty())
+                    ? profile.numpadTargetLabel.trim()
+                    : "";
+            String middle = tType.isEmpty() ? "PIN LOCKED" : ("PIN · " + tType + (tLbl.isEmpty() ? "" : (" · " + tLbl)));
+            tvMeta.setText("NUMPAD · " + middle + " · " + profile.serverUrl);
+            tvMeta.setTextColor(Color.parseColor(DelegateTheme.WARNING));
+        } else if (profile.isUserDashboardProfile()) {
+            String slug = DelegateApiClient.normalizeDashboardSlug(profile.dashboardSlug);
+            String accessNote;
+            if ("numpad".equalsIgnoreCase(profile.dashboardAuthMode)) {
+                accessNote = "🔒 Numpad";
+            } else if (profile.dashboardRequiresAuth) {
+                accessNote = (profile.username != null && !profile.username.trim().isEmpty())
+                        ? profile.username.trim()
+                        : "protected";
+            } else {
+                accessNote = "anonymous";
+            }
+            tvMeta.setText("USER DASHBOARD · /u/" + slug + " · " + accessNote + " · " + profile.serverUrl);
+            tvMeta.setTextColor(Color.parseColor(DelegateTheme.SUCCESS));
+        } else if (profile.isVisualProfile()) {
             int pagesCount = 1;
             if (profile.visualJson != null && !profile.visualJson.isEmpty()) {
                 try {
@@ -262,7 +315,7 @@ public class DelegatesActivity extends AppCompatActivity {
                     ? (" · Streamer: " + profile.streamerUrl.trim())
                     : "";
             tvMeta.setText("DELEGATE · " + profile.serverUrl + extra);
-            tvMeta.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
+            tvMeta.setTextColor(Color.parseColor(palette.textMuted));
         }
         tvMeta.setTextSize(11.5f);
         infoCol.addView(tvMeta);
@@ -271,12 +324,16 @@ public class DelegatesActivity extends AppCompatActivity {
 
         ImageView btnEdit = DelegateTheme.makePapirusIconButton(
                 this, R.drawable.ic_papirus_new_file, "Edit Configuration",
-                DelegateTheme.BG_HOVER, DelegateTheme.BORDER, 36, 36, 7);
+                palette.bgHover, palette.border, 36, 36, 7);
         LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(dp(36), dp(36));
         editLp.leftMargin = dp(8);
         btnEdit.setLayoutParams(editLp);
         btnEdit.setOnClickListener(v -> {
-            if (profile.isStreamProfile()) {
+            if (profile.isNumpadProfile()) {
+                openNumpadFormDialog(profile);
+            } else if (profile.isUserDashboardProfile()) {
+                openUserDashboardFormDialog(profile);
+            } else if (profile.isStreamProfile()) {
                 openStreamFormDialog(profile);
             } else if (profile.isVisualProfile()) {
                 openVisualFormDialog(profile);
@@ -300,6 +357,18 @@ public class DelegatesActivity extends AppCompatActivity {
     }
 
     private void openDelegateDashboard(DelegateSession.DelegateProfile profile) {
+        if (profile != null && profile.isNumpadProfile()) {
+            Intent intent = new Intent(this, DelegateNumpadActivity.class);
+            intent.putExtra(DelegateNumpadActivity.EXTRA_PROFILE_ID, profile.id);
+            startActivity(intent);
+            return;
+        }
+        if (profile != null && profile.isUserDashboardProfile()) {
+            Intent intent = new Intent(this, DelegateUserDashboardActivity.class);
+            intent.putExtra(DelegateUserDashboardActivity.EXTRA_PROFILE_ID, profile.id);
+            startActivity(intent);
+            return;
+        }
         if (profile != null && profile.isVisualProfile()) {
             Intent intent = new Intent(this, DelegateVisualActivity.class);
             intent.putExtra(DelegateVisualActivity.EXTRA_PROFILE_ID, profile.id);
@@ -438,6 +507,20 @@ public class DelegatesActivity extends AppCompatActivity {
                         DelegateTheme.BADGE_PURPLE_BG,
                         "Add Visual",
                         "Interactive 2D blueprints, renders & maps"
+                ),
+                new DelegateDialogs.OptionItem(
+                        R.drawable.ic_papirus_desktop,
+                        DelegateTheme.SUCCESS,
+                        DelegateTheme.BADGE_GREEN_BG,
+                        "Add User Dashboard",
+                        "Access /u/<slug> multi-widget dashboards"
+                ),
+                new DelegateDialogs.OptionItem(
+                        R.drawable.ic_papirus_lock,
+                        DelegateTheme.WARNING,
+                        DelegateTheme.BADGE_AMBER_BG,
+                        "Add Numpad",
+                        "PIN-protected Phase, Delegate, Visual or Dashboard"
                 )
         );
         DelegateDialogs.showOptionListDialog(
@@ -451,8 +534,12 @@ public class DelegatesActivity extends AppCompatActivity {
                         openDelegateFormDialog(null);
                     } else if (which == 1) {
                         openStreamFormDialog(null);
-                    } else {
+                    } else if (which == 2) {
                         openVisualFormDialog(null);
+                    } else if (which == 3) {
+                        openUserDashboardFormDialog(null);
+                    } else {
+                        openNumpadFormDialog(null);
                     }
                 }
         );
@@ -460,12 +547,20 @@ public class DelegatesActivity extends AppCompatActivity {
 
     private void confirmDeleteDelegate(DelegateSession.DelegateProfile profile) {
         String label = profile.getDisplayTitle();
-        String title = profile.isVisualProfile()
+        String title = profile.isNumpadProfile()
+                ? "Delete Numpad"
+                : (profile.isUserDashboardProfile()
+                ? "Delete User Dashboard"
+                : (profile.isVisualProfile()
                 ? "Delete Visual"
-                : (profile.isStreamProfile() ? "Delete Stream" : "Delete Delegate");
-        String removedMsg = profile.isVisualProfile()
+                : (profile.isStreamProfile() ? "Delete Stream" : "Delete Delegate")));
+        String removedMsg = profile.isNumpadProfile()
+                ? "Numpad removed"
+                : (profile.isUserDashboardProfile()
+                ? "User dashboard removed"
+                : (profile.isVisualProfile()
                 ? "Visual removed"
-                : (profile.isStreamProfile() ? "Stream removed" : "Delegate removed");
+                : (profile.isStreamProfile() ? "Stream removed" : "Delegate removed")));
         DelegateDialogs.showConfirmDialog(
                 this,
                 R.drawable.ic_papirus_trash,
@@ -477,11 +572,14 @@ public class DelegatesActivity extends AppCompatActivity {
                 DelegateTheme.DANGER,
                 () -> {
                     String oldUrl = profile.serverUrl;
+                    String oldSlug = profile.dashboardSlug;
                     String oldToken = profile.token;
                     session.removeProfile(profile.id);
                     renderProfiles();
                     if (oldUrl != null && !oldUrl.isEmpty() && oldToken != null && !oldToken.isEmpty()) {
-                        if (profile.isVisualProfile()) {
+                        if (profile.isUserDashboardProfile()) {
+                            new Thread(() -> apiClient.logoutUserDashboard(oldUrl, oldSlug, oldToken)).start();
+                        } else if (profile.isVisualProfile()) {
                             new Thread(() -> apiClient.logoutVisual(oldUrl, oldToken)).start();
                         } else {
                             new Thread(() -> apiClient.logout(oldUrl, oldToken)).start();
@@ -1146,11 +1244,423 @@ public class DelegatesActivity extends AppCompatActivity {
         dlg.show();
     }
 
+    private void openUserDashboardFormDialog(DelegateSession.DelegateProfile existing) {
+        boolean isEdit = (existing != null);
+        final String[] selectedIcon = {isEdit
+                ? DelegateIcons.resolve(existing.iconKey).key
+                : "tv"};
+        final String initialSlug = isEdit && existing.dashboardSlug != null ? existing.dashboardSlug : "";
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(20), dp(12), dp(20), dp(8));
+
+        container.addView(makeLabel("Icon"));
+        View iconPicker = DelegateIcons.buildInlinePickerGrid(this, selectedIcon[0], key -> selectedIcon[0] = key);
+        LinearLayout.LayoutParams pickerLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pickerLp.bottomMargin = dp(4);
+        iconPicker.setLayoutParams(pickerLp);
+        container.addView(iconPicker);
+
+        container.addView(makeLabel("Forge Node Server Address (or paste full URL below)"));
+        EditText inpUrl = makeInput("http://192.168.0.201:10011", InputType.TYPE_TEXT_VARIATION_URI);
+        if (isEdit) {
+            inpUrl.setText(existing.serverUrl);
+        }
+        container.addView(inpUrl);
+
+        container.addView(makeLabel("User Dashboard Path or Slug (/u/<slug> or full URL)"));
+        EditText inpSlug = makeInput("marko  (or /u/marko)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        if (isEdit) {
+            inpSlug.setText(initialSlug);
+        }
+        container.addView(inpSlug);
+
+        container.addView(makeLabel("Username (Optional — blank if anonymous or Numpad)"));
+        EditText inpUser = makeInput("Dashboard username", InputType.TYPE_CLASS_TEXT);
+        if (isEdit && existing.username != null) {
+            inpUser.setText(existing.username);
+        }
+        container.addView(inpUser);
+
+        container.addView(makeLabel("Password (Optional — blank if anonymous or Numpad)"));
+        EditText inpPass = makeInput(
+                isEdit && existing.password != null && !existing.password.isEmpty()
+                        ? "Leave blank to keep saved password"
+                        : "Dashboard password",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        container.addView(inpPass);
+
+        CheckBox chkShowPass = new CheckBox(this);
+        chkShowPass.setText("Show password");
+        chkShowPass.setTextColor(Color.parseColor(DelegateTheme.TEXT_MAIN));
+        chkShowPass.setTextSize(12.5f);
+        chkShowPass.setOnCheckedChangeListener((btn, checked) -> {
+            int sel = inpPass.getSelectionEnd();
+            if (checked) {
+                inpPass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+            } else {
+                inpPass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            }
+            if (sel >= 0 && sel <= inpPass.getText().length()) {
+                inpPass.setSelection(sel);
+            }
+        });
+        LinearLayout.LayoutParams showLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        showLp.topMargin = dp(8);
+        chkShowPass.setLayoutParams(showLp);
+        container.addView(chkShowPass);
+
+        TextView txtErr = new TextView(this);
+        txtErr.setTextColor(Color.parseColor(DelegateTheme.DANGER));
+        txtErr.setTextSize(13);
+        txtErr.setVisibility(View.GONE);
+        LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        errLp.topMargin = dp(10);
+        txtErr.setLayoutParams(errLp);
+        container.addView(txtErr);
+
+        scroll.addView(container);
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle(isEdit ? "Edit User Dashboard" : "Add User Dashboard")
+                .setView(scroll)
+                .setPositiveButton(isEdit ? "Save" : "Connect & Add", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+
+        dlg.setOnShowListener(d -> {
+            DelegateDialogs.applyDarkTheme(dlg, this);
+            Button btnPos = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+            Button btnNeg = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
+            btnPos.setOnClickListener(v -> {
+                String rawUrl = inpUrl.getText().toString().trim();
+                String rawSlug = inpSlug.getText().toString().trim();
+                if (rawUrl.isEmpty() && (rawSlug.startsWith("http://") || rawSlug.startsWith("https://"))) {
+                    rawUrl = DelegateApiClient.extractServerRootFromDashboardUrl(rawSlug);
+                }
+                String cleanSlug = DelegateApiClient.normalizeDashboardSlug(
+                        rawSlug.isEmpty() && (rawUrl.contains("/u/")) ? rawUrl : rawSlug);
+                if (rawUrl.contains("/u/")) {
+                    String rootUrl = DelegateApiClient.extractServerRootFromDashboardUrl(rawUrl);
+                    if (!rootUrl.isEmpty()) {
+                        rawUrl = rootUrl;
+                    }
+                }
+                String user = inpUser.getText().toString().trim();
+                String enteredPass = inpPass.getText().toString();
+                String savedPass = (isEdit && existing.password != null) ? existing.password : "";
+                String effectivePass = !enteredPass.isEmpty() ? enteredPass : savedPass;
+
+                if (rawUrl.isEmpty() || cleanSlug.isEmpty()) {
+                    txtErr.setText("Server address and user dashboard slug (e.g. marko) are required.");
+                    txtErr.setVisibility(View.VISIBLE);
+                    return;
+                }
+
+                String normalizedUrl = DelegateApiClient.normalizeBaseUrl(rawUrl);
+                String excludeId = isEdit ? existing.id : null;
+                DelegateSession.DelegateProfile preDup = session.findDuplicateDashboard(normalizedUrl, cleanSlug, excludeId);
+                if (preDup != null) {
+                    txtErr.setText("Dashboard \"/u/" + cleanSlug + "\" on " + normalizedUrl + " is already added.");
+                    txtErr.setVisibility(View.VISIBLE);
+                    return;
+                }
+
+                txtErr.setVisibility(View.GONE);
+                btnPos.setEnabled(false);
+                btnNeg.setEnabled(false);
+                btnPos.setText("Connecting...");
+
+                final String finalUrl = normalizedUrl;
+                final String finalSlug = cleanSlug;
+                new Thread(() -> {
+                    try {
+                        JSONObject cfg = apiClient.getUserDashboardConfig(finalUrl, finalSlug, null);
+                        boolean reqAuth = cfg.optBoolean("requiresAuth", false);
+                        String authMode = cfg.optString("authMode", reqAuth ? "credentials" : "none");
+                        String numpadId = cfg.optString("numpadId", "").trim();
+                        String numpadName = cfg.optString("numpadName", "").trim();
+                        String resolvedTitle = cfg.optString("title", "").trim();
+                        String newToken = "";
+                        String storedUser = "";
+                        String storedPass = "";
+
+                        if ("numpad".equalsIgnoreCase(authMode) || !numpadId.isEmpty()) {
+                            authMode = "numpad";
+                            reqAuth = true;
+                        } else if (reqAuth) {
+                            if (user.isEmpty() || effectivePass.isEmpty()) {
+                                runOnUiThread(() -> {
+                                    btnPos.setEnabled(true);
+                                    btnNeg.setEnabled(true);
+                                    btnPos.setText(isEdit ? "Save" : "Connect & Add");
+                                    txtErr.setText("This user dashboard is protected. Please enter username and password.");
+                                    txtErr.setVisibility(View.VISIBLE);
+                                });
+                                return;
+                            }
+                            JSONObject loginResp = apiClient.loginUserDashboard(finalUrl, finalSlug, user, effectivePass);
+                            newToken = loginResp.optString("token", "");
+                            storedUser = loginResp.optString("username", user);
+                            storedPass = effectivePass;
+                            JSONObject dashObj = loginResp.optJSONObject("dashboard");
+                            if (dashObj != null) {
+                                String t2 = dashObj.optString("title", "").trim();
+                                if (!t2.isEmpty()) {
+                                    resolvedTitle = t2;
+                                }
+                            }
+                        }
+
+                        final String finalTitle = resolvedTitle.isEmpty() ? ("/u/" + finalSlug) : resolvedTitle;
+                        final boolean finalReqAuth = reqAuth;
+                        final String finalAuthMode = authMode;
+                        final String finalNumpadId = numpadId;
+                        final String finalNumpadName = numpadName;
+                        final String finalToken = newToken;
+                        final String finalUser = storedUser;
+                        final String finalPass = storedPass;
+
+                        runOnUiThread(() -> {
+                            DelegateSession.DelegateProfile target = isEdit ? existing : new DelegateSession.DelegateProfile();
+                            String oldUrl = isEdit ? existing.serverUrl : "";
+                            String oldSlug = isEdit ? existing.dashboardSlug : "";
+                            String oldToken = isEdit ? existing.token : "";
+
+                            target.profileType = DelegateSession.DelegateProfile.TYPE_USER_DASHBOARD;
+                            target.serverUrl = finalUrl;
+                            target.dashboardSlug = finalSlug;
+                            target.dashboardTitle = finalTitle;
+                            target.delegateName = finalTitle;
+                            target.dashboardRequiresAuth = finalReqAuth;
+                            target.dashboardAuthMode = finalAuthMode;
+                            target.numpadId = finalNumpadId;
+                            target.numpadName = finalNumpadName;
+                            target.username = finalUser;
+                            target.password = finalPass;
+                            target.token = finalToken;
+                            target.iconKey = selectedIcon[0];
+
+                            if (isEdit) {
+                                session.updateProfile(target);
+                                if (!oldToken.isEmpty() && !oldToken.equals(finalToken) && !oldUrl.isEmpty()) {
+                                    new Thread(() -> apiClient.logoutUserDashboard(oldUrl, oldSlug, oldToken)).start();
+                                }
+                                dlg.dismiss();
+                                renderProfiles();
+                                Toast.makeText(this, "User dashboard updated", Toast.LENGTH_SHORT).show();
+                            } else {
+                                session.addProfile(target);
+                                dlg.dismiss();
+                                renderProfiles();
+                                openDelegateDashboard(target);
+                            }
+                        });
+                    } catch (Exception e) {
+                        runOnUiThread(() -> {
+                            btnPos.setEnabled(true);
+                            btnNeg.setEnabled(true);
+                            btnPos.setText(isEdit ? "Save" : "Connect & Add");
+                            txtErr.setText(e.getMessage() != null ? e.getMessage() : "Connection failed");
+                            txtErr.setVisibility(View.VISIBLE);
+                        });
+                    }
+                }).start();
+            });
+        });
+
+        dlg.show();
+    }
+
+    private void openNumpadFormDialog(DelegateSession.DelegateProfile existing) {
+        boolean isEdit = (existing != null);
+        final String[] selectedIcon = {isEdit
+                ? DelegateIcons.resolve(existing.iconKey).key
+                : "lock"};
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(20), dp(12), dp(20), dp(8));
+
+        container.addView(makeLabel("Icon"));
+        View iconPicker = DelegateIcons.buildInlinePickerGrid(this, selectedIcon[0], key -> selectedIcon[0] = key);
+        LinearLayout.LayoutParams pickerLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pickerLp.bottomMargin = dp(4);
+        iconPicker.setLayoutParams(pickerLp);
+        container.addView(iconPicker);
+
+        container.addView(makeLabel("Forge Node Server Address"));
+        EditText inpUrl = makeInput("http://192.168.0.201:10011", InputType.TYPE_TEXT_VARIATION_URI);
+        if (isEdit) {
+            inpUrl.setText(existing.serverUrl);
+        }
+        container.addView(inpUrl);
+
+        container.addView(makeLabel("Numpad Name or ID"));
+        EditText inpNeedle = makeInput("e.g. Front Gate Keypad", InputType.TYPE_CLASS_TEXT);
+        if (isEdit) {
+            String prev = (existing.numpadName != null && !existing.numpadName.trim().isEmpty())
+                    ? existing.numpadName
+                    : existing.numpadId;
+            inpNeedle.setText(prev == null ? "" : prev);
+        }
+        container.addView(inpNeedle);
+
+        TextView txtHint = new TextView(this);
+        txtHint.setText("Users will be prompted to enter the numerical PIN every time they open this item.");
+        txtHint.setTextColor(Color.parseColor(DelegateTheme.TEXT_MUTED));
+        txtHint.setTextSize(12f);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hLp.topMargin = dp(8);
+        txtHint.setLayoutParams(hLp);
+        container.addView(txtHint);
+
+        TextView txtErr = new TextView(this);
+        txtErr.setTextColor(Color.parseColor(DelegateTheme.DANGER));
+        txtErr.setTextSize(13);
+        txtErr.setVisibility(View.GONE);
+        LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        errLp.topMargin = dp(10);
+        txtErr.setLayoutParams(errLp);
+        container.addView(txtErr);
+
+        scroll.addView(container);
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle(isEdit ? "Edit Numpad" : "Add Numpad")
+                .setView(scroll)
+                .setPositiveButton(isEdit ? "Save" : "Connect & Add", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+
+        dlg.setOnShowListener(d -> {
+            DelegateDialogs.applyDarkTheme(dlg, this);
+            Button btnPos = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+            Button btnNeg = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
+            btnPos.setOnClickListener(v -> {
+                String rawUrl = inpUrl.getText().toString().trim();
+                String needle = inpNeedle.getText().toString().trim();
+                if (rawUrl.isEmpty() || needle.isEmpty()) {
+                    txtErr.setText("Server address and numpad name/ID are required.");
+                    txtErr.setVisibility(View.VISIBLE);
+                    return;
+                }
+
+                String normalizedUrl = DelegateApiClient.normalizeBaseUrl(rawUrl);
+                String excludeId = isEdit ? existing.id : null;
+
+                txtErr.setVisibility(View.GONE);
+                btnPos.setEnabled(false);
+                btnNeg.setEnabled(false);
+                btnPos.setText("Connecting...");
+
+                new Thread(() -> {
+                    try {
+                        JSONObject resp = apiClient.resolveNumpad(normalizedUrl, needle);
+                        JSONObject np = resp.getJSONObject("numpad");
+                        String npId = np.optString("id", "");
+                        String npName = np.optString("name", needle);
+                        String npTargetType = np.optString("targetType", "");
+                        String npTargetLabel = np.optString("targetLabel", "");
+
+                        DelegateSession.DelegateProfile dup = session.findDuplicateNumpad(
+                                normalizedUrl, npId, npName, excludeId);
+                        if (dup != null) {
+                            runOnUiThread(() -> {
+                                btnPos.setEnabled(true);
+                                btnNeg.setEnabled(true);
+                                btnPos.setText(isEdit ? "Save" : "Connect & Add");
+                                txtErr.setText("Numpad \"" + dup.getDisplayTitle() + "\" on " + normalizedUrl + " is already saved.");
+                                txtErr.setVisibility(View.VISIBLE);
+                            });
+                            return;
+                        }
+
+                        runOnUiThread(() -> {
+                            DelegateSession.DelegateProfile target = isEdit ? existing : new DelegateSession.DelegateProfile();
+                            target.profileType = DelegateSession.DelegateProfile.TYPE_NUMPAD;
+                            target.serverUrl = normalizedUrl;
+                            target.numpadId = npId;
+                            target.numpadName = npName;
+                            target.delegateName = npName;
+                            target.numpadTargetType = npTargetType;
+                            target.numpadTargetLabel = npTargetLabel;
+                            target.iconKey = selectedIcon[0];
+                            target.token = "";
+                            target.username = "";
+                            target.password = "";
+
+                            if (isEdit) {
+                                session.updateProfile(target);
+                                dlg.dismiss();
+                                renderProfiles();
+                                Toast.makeText(this, "Numpad updated", Toast.LENGTH_SHORT).show();
+                            } else {
+                                session.addProfile(target);
+                                dlg.dismiss();
+                                renderProfiles();
+                                openDelegateDashboard(target);
+                            }
+                        });
+                    } catch (Exception e) {
+                        runOnUiThread(() -> {
+                            btnPos.setEnabled(true);
+                            btnNeg.setEnabled(true);
+                            btnPos.setText(isEdit ? "Save" : "Connect & Add");
+                            txtErr.setText(e.getMessage() != null ? e.getMessage() : "Numpad lookup failed");
+                            txtErr.setVisibility(View.VISIBLE);
+                        });
+                    }
+                }).start();
+            });
+        });
+
+        dlg.show();
+    }
+
+    private void openAppStylePickerDialog() {
+        String current = session.getAppStyle();
+        int checked = 0;
+        for (int i = 0; i < DelegateTheme.STYLE_KEYS.length; i++) {
+            if (DelegateTheme.STYLE_KEYS[i].equals(current)) {
+                checked = i;
+                break;
+            }
+        }
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Delegate App Visual Style")
+                .setSingleChoiceItems(DelegateTheme.STYLE_LABELS, checked, (dialog, which) -> {
+                    String chosen = DelegateTheme.STYLE_KEYS[which];
+                    session.setAppStyle(chosen);
+                    palette = DelegateTheme.getPalette(chosen);
+                    DelegateTheme.applySystemBars(this, palette);
+                    dialog.dismiss();
+                    buildUi();
+                    renderProfiles();
+                    Toast.makeText(this, "Style: " + palette.label, Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .create();
+        dlg.show();
+    }
+
     private LinearLayout makeCardContainer() {
+        if (palette == null) {
+            palette = DelegateTheme.getPalette(session.getAppStyle());
+        }
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        DelegateTheme.styleSurface(card, DelegateTheme.BG_CARD, DelegateTheme.BORDER,
+        DelegateTheme.styleSurface(card, palette.bgCard, palette.border,
                 DelegateTheme.CARD_RADIUS_DP, 1, 3f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);

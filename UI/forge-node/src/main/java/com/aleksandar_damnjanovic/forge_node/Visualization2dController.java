@@ -51,6 +51,9 @@ public class Visualization2dController {
 
 	private final ObjectMapper objectMapper = new ObjectMapper();
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private MonitorService monitorService;
+
 	private Path resolveProjectRoot() {
 		Path cwd = Paths.get("").toAbsolutePath().normalize();
 		for (int i = 0; i < 6 && cwd != null; i++) {
@@ -66,7 +69,7 @@ public class Visualization2dController {
 		return resolveProjectRoot().resolve("AAU").resolve("script").resolve("visualizations");
 	}
 
-	private Path resolveImagesDir() {
+	Path resolveImagesDir() {
 		return resolveVizDir().resolve("images");
 	}
 
@@ -257,17 +260,21 @@ public class Visualization2dController {
 		return norm.substring(0, 8) + "••••••••" + norm.substring(norm.length() - 4);
 	}
 
+	private static boolean verifySha256Match(String storedHash, String candidateHash) {
+		if (!isValidSha256Hex(storedHash) || !isValidSha256Hex(candidateHash)) {
+			return false;
+		}
+		byte[] expected = storedHash.trim().toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8);
+		byte[] actual = candidateHash.trim().toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8);
+		return MessageDigest.isEqual(expected, actual);
+	}
+
 	private static boolean verifyPasswordHash(Map<String, Object> widget, String candidateHash) {
-		if (widget == null || !isValidSha256Hex(candidateHash)) {
+		if (widget == null) {
 			return false;
 		}
 		String storedHash = widget.get("passwordHash") != null ? String.valueOf(widget.get("passwordHash")).trim() : "";
-		if (!isValidSha256Hex(storedHash)) {
-			return false;
-		}
-		byte[] expected = storedHash.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8);
-		byte[] actual = candidateHash.trim().toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8);
-		return MessageDigest.isEqual(expected, actual);
+		return verifySha256Match(storedHash, candidateHash);
 	}
 
 	public static Map<String, Object> sanitizeWidgetForResponse(Map<String, Object> src) {
@@ -282,6 +289,22 @@ public class Visualization2dController {
 		copy.put("username", user);
 		copy.put("hasPassword", isValidSha256Hex(hash));
 		copy.put("passwordHashMasked", maskSha256Hex(hash));
+
+		List<Map<String, Object>> sanitizedUsers = new ArrayList<>();
+		if (src.get("users") instanceof List<?> rawUsers) {
+			for (Object uObj : rawUsers) {
+				if (!(uObj instanceof Map<?, ?> um)) continue;
+				String uName = um.get("username") != null ? String.valueOf(um.get("username")).trim() : "";
+				String uHash = um.get("passwordHash") != null ? String.valueOf(um.get("passwordHash")).trim() : "";
+				if (uName.isEmpty()) continue;
+				Map<String, Object> entry = new LinkedHashMap<>();
+				entry.put("username", uName);
+				entry.put("hasPassword", isValidSha256Hex(uHash));
+				entry.put("passwordHashMasked", maskSha256Hex(uHash));
+				sanitizedUsers.add(entry);
+			}
+		}
+		copy.put("users", sanitizedUsers);
 		return copy;
 	}
 
@@ -311,11 +334,18 @@ public class Visualization2dController {
 					continue;
 				}
 				String wUser = w.get("username") != null ? String.valueOf(w.get("username")).trim() : "";
-				if (wUser.isEmpty()) {
-					continue;
-				}
-				if (wUser.equals(targetUser) && verifyPasswordHash(w, targetHash)) {
+				if (!wUser.isEmpty() && wUser.equals(targetUser) && verifyPasswordHash(w, targetHash)) {
 					return sanitizeWidgetForResponse(w);
+				}
+				if (w.get("users") instanceof List<?> extraUsers) {
+					for (Object uObj : extraUsers) {
+						if (!(uObj instanceof Map<?, ?> um)) continue;
+						String euName = um.get("username") != null ? String.valueOf(um.get("username")).trim() : "";
+						String euHash = um.get("passwordHash") != null ? String.valueOf(um.get("passwordHash")).trim() : "";
+						if (!euName.isEmpty() && euName.equals(targetUser) && verifySha256Match(euHash, targetHash)) {
+							return sanitizeWidgetForResponse(w);
+						}
+					}
 				}
 			}
 		} catch (Exception ignored) {
@@ -440,6 +470,58 @@ public class Visualization2dController {
 			List<Map<String, Object>> primaryItems = (List<Map<String, Object>>) firstPage.get("items");
 
 			List<Map<String, Object>> widgets = readWidgetsLocked();
+			Map<String, Object> existingTarget = null;
+			for (Map<String, Object> ex : widgets) {
+				if (id.equals(ex.get("id"))) {
+					existingTarget = ex;
+					break;
+				}
+			}
+
+			Map<String, String> existingExtraHashes = new LinkedHashMap<>();
+			if (existingTarget != null && existingTarget.get("users") instanceof List<?> prevUsers) {
+				for (Object puObj : prevUsers) {
+					if (puObj instanceof Map<?, ?> pm) {
+						String puName = pm.get("username") != null ? String.valueOf(pm.get("username")).trim() : "";
+						String puHash = pm.get("passwordHash") != null ? String.valueOf(pm.get("passwordHash")).trim() : "";
+						if (!puName.isEmpty() && isValidSha256Hex(puHash)) {
+							existingExtraHashes.put(puName, puHash.toLowerCase(Locale.ROOT));
+						}
+					}
+				}
+			}
+			List<Map<String, Object>> sanitizedExtraUsers = new ArrayList<>();
+			if (body.get("users") instanceof List<?> rawUsers) {
+				Set<String> seenUsers = new java.util.LinkedHashSet<>();
+				if (!username.isEmpty()) seenUsers.add(username);
+				for (Object uObj : rawUsers) {
+					if (!(uObj instanceof Map<?, ?> um)) continue;
+					String euName = um.get("username") != null ? String.valueOf(um.get("username")).trim() : "";
+					if (euName.isEmpty() || !seenUsers.add(euName)) continue;
+					if (um.get("password") != null && !String.valueOf(um.get("password")).isEmpty()) {
+						return ResponseEntity.badRequest().body(Map.of(
+								"ok", false,
+								"error", "Plain-text passwords are not permitted in users list; submit passwordHash (SHA-256 hex)."
+						));
+					}
+					String euHash = um.get("passwordHash") != null ? String.valueOf(um.get("passwordHash")).trim() : "";
+					if (!euHash.isEmpty() && !isValidSha256Hex(euHash)) {
+						return ResponseEntity.badRequest().body(Map.of(
+								"ok", false,
+								"error", "Invalid passwordHash for user \"" + euName + "\": expected 64-character SHA-256 hex digest."
+						));
+					}
+					String finalHash = !euHash.isEmpty() ? euHash.toLowerCase(Locale.ROOT) : existingExtraHashes.getOrDefault(euName, "");
+					if (finalHash.isEmpty()) {
+						continue;
+					}
+					Map<String, Object> uEntry = new LinkedHashMap<>();
+					uEntry.put("username", euName);
+					uEntry.put("passwordHash", finalHash);
+					sanitizedExtraUsers.add(uEntry);
+				}
+			}
+
 			String now = Instant.now().toString();
 			Map<String, Object> savedWidget = null;
 
@@ -460,6 +542,7 @@ public class Visualization2dController {
 								: "";
 						existing.put("passwordHash", isValidSha256Hex(existingHash) ? existingHash.toLowerCase(Locale.ROOT) : "");
 					}
+					existing.put("users", sanitizedExtraUsers);
 					existing.put("imageUrl", primaryImageUrl);
 					existing.put("pinnedToDashboard", pinnedToDashboard);
 					existing.put("displaySize", displaySize);
@@ -471,13 +554,16 @@ public class Visualization2dController {
 				}
 			}
 
+			boolean isNewWidget = false;
 			if (savedWidget == null) {
+				isNewWidget = true;
 				savedWidget = new LinkedHashMap<>();
 				savedWidget.put("id", id);
 				savedWidget.put("name", name);
 				savedWidget.put("description", description);
 				savedWidget.put("username", username);
 				savedWidget.put("passwordHash", (!clearPassword && !normalizedHash.isEmpty()) ? normalizedHash : "");
+				savedWidget.put("users", sanitizedExtraUsers);
 				savedWidget.put("imageUrl", primaryImageUrl);
 				savedWidget.put("pinnedToDashboard", pinnedToDashboard);
 				savedWidget.put("displaySize", displaySize);
@@ -489,6 +575,12 @@ public class Visualization2dController {
 			}
 
 			writeWidgetsLocked(widgets);
+			if (monitorService != null) {
+				monitorService.recordAdminAction(
+						isNewWidget ? "Visualization Created" : "Visualization Updated",
+						"id=" + id + ", name=\"" + name + "\", pages=" + pages.size()
+				);
+			}
 
 			Map<String, Object> resp = new LinkedHashMap<>();
 			resp.put("ok", true);
@@ -537,6 +629,12 @@ public class Visualization2dController {
 			}
 			target.put("updatedAt", Instant.now().toString());
 			writeWidgetsLocked(widgets);
+			if (monitorService != null) {
+				monitorService.recordAdminAction(
+						"Visualization Pin Changed",
+						"id=" + id + ", pinned=" + next + ", size=" + target.get("displaySize")
+				);
+			}
 
 			Map<String, Object> resp = new LinkedHashMap<>();
 			resp.put("ok", true);
@@ -575,6 +673,12 @@ public class Visualization2dController {
 				));
 			}
 			writeWidgetsLocked(remaining);
+			if (monitorService != null) {
+				monitorService.recordAdminAction(
+						"Visualization Deleted",
+						"id=" + id + ", name=\"" + removed.getOrDefault("name", "") + "\""
+				);
+			}
 			cleanupUnusedImage(removed.get("imageUrl"), remaining);
 			if (removed.get("pages") instanceof List<?> pages) {
 				for (Object pObj : pages) {

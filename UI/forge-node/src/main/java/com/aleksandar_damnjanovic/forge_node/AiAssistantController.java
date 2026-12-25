@@ -141,6 +141,15 @@ public class AiAssistantController {
 		}
 	}
 
+	public interface ScopedAiRuntime {
+		String buildSystemPrompt(AccessMode globalMode, String pageContext);
+		List<Map<String, Object>> buildToolSpecs(AccessMode effectiveMode);
+		boolean isWriteTool(String toolName, Map<String, Object> args);
+		String summarizeToolCall(String toolName, Map<String, Object> args);
+		String approvalTitle(String toolName, Map<String, Object> args);
+		String executeTool(String toolName, Map<String, Object> args, AccessMode effectiveMode, boolean userApproved);
+	}
+
 	private static final class ChatSessionState {
 		final String sessionId;
 		final List<Map<String, Object>> geminiContents = new ArrayList<>();
@@ -170,6 +179,9 @@ public class AiAssistantController {
 	private final FileTransferController fileTransferController;
 	private final StreamerController streamerController;
 	private final InstanceConfigController instanceConfigController;
+
+	@Autowired(required = false)
+	private MonitorService monitorService;
 
 	public AiAssistantController(
 			@Autowired(required = false) @Lazy AauConfigController aauConfigController,
@@ -408,6 +420,9 @@ public class AiAssistantController {
 		}
 
 		saveConfig(state);
+		if (monitorService != null) {
+			monitorService.recordAdminAction("AI Config Changed", "accessMode=" + state.accessMode.name() + ", profiles=" + state.profiles.size());
+		}
 		return ResponseEntity.ok(toPublicConfigMap(state));
 	}
 
@@ -509,6 +524,152 @@ public class AiAssistantController {
 		}
 	}
 
+	// --- Scoped AI Methods for User Dashboards (strictly isolated from Spark Admin tools & secrets) ---
+
+	public Map<String, Object> getScopedAiStatus(boolean dashAllowControl) {
+		AiConfigState cfg = loadConfig();
+		AiProfile active = getActiveProfile(cfg);
+		AccessMode effective = resolveScopedEffectiveMode(cfg.accessMode, dashAllowControl);
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("ok", true);
+		out.put("scoped", true);
+		out.put("configured", isProfileReady(active));
+		out.put("globalAccessMode", cfg.accessMode.name());
+		out.put("accessMode", effective.name());
+		out.put("allowControl", effective == AccessMode.FULL_ADMIN);
+		if (active != null) {
+			out.put("provider", active.provider.name());
+			out.put("providerDisplay", active.provider.displayName);
+			out.put("model", active.model);
+			out.put("profileName", active.name);
+		}
+		return out;
+	}
+
+	private static AccessMode resolveScopedEffectiveMode(AccessMode globalMode, boolean dashAllowControl) {
+		if (globalMode == AccessMode.PRIVACY) return AccessMode.PRIVACY;
+		if (globalMode == AccessMode.READ_ONLY || !dashAllowControl) return AccessMode.READ_ONLY;
+		return AccessMode.FULL_ADMIN;
+	}
+
+	public ResponseEntity<Map<String, Object>> clearScopedSession(String scopeKey, String rawSessionId) {
+		String sid = str(rawSessionId);
+		if (!sid.isEmpty()) {
+			chatSessions.remove("ud:" + scopeKey + ":" + sid);
+		}
+		return ResponseEntity.ok(Map.of("ok", true));
+	}
+
+	public ResponseEntity<Map<String, Object>> runScopedChat(
+			String scopeKey,
+			Map<String, Object> body,
+			boolean dashAllowControl,
+			ScopedAiRuntime runtime) {
+		if (body == null) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing request body"));
+		}
+		String userMessage = str(body.get("message"));
+		if (userMessage.isEmpty()) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Message cannot be empty"));
+		}
+		AiConfigState cfg = loadConfig();
+		AiProfile profile = getActiveProfile(cfg);
+		if (!isProfileReady(profile)) {
+			return ResponseEntity.badRequest().body(Map.of(
+					"ok", false,
+					"error", "AI Assistant has not been configured by the Spark administrator yet."
+			));
+		}
+
+		AccessMode effectiveMode = resolveScopedEffectiveMode(cfg.accessMode, dashAllowControl);
+		String publicSid = str(body.get("sessionId"));
+		if (publicSid.isEmpty()) {
+			publicSid = UUID.randomUUID().toString();
+		}
+		String internalSid = "ud:" + scopeKey + ":" + publicSid;
+		String pageContext = str(body.get("pageContext"));
+
+		ChatSessionState sess = chatSessions.computeIfAbsent(internalSid, ChatSessionState::new);
+		if (sess.lastProvider != null && sess.lastProvider != profile.provider) {
+			sess.geminiContents.clear();
+			sess.openAiMessages.clear();
+			sess.anthropicMessages.clear();
+		}
+		sess.lastProvider = profile.provider;
+		sess.pendingApproval = null;
+		sess.currentTurnSteps.clear();
+		sess.currentStepCount = 0;
+		sess.lastSystemPrompt = runtime.buildSystemPrompt(effectiveMode, pageContext);
+
+		appendUserMessageToSession(sess, profile.provider, userMessage);
+
+		try {
+			Map<String, Object> res = continueAgentLoop(sess, effectiveMode, profile, runtime);
+			res.put("sessionId", publicSid);
+			return ResponseEntity.ok(res);
+		} catch (Exception e) {
+			return ResponseEntity.status(502).body(Map.of(
+					"ok", false,
+					"sessionId", publicSid,
+					"error", e.getMessage() != null ? e.getMessage() : "AI request failed"
+			));
+		}
+	}
+
+	public ResponseEntity<Map<String, Object>> runScopedApprove(
+			String scopeKey,
+			Map<String, Object> body,
+			boolean dashAllowControl,
+			ScopedAiRuntime runtime) {
+		if (body == null) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing request body"));
+		}
+		String publicSid = str(body.get("sessionId"));
+		String approvalId = str(body.get("approvalId"));
+		boolean approved = Boolean.TRUE.equals(body.get("approved"));
+
+		ChatSessionState sess = chatSessions.get("ud:" + scopeKey + ":" + publicSid);
+		if (sess == null || sess.pendingApproval == null) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "No pending approval found for this session."));
+		}
+		PendingApproval pending = sess.pendingApproval;
+		if (!pending.approvalId.equals(approvalId)) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Approval ID mismatch."));
+		}
+
+		AiConfigState cfg = loadConfig();
+		AiProfile profile = getActiveProfile(cfg);
+		if (!isProfileReady(profile)) {
+			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "AI provider is not configured."));
+		}
+		AccessMode effectiveMode = resolveScopedEffectiveMode(cfg.accessMode, dashAllowControl);
+		if (effectiveMode != AccessMode.FULL_ADMIN) {
+			sess.pendingApproval = null;
+			return ResponseEntity.status(403).body(Map.of(
+					"ok", false,
+					"error", "Dashboard AI control permissions were disabled. Action aborted."
+			));
+		}
+
+		sess.pendingApproval = null;
+		String toolOutput = approved
+				? runtime.executeTool(pending.toolName, pending.args, effectiveMode, true)
+				: "{\"ok\":false,\"denied\":true,\"message\":\"User denied approval for this dashboard action.\"}";
+		recordStep(sess, pending.toolName, pending.summary, toolOutput, approved, true);
+
+		try {
+			Map<String, Object> res = finishPendingBatchAndContinue(sess, effectiveMode, profile, runtime, pending, toolOutput);
+			res.put("sessionId", publicSid);
+			return ResponseEntity.ok(res);
+		} catch (Exception e) {
+			return ResponseEntity.status(502).body(Map.of(
+					"ok", false,
+					"sessionId", publicSid,
+					"error", e.getMessage() != null ? e.getMessage() : "AI continuation failed"
+			));
+		}
+	}
+
 	// --- Chat & Approval Endpoints ---
 
 	@PostMapping(value = "/session/clear", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -562,7 +723,7 @@ public class AiAssistantController {
 		appendUserMessageToSession(sess, profile.provider, userMessage);
 
 		try {
-			return ResponseEntity.ok(continueAgentLoop(sess, cfg.accessMode, profile));
+			return ResponseEntity.ok(continueAgentLoop(sess, cfg.accessMode, profile, null));
 		} catch (Exception e) {
 			return ResponseEntity.status(502).body(Map.of(
 					"ok", false,
@@ -607,14 +768,20 @@ public class AiAssistantController {
 
 		String toolOutput;
 		if (approved) {
+			if (monitorService != null) {
+				monitorService.recordAdminAction("AI Action Approved", pending.toolName + " - " + pending.summary);
+			}
 			toolOutput = executeToolDirect(pending.toolName, pending.args, cfg.accessMode, true);
 		} else {
+			if (monitorService != null) {
+				monitorService.recordAdminAction("AI Action Denied", pending.toolName + " - " + pending.summary);
+			}
 			toolOutput = "{\"ok\":false,\"denied\":true,\"message\":\"User denied approval for this administrative action.\"}";
 		}
 		recordStep(sess, pending.toolName, pending.summary, toolOutput, approved, true);
 
 		try {
-			return ResponseEntity.ok(finishPendingBatchAndContinue(sess, cfg.accessMode, profile, pending, toolOutput));
+			return ResponseEntity.ok(finishPendingBatchAndContinue(sess, cfg.accessMode, profile, null, pending, toolOutput));
 		} catch (Exception e) {
 			return ResponseEntity.status(502).body(Map.of(
 					"ok", false,
@@ -641,20 +808,20 @@ public class AiAssistantController {
 		}
 	}
 
-	private Map<String, Object> continueAgentLoop(ChatSessionState sess, AccessMode mode, AiProfile profile) throws Exception {
+	private Map<String, Object> continueAgentLoop(ChatSessionState sess, AccessMode mode, AiProfile profile, ScopedAiRuntime runtime) throws Exception {
 		while (sess.currentStepCount < MAX_TOOL_STEPS) {
 			sess.currentStepCount++;
 			switch (profile.provider) {
 				case GEMINI -> {
-					Map<String, Object> res = stepGemini(sess, mode, profile, null);
+					Map<String, Object> res = stepGemini(sess, mode, profile, runtime);
 					if (res != null) return res;
 				}
 				case ANTHROPIC -> {
-					Map<String, Object> res = stepAnthropic(sess, mode, profile, null);
+					Map<String, Object> res = stepAnthropic(sess, mode, profile, runtime);
 					if (res != null) return res;
 				}
 				case OPENAI, GROK, LM_STUDIO -> {
-					Map<String, Object> res = stepOpenAi(sess, mode, profile, null);
+					Map<String, Object> res = stepOpenAi(sess, mode, profile, runtime);
 					if (res != null) return res;
 				}
 			}
@@ -666,6 +833,7 @@ public class AiAssistantController {
 			ChatSessionState sess,
 			AccessMode mode,
 			AiProfile profile,
+			ScopedAiRuntime runtime,
 			PendingApproval completedPending,
 			String completedOutput) throws Exception {
 
@@ -676,7 +844,7 @@ public class AiAssistantController {
 						"name", completedPending.providerFnName,
 						"response", Map.of("output", completedOutput)
 				)));
-				Map<String, Object> interrupted = processGeminiCalls(sess, mode, completedPending.remainingProviderCalls, parts);
+				Map<String, Object> interrupted = processGeminiCalls(sess, mode, runtime, completedPending.remainingProviderCalls, parts);
 				if (interrupted != null) return interrupted;
 			}
 			case ANTHROPIC -> {
@@ -686,7 +854,7 @@ public class AiAssistantController {
 						"tool_use_id", completedPending.providerCallId,
 						"content", completedOutput
 				));
-				Map<String, Object> interrupted = processAnthropicCalls(sess, mode, completedPending.remainingProviderCalls, blocks);
+				Map<String, Object> interrupted = processAnthropicCalls(sess, mode, runtime, completedPending.remainingProviderCalls, blocks);
 				if (interrupted != null) return interrupted;
 			}
 			case OPENAI, GROK, LM_STUDIO -> {
@@ -695,18 +863,18 @@ public class AiAssistantController {
 						"tool_call_id", completedPending.providerCallId,
 						"content", completedOutput
 				));
-				Map<String, Object> interrupted = processOpenAiCalls(sess, mode, completedPending.remainingProviderCalls);
+				Map<String, Object> interrupted = processOpenAiCalls(sess, mode, runtime, completedPending.remainingProviderCalls);
 				if (interrupted != null) return interrupted;
 			}
 		}
 
-		return continueAgentLoop(sess, mode, profile);
+		return continueAgentLoop(sess, mode, profile, runtime);
 	}
 
 	// --- Provider Step Implementations ---
 
 	@SuppressWarnings("unchecked")
-	private Map<String, Object> stepGemini(ChatSessionState sess, AccessMode mode, AiProfile profile, Object unused) throws Exception {
+	private Map<String, Object> stepGemini(ChatSessionState sess, AccessMode mode, AiProfile profile, ScopedAiRuntime runtime) throws Exception {
 		String base = normalizeBaseUrl(profile.baseUrl);
 		String model = profile.model.trim();
 		if (model.startsWith("models/")) model = model.substring("models/".length());
@@ -717,7 +885,10 @@ public class AiAssistantController {
 		req.put("systemInstruction", Map.of("parts", List.of(Map.of("text", sess.lastSystemPrompt))));
 		req.put("contents", sess.geminiContents);
 		if (mode != AccessMode.PRIVACY) {
-			req.put("tools", List.of(Map.of("functionDeclarations", buildGeminiToolDeclarations(mode))));
+			List<Map<String, Object>> decls = buildGeminiToolDeclarations(mode, runtime);
+			if (!decls.isEmpty()) {
+				req.put("tools", List.of(Map.of("functionDeclarations", decls)));
+			}
 		}
 
 		HttpResponse<String> resp = sendPost(url, Map.of(), objectMapper.writeValueAsString(req));
@@ -759,7 +930,7 @@ public class AiAssistantController {
 		}
 
 		List<Map<String, Object>> fnResponses = new ArrayList<>();
-		Map<String, Object> interrupted = processGeminiCalls(sess, mode, fnCalls, fnResponses);
+		Map<String, Object> interrupted = processGeminiCalls(sess, mode, runtime, fnCalls, fnResponses);
 		if (interrupted != null) return interrupted;
 		return null;
 	}
@@ -768,6 +939,7 @@ public class AiAssistantController {
 	private Map<String, Object> processGeminiCalls(
 			ChatSessionState sess,
 			AccessMode mode,
+			ScopedAiRuntime runtime,
 			List<Map<String, Object>> fnCalls,
 			List<Map<String, Object>> accumulatedResponses) {
 
@@ -778,11 +950,11 @@ public class AiAssistantController {
 					? (Map<String, Object>) m
 					: Map.of();
 
-			if (requiresUserApproval(fnName, args, mode)) {
+			if (requiresApproval(fnName, args, mode, runtime)) {
 				if (!accumulatedResponses.isEmpty()) {
 					sess.geminiContents.add(Map.of("role", "user", "parts", new ArrayList<>(accumulatedResponses)));
 				}
-				PendingApproval pa = buildPendingApproval(fnName, args, "", fnName);
+				PendingApproval pa = buildPendingApproval(fnName, args, "", fnName, runtime);
 				for (int j = i + 1; j < fnCalls.size(); j++) {
 					pa.remainingProviderCalls.add(fnCalls.get(j));
 				}
@@ -790,8 +962,8 @@ public class AiAssistantController {
 				return buildApprovalRequiredResponse(sess, pa);
 			}
 
-			String out = executeToolDirect(fnName, args, mode, false);
-			recordStep(sess, fnName, summarizeToolCall(fnName, args), out, true, false);
+			String out = executeTool(fnName, args, mode, false, runtime);
+			recordStep(sess, fnName, summarizeCall(fnName, args, runtime), out, true, false);
 			accumulatedResponses.add(Map.of("functionResponse", Map.of(
 					"name", fnName,
 					"response", Map.of("output", out)
@@ -804,7 +976,7 @@ public class AiAssistantController {
 	}
 
 	@SuppressWarnings("unchecked")
-	private Map<String, Object> stepOpenAi(ChatSessionState sess, AccessMode mode, AiProfile profile, Object unused) throws Exception {
+	private Map<String, Object> stepOpenAi(ChatSessionState sess, AccessMode mode, AiProfile profile, ScopedAiRuntime runtime) throws Exception {
 		String url = resolveOpenAiV1Base(profile.baseUrl) + "/chat/completions";
 		Map<String, String> headers = new LinkedHashMap<>();
 		if (profile.apiKey != null && !profile.apiKey.isBlank()) {
@@ -821,7 +993,10 @@ public class AiAssistantController {
 		req.put("model", profile.model.trim());
 		req.put("messages", messages);
 		if (mode != AccessMode.PRIVACY) {
-			req.put("tools", buildOpenAiTools(mode));
+			List<Map<String, Object>> tools = buildOpenAiTools(mode, runtime);
+			if (!tools.isEmpty()) {
+				req.put("tools", tools);
+			}
 		}
 
 		HttpResponse<String> resp = sendPost(url, headers, objectMapper.writeValueAsString(req));
@@ -848,13 +1023,13 @@ public class AiAssistantController {
 			return buildDoneResponse(sess, str(msg.get("content")));
 		}
 
-		Map<String, Object> interrupted = processOpenAiCalls(sess, mode, toolCalls);
+		Map<String, Object> interrupted = processOpenAiCalls(sess, mode, runtime, toolCalls);
 		if (interrupted != null) return interrupted;
 		return null;
 	}
 
 	@SuppressWarnings("unchecked")
-	private Map<String, Object> processOpenAiCalls(ChatSessionState sess, AccessMode mode, List<Map<String, Object>> toolCalls) {
+	private Map<String, Object> processOpenAiCalls(ChatSessionState sess, AccessMode mode, ScopedAiRuntime runtime, List<Map<String, Object>> toolCalls) {
 		for (int i = 0; i < toolCalls.size(); i++) {
 			Map<String, Object> tc = toolCalls.get(i);
 			String callId = str(tc.get("id"));
@@ -863,8 +1038,8 @@ public class AiAssistantController {
 			String fnName = str(fn.get("name"));
 			Map<String, Object> args = parseToolArgs(fn.get("arguments"));
 
-			if (requiresUserApproval(fnName, args, mode)) {
-				PendingApproval pa = buildPendingApproval(fnName, args, callId, fnName);
+			if (requiresApproval(fnName, args, mode, runtime)) {
+				PendingApproval pa = buildPendingApproval(fnName, args, callId, fnName, runtime);
 				for (int j = i + 1; j < toolCalls.size(); j++) {
 					pa.remainingProviderCalls.add(toolCalls.get(j));
 				}
@@ -872,8 +1047,8 @@ public class AiAssistantController {
 				return buildApprovalRequiredResponse(sess, pa);
 			}
 
-			String out = executeToolDirect(fnName, args, mode, false);
-			recordStep(sess, fnName, summarizeToolCall(fnName, args), out, true, false);
+			String out = executeTool(fnName, args, mode, false, runtime);
+			recordStep(sess, fnName, summarizeCall(fnName, args, runtime), out, true, false);
 			sess.openAiMessages.add(Map.of(
 					"role", "tool",
 					"tool_call_id", callId,
@@ -884,7 +1059,7 @@ public class AiAssistantController {
 	}
 
 	@SuppressWarnings("unchecked")
-	private Map<String, Object> stepAnthropic(ChatSessionState sess, AccessMode mode, AiProfile profile, Object unused) throws Exception {
+	private Map<String, Object> stepAnthropic(ChatSessionState sess, AccessMode mode, AiProfile profile, ScopedAiRuntime runtime) throws Exception {
 		String base = normalizeBaseUrl(profile.baseUrl);
 		String url = base.endsWith("/v1/messages") ? base : (base + "/v1/messages");
 
@@ -894,7 +1069,10 @@ public class AiAssistantController {
 		req.put("system", sess.lastSystemPrompt);
 		req.put("messages", sess.anthropicMessages);
 		if (mode != AccessMode.PRIVACY) {
-			req.put("tools", buildAnthropicTools(mode));
+			List<Map<String, Object>> tools = buildAnthropicTools(mode, runtime);
+			if (!tools.isEmpty()) {
+				req.put("tools", tools);
+			}
 		}
 
 		HttpResponse<String> resp = sendPost(url, Map.of(
@@ -931,7 +1109,7 @@ public class AiAssistantController {
 		}
 
 		List<Map<String, Object>> toolResults = new ArrayList<>();
-		Map<String, Object> interrupted = processAnthropicCalls(sess, mode, toolUses, toolResults);
+		Map<String, Object> interrupted = processAnthropicCalls(sess, mode, runtime, toolUses, toolResults);
 		if (interrupted != null) return interrupted;
 		return null;
 	}
@@ -940,6 +1118,7 @@ public class AiAssistantController {
 	private Map<String, Object> processAnthropicCalls(
 			ChatSessionState sess,
 			AccessMode mode,
+			ScopedAiRuntime runtime,
 			List<Map<String, Object>> toolUses,
 			List<Map<String, Object>> accumulatedResults) {
 
@@ -951,11 +1130,11 @@ public class AiAssistantController {
 					? (Map<String, Object>) m
 					: Map.of();
 
-			if (requiresUserApproval(fnName, args, mode)) {
+			if (requiresApproval(fnName, args, mode, runtime)) {
 				if (!accumulatedResults.isEmpty()) {
 					sess.anthropicMessages.add(Map.of("role", "user", "content", new ArrayList<>(accumulatedResults)));
 				}
-				PendingApproval pa = buildPendingApproval(fnName, args, toolId, fnName);
+				PendingApproval pa = buildPendingApproval(fnName, args, toolId, fnName, runtime);
 				for (int j = i + 1; j < toolUses.size(); j++) {
 					pa.remainingProviderCalls.add(toolUses.get(j));
 				}
@@ -963,8 +1142,8 @@ public class AiAssistantController {
 				return buildApprovalRequiredResponse(sess, pa);
 			}
 
-			String out = executeToolDirect(fnName, args, mode, false);
-			recordStep(sess, fnName, summarizeToolCall(fnName, args), out, true, false);
+			String out = executeTool(fnName, args, mode, false, runtime);
+			recordStep(sess, fnName, summarizeCall(fnName, args, runtime), out, true, false);
 			accumulatedResults.add(Map.of(
 					"type", "tool_result",
 					"tool_use_id", toolId,
@@ -975,6 +1154,28 @@ public class AiAssistantController {
 			sess.anthropicMessages.add(Map.of("role", "user", "content", accumulatedResults));
 		}
 		return null;
+	}
+
+	private boolean requiresApproval(String toolName, Map<String, Object> args, AccessMode mode, ScopedAiRuntime runtime) {
+		if (mode != AccessMode.FULL_ADMIN) return false;
+		return runtime != null ? runtime.isWriteTool(toolName, args) : isWriteTool(toolName, args);
+	}
+
+	private String summarizeCall(String toolName, Map<String, Object> args, ScopedAiRuntime runtime) {
+		return runtime != null ? runtime.summarizeToolCall(toolName, args) : summarizeToolCall(toolName, args);
+	}
+
+	private PendingApproval buildPendingApproval(String toolName, Map<String, Object> args, String callId, String fnName, ScopedAiRuntime runtime) {
+		if (runtime != null) {
+			return new PendingApproval(toolName, runtime.approvalTitle(toolName, args), runtime.summarizeToolCall(toolName, args), args, callId, fnName);
+		}
+		return buildPendingApproval(toolName, args, callId, fnName);
+	}
+
+	private String executeTool(String toolName, Map<String, Object> args, AccessMode mode, boolean userApproved, ScopedAiRuntime runtime) {
+		return runtime != null
+				? runtime.executeTool(toolName, args, mode, userApproved)
+				: executeToolDirect(toolName, args, mode, userApproved);
 	}
 
 	// --- Tool Definitions, Access Enforcement, and Execution ---
@@ -1340,17 +1541,19 @@ public class AiAssistantController {
 		return Map.of("name", name, "description", description, "parameters", params);
 	}
 
-	private List<Map<String, Object>> buildOpenAiTools(AccessMode mode) {
+	private List<Map<String, Object>> buildOpenAiTools(AccessMode mode, ScopedAiRuntime runtime) {
+		List<Map<String, Object>> specs = runtime != null ? runtime.buildToolSpecs(mode) : buildToolSpecs(mode);
 		List<Map<String, Object>> out = new ArrayList<>();
-		for (Map<String, Object> spec : buildToolSpecs(mode)) {
+		for (Map<String, Object> spec : specs) {
 			out.add(Map.of("type", "function", "function", spec));
 		}
 		return out;
 	}
 
-	private List<Map<String, Object>> buildAnthropicTools(AccessMode mode) {
+	private List<Map<String, Object>> buildAnthropicTools(AccessMode mode, ScopedAiRuntime runtime) {
+		List<Map<String, Object>> specs = runtime != null ? runtime.buildToolSpecs(mode) : buildToolSpecs(mode);
 		List<Map<String, Object>> out = new ArrayList<>();
-		for (Map<String, Object> spec : buildToolSpecs(mode)) {
+		for (Map<String, Object> spec : specs) {
 			out.add(Map.of(
 					"name", spec.get("name"),
 					"description", spec.get("description"),
@@ -1361,9 +1564,10 @@ public class AiAssistantController {
 	}
 
 	@SuppressWarnings("unchecked")
-	private List<Map<String, Object>> buildGeminiToolDeclarations(AccessMode mode) {
+	private List<Map<String, Object>> buildGeminiToolDeclarations(AccessMode mode, ScopedAiRuntime runtime) {
+		List<Map<String, Object>> specs = runtime != null ? runtime.buildToolSpecs(mode) : buildToolSpecs(mode);
 		List<Map<String, Object>> out = new ArrayList<>();
-		for (Map<String, Object> spec : buildToolSpecs(mode)) {
+		for (Map<String, Object> spec : specs) {
 			Map<String, Object> params = (Map<String, Object>) spec.get("parameters");
 			out.add(Map.of(
 					"name", spec.get("name"),

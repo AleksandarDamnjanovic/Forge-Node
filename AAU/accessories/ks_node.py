@@ -10,7 +10,8 @@ class node:
                 elementSwitches, valConditions, serials, funNames, timeLimits, unitType, slaveOf, masterOf: list,
                 delegateEpoh = None, delegateReading = None, delegateWriting = None, counters = None, signals = None,
                 delegateUsername = "", delegatePassword = "", delegateReadingMeta = None,
-                streamUser = "", streamPassword = "", streamControls = None, mainEpoch = None, phases = None):
+                streamUser = "", streamPassword = "", streamControls = None, mainEpoch = None, phases = None,
+                delegateUsers = None):
         self.__nodeIdex = nodeIndex
         self.__nodeName = nodeName
         self.__unitTopic = unitTopic
@@ -35,6 +36,7 @@ class node:
         self.__delegateWriting = delegateWriting if delegateWriting is not None else list()
         self.__delegateUsername = delegateUsername if delegateUsername is not None else ""
         self.__delegatePassword = delegatePassword if delegatePassword is not None else ""
+        self.__delegateUsers = list(delegateUsers) if delegateUsers is not None else list()
         self.__streamUser = streamUser if streamUser is not None else ""
         self.__streamPassword = streamPassword if streamPassword is not None else ""
         self.__streamControls = streamControls if streamControls is not None else list()
@@ -113,6 +115,12 @@ class node:
 
     def setDelegatePassword(self, password):
         self.__delegatePassword = "" if password is None else str(password)
+
+    def getDelegateUsers(self):
+        return self.__delegateUsers
+
+    def setDelegateUsers(self, users):
+        self.__delegateUsers = list(users) if users is not None else list()
 
     def getStreamUser(self):
         return self.__streamUser

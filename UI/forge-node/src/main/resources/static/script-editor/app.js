@@ -471,17 +471,30 @@ function renderWorkspace() {
             </div>
           </div>
         </div>
-        <div class="meta-grid" style="margin-top:10px;grid-template-columns:minmax(220px, 1fr) minmax(300px, 1.4fr);">
-          <div class="field-group">
-            <label class="field-label">Delegate Username <span>(for FN Delegate login)</span></label>
-            <input type="text" class="input input-mono input-sm" id="inpMetaDelegateUser" value="${escapeHtml(node.meta?.username ?? "")}" placeholder="e.g. livingroom_user" />
+        <div style="margin-top:12px;border-top:1px dashed var(--border);padding-top:10px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+            <span class="field-label" style="margin:0;">👥 Authorized Users <span>(serialized as <code>user "&lt;username&gt;" "&lt;sha256_hex&gt;"</code>)</span></span>
+            <button type="button" class="btn btn-secondary btn-xs" id="btnAddDelegateExtraUser">＋ Add User</button>
           </div>
-          <div class="field-group">
-            <label class="field-label">Delegate Password Hash <span>(SHA-256 hex)</span></label>
-            <div style="display:flex;gap:6px;align-items:center;">
-              <input type="text" class="input input-mono input-sm" id="inpMetaDelegatePass" value="${escapeHtml(node.meta?.password ?? "")}" placeholder="64-char SHA-256 hex" style="flex:1;min-width:0;" />
-              <button type="button" class="btn btn-secondary btn-sm" id="btnHashDelegatePass" title="Convert a plain-text password to SHA-256 hash" style="white-space:nowrap;">🔒 Hash Password</button>
-            </div>
+          <div id="delExtraUsersList" style="display:flex;flex-direction:column;gap:6px;">
+            ${(() => {
+              const rows = Array.isArray(node.meta?.users) ? [...node.meta.users] : [];
+              const legU = String(node.meta?.username ?? "").trim();
+              if (legU && !rows.some((r) => r?.username === legU)) {
+                rows.unshift({ username: legU, password: String(node.meta?.password ?? "").trim() });
+              }
+              if (rows.length === 0) {
+                return '<div style="font-size:12px;color:var(--text-muted);">No users configured yet. Click "+ Add User" to add a user with a 64-char SHA-256 hash.</div>';
+              }
+              return rows.map((du, uidx) => `
+              <div style="display:grid;grid-template-columns:minmax(160px,1fr) minmax(240px,1.5fr) auto auto;gap:6px;align-items:center;">
+                <input type="text" class="input input-mono input-sm inp-del-extra-user" data-uidx="${uidx}" value="${escapeHtml(du.username || "")}" placeholder="username" />
+                <input type="text" class="input input-mono input-sm inp-del-extra-pass" data-uidx="${uidx}" value="${escapeHtml(du.password || "")}" placeholder="64-char SHA-256 hex" />
+                <button type="button" class="btn btn-secondary btn-xs btn-hash-del-extra" data-uidx="${uidx}" title="Hash plaintext password into SHA-256 hex">🔒 Hash</button>
+                <button type="button" class="btn btn-danger btn-xs btn-rm-del-extra" data-uidx="${uidx}" title="Remove user">✕</button>
+              </div>
+            `).join("");
+            })()}
           </div>
         </div>
         `
@@ -2003,40 +2016,67 @@ function bindWorkspaceEvents(node) {
     });
   }
 
-  const inpMetaDelegateUser = document.getElementById("inpMetaDelegateUser");
-  if (inpMetaDelegateUser) {
-    inpMetaDelegateUser.addEventListener("input", (e) => {
-      if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3, username: "", password: "" };
-      node.meta.username = e.target.value.trim();
-      node.hasMetaBlock = true;
-      syncWithoutFullWorkspaceRerender();
-    });
-  }
+  const ensureDelegateUsersArray = () => {
+    if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3, username: "", password: "", users: [] };
+    if (!Array.isArray(node.meta.users)) node.meta.users = [];
+    const legU = String(node.meta.username ?? "").trim();
+    if (legU && !node.meta.users.some((r) => r?.username === legU)) {
+      node.meta.users.unshift({ username: legU, password: String(node.meta.password ?? "").trim() });
+    }
+    node.meta.username = "";
+    node.meta.password = "";
+  };
 
-  const inpMetaDelegatePass = document.getElementById("inpMetaDelegatePass");
-  if (inpMetaDelegatePass) {
-    inpMetaDelegatePass.addEventListener("input", (e) => {
-      if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3, username: "", password: "" };
-      node.meta.password = e.target.value.trim();
-      node.hasMetaBlock = true;
-      syncWithoutFullWorkspaceRerender();
-    });
-  }
-
-  const btnHashDelegatePass = document.getElementById("btnHashDelegatePass");
-  if (btnHashDelegatePass) {
-    btnHashDelegatePass.addEventListener("click", () => {
-      openDelegateHashDialog(async (plain) => {
-        const hash = await sha256Hex(plain);
-        if (!node.meta) node.meta = { master: null, slaves: [], epoh: 3, username: "", password: "" };
-        node.meta.password = hash;
-        node.hasMetaBlock = true;
-        if (inpMetaDelegatePass) inpMetaDelegatePass.value = hash;
+  document.getElementById("btnAddDelegateExtraUser")?.addEventListener("click", () => {
+    ensureDelegateUsersArray();
+    node.meta.users.push({ username: "", password: "" });
+    node.hasMetaBlock = true;
+    markDirtyAndSync();
+  });
+  document.querySelectorAll(".inp-del-extra-user").forEach((el) => {
+    el.addEventListener("input", () => {
+      ensureDelegateUsersArray();
+      const idx = Number(el.dataset.uidx);
+      if (node.meta.users[idx]) {
+        node.meta.users[idx].username = el.value.trim();
         syncWithoutFullWorkspaceRerender();
-        showToast("Password converted to SHA-256 hash");
+      }
+    });
+  });
+  document.querySelectorAll(".inp-del-extra-pass").forEach((el) => {
+    el.addEventListener("input", () => {
+      ensureDelegateUsersArray();
+      const idx = Number(el.dataset.uidx);
+      if (node.meta.users[idx]) {
+        node.meta.users[idx].password = el.value.trim();
+        syncWithoutFullWorkspaceRerender();
+      }
+    });
+  });
+  document.querySelectorAll(".btn-hash-del-extra").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.uidx);
+      openDelegateHashDialog(async (plain) => {
+        ensureDelegateUsersArray();
+        const hash = await sha256Hex(plain);
+        if (node.meta.users[idx]) {
+          node.meta.users[idx].password = hash;
+          const pInp = document.querySelector(`.inp-del-extra-pass[data-uidx="${idx}"]`);
+          if (pInp) pInp.value = hash;
+          syncWithoutFullWorkspaceRerender();
+          showToast("Password converted to SHA-256 hash");
+        }
       });
     });
-  }
+  });
+  document.querySelectorAll(".btn-rm-del-extra").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      ensureDelegateUsersArray();
+      const idx = Number(btn.dataset.uidx);
+      node.meta.users.splice(idx, 1);
+      markDirtyAndSync();
+    });
+  });
 
   const btnHashStreamPass = document.getElementById("btnHashStreamPass");
   if (btnHashStreamPass) {
@@ -3916,10 +3956,61 @@ function updateSaveButtonsState(valid, errorCount) {
   }
 }
 
+function updateAutoCorrectDiagButton(diags) {
+  const btnAuto = document.getElementById("btnAutoCorrectDiag");
+  if (!btnAuto || typeof getFnAutoCorrections !== "function") return;
+  const fixes = getFnAutoCorrections(appState.model);
+  if (fixes.length > 0 && diags.length > 0) {
+    btnAuto.classList.remove("hidden");
+    btnAuto.disabled = false;
+    btnAuto.textContent = `✨ Auto-Correct (${fixes.length})`;
+    btnAuto.title = fixes.slice(0, 6).join("\n") + (fixes.length > 6 ? `\n…and ${fixes.length - 6} more` : "");
+  } else {
+    btnAuto.classList.add("hidden");
+    btnAuto.disabled = true;
+    btnAuto.title = "";
+  }
+}
+
+function applyStudioAutoCorrect() {
+  if (typeof autoCorrectFnModel !== "function") return;
+  let targetModel = appState.model;
+  const codeText = getCurrentCodeText();
+  const serializedModel = serializeFnScript(appState.model);
+  if (codeText.trim() !== serializedModel.trim()) {
+    try {
+      const parsedFromCode = parseFnScript(codeText);
+      if (parsedFromCode && Array.isArray(parsedFromCode.nodes) && parsedFromCode.nodes.length > 0) {
+        targetModel = parsedFromCode;
+      }
+    } catch (_) {}
+  }
+
+  const { changes } = autoCorrectFnModel(targetModel);
+  if (!changes || changes.length === 0) {
+    showToast("No auto-correctable issues found.");
+    updateAutoCorrectDiagButton(getCurrentScriptValidation().diags);
+    return;
+  }
+
+  appState.model = targetModel;
+  const formatted = serializeFnScript(targetModel);
+  if (elCodeTextarea) {
+    elCodeTextarea.value = formatted;
+    updateCodeLineNumbers();
+  }
+  appState.currentCode = formatted;
+  localStorage.setItem(STORAGE_KEY, formatted);
+  localStorage.setItem(STORAGE_DIRTY_KEY, "1");
+  markDirtyAndSync();
+  showToast(`Auto-corrected ${changes.length} issue(s): ${changes.slice(0, 3).join("; ")}${changes.length > 3 ? ` (+${changes.length - 3} more)` : ""}`);
+}
+
 function renderDiagnostics() {
   const { diags, errors, warns, valid } = getCurrentScriptValidation();
   elDiagCount.textContent = diags.length;
   updateSaveButtonsState(valid, errors);
+  updateAutoCorrectDiagButton(diags);
 
   if (errors > 0) {
     elValidationBadge.className = "validation-pill error";
@@ -4441,8 +4532,10 @@ function bindCodePanelEvents() {
     const closeDiag = () => diagModal.classList.add("hidden");
     const btnCloseDiag = document.getElementById("btnCloseDiagnosticsModal");
     const btnFooterDiag = document.getElementById("btnFooterCloseDiagnostics");
+    const btnAutoCorrectDiag = document.getElementById("btnAutoCorrectDiag");
     if (btnCloseDiag) btnCloseDiag.addEventListener("click", closeDiag);
     if (btnFooterDiag) btnFooterDiag.addEventListener("click", closeDiag);
+    if (btnAutoCorrectDiag) btnAutoCorrectDiag.addEventListener("click", applyStudioAutoCorrect);
     diagModal.addEventListener("click", (e) => {
       if (e.target === diagModal) closeDiag();
     });

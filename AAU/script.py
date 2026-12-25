@@ -19,6 +19,7 @@ from accessories.ks_node import node
 from accessories.script_objects import *
 from accessories.node_factory import nodeFactory
 from accessories.ks_logger import logit
+from accessories import monitor_tracker
 
 # 📎 this function is called initially in order to process script and to create all of necessary objects
 def buildAll():
@@ -29,7 +30,7 @@ def buildAll():
     support.nodes = support.factory.getNodes()
 
 # 📎 this function is called both initially and on every rerun in order to process messages for scheduled or due nodes
-def refresh(targetNodes=None, now=None):
+def refresh(targetNodes=None, now=None, emit_telemetry=True):
     nowTs = time.monotonic() if now is None else float(now)
     if targetNodes is None:
         pending = [n for n in support.nodes if n.getType() not in ("DELEGATE", "STREAM")]
@@ -87,6 +88,9 @@ def refresh(targetNodes=None, now=None):
         candidateNext = nowTs + node.getNodeEpoh()
         if node.getNextRunAt() <= 0.0 or nowTs >= node.getNextRunAt() or candidateNext < node.getNextRunAt():
             node.setNextRunAt(candidateNext)
+
+    if emit_telemetry and support.nodes is not None:
+        monitor_tracker.check_element_changes(support.nodes)
 
     return executed
 

@@ -93,7 +93,10 @@
       <div class="topology-panel" style="height:260px;">
         <div class="topology-header">
           <h3>Diagnostics (<span id="diagCount">0</span>)</h3>
-          <span class="topology-hint">Live .fn Checks</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="btn btn-xs btn-primary hidden" id="btnAutoCorrectCodeDiag">✨ Auto-Correct</button>
+            <span class="topology-hint">Live .fn Checks</span>
+          </div>
         </div>
         <div class="diagnostics-list" id="diagnosticsList" style="padding:8px 10px;"></div>
       </div>
@@ -254,9 +257,26 @@
     </div>
   </div>
 
+  <!-- Validation & Diagnostics Modal -->
+  <div class="modal-backdrop hidden" id="diagnosticsModal">
+    <div class="modal" style="width:620px;max-width:95vw;">
+      <div class="modal-header">
+        <h3><span data-fn-icon="warn">⚠️</span> Script Validation &amp; Diagnostics (<span id="modalDiagCount">0</span>)</h3>
+        <button type="button" class="btn-icon" id="btnCloseDiagnosticsModal">✕</button>
+      </div>
+      <div class="modal-body" style="max-height:65vh;overflow-y:auto;">
+        <div class="diagnostics-list" id="modalDiagnosticsList" style="padding:0;"></div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary hidden" id="btnAutoCorrectDiag">✨ Auto-Correct</button>
+        <button type="button" class="btn btn-secondary" id="btnFooterCloseDiagnostics">Close</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="parser.js?v=12"></script>
-  <script src="code-editor.js?v=1"></script>
+  <script src="parser.js?v=13"></script>
+  <script src="code-editor.js?v=2"></script>
 </body>
 </html>

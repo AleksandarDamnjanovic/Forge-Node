@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Forge Node — Numerical Numpads</title>
+  <link rel="icon" type="image/png" href="Forge Node Studio Icon.png" />
+  <link rel="stylesheet" href="script-editor/styles.css?v=8" />
+  <script src="/theme.js?v=2"></script>
+  <style>
+    body { margin: 0; height: auto; min-height: 100vh; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; }
+    .np-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); flex: 1; min-height: 0; }
+    @media (max-width: 960px) { .np-layout { grid-template-columns: 1fr; } }
+    .np-sidebar {
+      border-right: 1px solid var(--border);
+      background: var(--bg-panel);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+    }
+    .np-item {
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      border-radius: 8px;
+      padding: 10px 12px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      transition: border-color .15s, background .15s;
+    }
+    .np-item:hover { border-color: var(--primary); }
+    .np-item.active {
+      border-color: var(--primary);
+      background: rgba(47, 129, 247, 0.12);
+      box-shadow: 0 0 0 1px rgba(47, 129, 247, 0.25);
+    }
+    .np-main { padding: 18px 22px 48px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+    .np-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(290px, 0.85fr); gap: 16px; align-items: start; }
+    @media (max-width: 1080px) { .np-grid { grid-template-columns: 1fr; } }
+    .np-card {
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      border-radius: 10px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .np-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .np-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      font-size: 11px;
+      font-weight: 700;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      color: var(--text-muted);
+    }
+    .np-badge.phase { color: var(--primary); }
+    .np-badge.delegate { color: #2ea043; }
+    .np-badge.viz2d { color: #8957e5; }
+    .np-badge.dashboard { color: #d97706; }
+    .np-keypad-preview {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--bg-panel);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-width: 340px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    .np-pin-display {
+      font-family: var(--font-mono);
+      font-size: 22px;
+      letter-spacing: 6px;
+      text-align: center;
+      min-height: 46px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      color: var(--text-main);
+    }
+    .np-pad-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .np-key {
+      height: 46px;
+      font-size: 16px;
+      font-weight: 700;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-main);
+      cursor: pointer;
+      transition: background .12s, border-color .12s, transform .08s;
+    }
+    .np-key:hover { border-color: var(--primary); background: var(--bg-hover, rgba(47,129,247,0.12)); }
+    .np-key:active { transform: scale(0.97); }
+    .np-key-action { font-size: 13px; color: var(--text-muted); }
+    .np-notice {
+      font-size: 12px;
+      line-height: 1.5;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid rgba(47, 129, 247, 0.35);
+      background: rgba(47, 129, 247, 0.08);
+      color: var(--text-main);
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="Forge Node Studio Icon.png" alt="Forge Node" class="brand-logo-img" />
+      <div>
+        <h1 class="brand-title">Numerical Numpad Studio</h1>
+        <span class="brand-subtitle">PIN-Protected Phases, Delegates, 2D Visuals &amp; User Dashboards</span>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a href="/index.html" class="btn btn-secondary btn-sm" style="text-decoration:none;">← Hub</a>
+      <a href="/visualization-2d.html" class="btn btn-secondary btn-sm" style="text-decoration:none;">🖼️ 2D Studio</a>
+      <a href="/user-dashboards.html" class="btn btn-secondary btn-sm" style="text-decoration:none;">🎛️ User Dashboards</a>
+      <button type="button" class="btn btn-primary btn-sm" id="btnNewNumpad">＋ New Numpad</button>
+    </div>
+  </header>
+
+  <main class="np-layout">
+    <aside class="np-sidebar">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <strong style="font-size:12.5px;text-transform:uppercase;color:var(--text-muted);letter-spacing:.5px;">
+          Numpads (<span id="npCount">0</span>)
+        </strong>
+      </div>
+      <div id="npList" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </aside>
+
+    <section class="np-main">
+      <div class="np-card" id="npEmptyState" style="text-align:center;padding:40px 20px;">
+        <h2 style="margin:0 0 8px;">Create or Select a Numerical Numpad</h2>
+        <p style="margin:0 0 14px;color:var(--text-muted);font-size:13px;">
+          Protect a Phase routine, a Delegate, a 2D Visual, or a User Dashboard behind a numerical PIN keypad. Numpad protection overrides existing delegate, 2D visual, or dashboard credentials.
+        </p>
+        <div>
+          <button type="button" class="btn btn-primary" id="btnEmptyCreateNumpad">＋ Create Numpad</button>
+        </div>
+      </div>
+
+      <div class="np-grid hidden" id="npWorkspace">
+        <div class="np-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:10px;">
+            <div>
+              <h2 id="npEditorHeading" style="margin:0;font-size:17px;">Configure Numpad</h2>
+              <div id="npEditorMeta" style="font-size:11.5px;color:var(--text-muted);margin-top:2px;"></div>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="btn btn-danger btn-sm hidden" id="btnDeleteNumpad">🗑️ Delete</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btnSaveNumpad">💾 Save Numpad</button>
+            </div>
+          </div>
+
+          <div class="np-form-grid">
+            <div class="form-row">
+              <label>Numpad Name *</label>
+              <input type="text" id="npName" class="input" placeholder="e.g. Front Gate Keypad" />
+            </div>
+            <div class="form-row">
+              <label>Description</label>
+              <input type="text" id="npDescription" class="input" placeholder="Optional label shown on keypad" />
+            </div>
+          </div>
+
+          <div class="np-form-grid">
+            <div class="form-row">
+              <label>Numerical Password (Digits 0–9) <span id="npPinStateBadge" style="font-weight:400;color:var(--text-muted);"></span></label>
+              <div style="display:flex;gap:6px;">
+                <input type="password" inputmode="numeric" pattern="[0-9]*" id="npPin" class="input input-mono" placeholder="e.g. 1234" autocomplete="new-password" style="flex:1;" />
+                <button type="button" class="btn btn-secondary btn-sm" id="btnTogglePinVis">👁️</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <label>Protected Functionality / Target Type</label>
+              <select id="npTargetType" class="select">
+                <option value="phase">Phase (Execute .fn phase routine)</option>
+                <option value="delegate">Delegate (Overrides delegate credentials)</option>
+                <option value="viz2d">2D Visual (Overrides visual credentials)</option>
+                <option value="dashboard">User Dashboard (Overrides dashboard credentials)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row" id="npTargetPickerRow">
+            <label id="npTargetLabel">Target</label>
+            <select id="npTargetSelect" class="select"></select>
+            <div id="npTargetHint" style="font-size:11.5px;color:var(--text-muted);margin-top:4px;"></div>
+          </div>
+
+          <div class="np-form-grid">
+            <div class="form-row">
+              <label>Wrong Password Message *</label>
+              <input type="text" id="npErrorMessage" class="input" placeholder="e.g. Wrong PIN — access denied!" />
+            </div>
+            <div class="form-row">
+              <label>Success Message (Optional)</label>
+              <input type="text" id="npSuccessMessage" class="input" placeholder="e.g. Access granted!" />
+            </div>
+          </div>
+
+          <div class="np-notice" id="npOverrideNotice">
+            When linked to a <strong>Delegate</strong>, <strong>2D Visual</strong>, or <strong>User Dashboard</strong>, this Numerical Numpad overrides existing user credentials. In <strong>DelegateAndroid</strong>, add this Numpad by name and users will be prompted for the PIN before unlocking the target.
+          </div>
+        </div>
+
+        <div class="np-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <strong style="font-size:13px;">🔢 Interactive Numpad Test</strong>
+            <span class="np-badge" id="npPreviewTargetBadge">Phase</span>
+          </div>
+          <div class="np-keypad-preview">
+            <div style="text-align:center;">
+              <div id="npPreviewTitle" style="font-weight:700;font-size:15px;">Keypad</div>
+              <div id="npPreviewDesc" style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">Enter numerical password</div>
+            </div>
+            <div class="np-pin-display" id="npPreviewDots">• • • •</div>
+            <div class="np-pad-grid" id="npPreviewKeys">
+              <button type="button" class="np-key" data-digit="1">1</button>
+              <button type="button" class="np-key" data-digit="2">2</button>
+              <button type="button" class="np-key" data-digit="3">3</button>
+              <button type="button" class="np-key" data-digit="4">4</button>
+              <button type="button" class="np-key" data-digit="5">5</button>
+              <button type="button" class="np-key" data-digit="6">6</button>
+              <button type="button" class="np-key" data-digit="7">7</button>
+              <button type="button" class="np-key" data-digit="8">8</button>
+              <button type="button" class="np-key" data-digit="9">9</button>
+              <button type="button" class="np-key np-key-action" data-action="clear">Clear</button>
+              <button type="button" class="np-key" data-digit="0">0</button>
+              <button type="button" class="np-key np-key-action" data-action="back">⌫</button>
+            </div>
+            <button type="button" class="btn btn-primary" id="btnTestNumpadUnlock" style="width:100%;">🔓 Test Saved Numpad</button>
+            <div id="npTestFeedback" class="hidden" style="font-size:12px;font-weight:600;text-align:center;padding:6px 8px;border-radius:6px;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast-container" id="toastContainer"></div>
+  <script src="/numpads.js?v=1"></script>
+</body>
+</html>

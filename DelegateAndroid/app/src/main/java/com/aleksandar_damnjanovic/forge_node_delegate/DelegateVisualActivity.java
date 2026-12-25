@@ -51,6 +51,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class DelegateVisualActivity extends AppCompatActivity {
 
     public static final String EXTRA_PROFILE_ID = "profile_id";
+    public static final String EXTRA_INLINE_PROFILE_JSON = "inline_profile_json";
 
     private DelegateSession session;
     private DelegateSession.DelegateProfile profile;
@@ -103,6 +104,9 @@ public class DelegateVisualActivity extends AppCompatActivity {
 
         String profileId = getIntent().getStringExtra(EXTRA_PROFILE_ID);
         profile = session.getProfileById(profileId);
+        if (profile == null && getIntent() != null) {
+            profile = DelegateSession.parseInlineProfile(getIntent().getStringExtra(EXTRA_INLINE_PROFILE_JSON));
+        }
         if (profile == null || !profile.isVisualProfile()) {
             Toast.makeText(this, "2D Visual configuration not found", Toast.LENGTH_SHORT).show();
             finish();

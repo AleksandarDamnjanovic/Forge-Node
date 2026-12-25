@@ -185,6 +185,54 @@ public class DelegateApiClient {
         return s;
     }
 
+    public static String normalizeDashboardSlug(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        if (s.isEmpty()) {
+            return "";
+        }
+        if (s.startsWith("http://") || s.startsWith("https://")) {
+            try {
+                String path = new URI(s).getPath();
+                s = path == null ? "" : path.trim();
+            } catch (Exception ignored) {
+            }
+        }
+        int q = s.indexOf('?');
+        if (q >= 0) s = s.substring(0, q);
+        int h = s.indexOf('#');
+        if (h >= 0) s = s.substring(0, h);
+        while (s.startsWith("/")) {
+            s = s.substring(1);
+        }
+        if (s.startsWith("api/u/")) {
+            s = s.substring("api/u/".length());
+        } else if (s.startsWith("u/")) {
+            s = s.substring(2);
+        }
+        int slash = s.indexOf('/');
+        if (slash >= 0) {
+            s = s.substring(0, slash);
+        }
+        return s.trim().toLowerCase(Locale.ROOT);
+    }
+
+    public static String extractServerRootFromDashboardUrl(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        if (!s.startsWith("http://") && !s.startsWith("https://")) {
+            return "";
+        }
+        try {
+            URI u = new URI(s);
+            if (u.getHost() == null || u.getHost().isEmpty()) {
+                return "";
+            }
+            String portPart = u.getPort() > 0 ? (":" + u.getPort()) : "";
+            return u.getScheme() + "://" + u.getHost() + portPart;
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
     public static String extractHost(String rawUrl) {
         if (rawUrl == null || rawUrl.trim().isEmpty()) {
             return "";
@@ -805,6 +853,76 @@ public class DelegateApiClient {
             postJson(url, token, new JSONObject());
         } catch (Exception ignored) {
         }
+    }
+
+    public JSONObject getUserDashboardConfig(String baseUrl, String slug, String token) throws Exception {
+        String cleanSlug = normalizeDashboardSlug(slug);
+        if (cleanSlug.isEmpty()) {
+            throw new IllegalArgumentException("Dashboard slug is required");
+        }
+        String url = normalizeBaseUrl(baseUrl) + "/api/u/" + URLEncoder.encode(cleanSlug, StandardCharsets.UTF_8.name()) + "/config";
+        return getJson(url, token);
+    }
+
+    public JSONObject loginUserDashboard(String baseUrl, String slug, String username, String password) throws Exception {
+        String cleanSlug = normalizeDashboardSlug(slug);
+        if (cleanSlug.isEmpty()) {
+            throw new IllegalArgumentException("Dashboard slug is required");
+        }
+        String url = normalizeBaseUrl(baseUrl) + "/api/u/" + URLEncoder.encode(cleanSlug, StandardCharsets.UTF_8.name()) + "/login";
+        JSONObject body = new JSONObject();
+        body.put("username", username == null ? "" : username.trim());
+        body.put("password", password == null ? "" : password);
+        return postJson(url, null, body);
+    }
+
+    public JSONObject launchUserDashboardWidget(String baseUrl, String slug, String token, String widgetId) throws Exception {
+        String cleanSlug = normalizeDashboardSlug(slug);
+        if (cleanSlug.isEmpty()) {
+            throw new IllegalArgumentException("Dashboard slug is required");
+        }
+        String url = normalizeBaseUrl(baseUrl) + "/api/u/" + URLEncoder.encode(cleanSlug, StandardCharsets.UTF_8.name()) + "/launch-widget";
+        JSONObject body = new JSONObject();
+        body.put("widgetId", widgetId == null ? "" : widgetId.trim());
+        return postJson(url, token, body);
+    }
+
+    public void logoutUserDashboard(String baseUrl, String slug, String token) {
+        if (baseUrl == null || baseUrl.trim().isEmpty() || token == null || token.isEmpty()) {
+            return;
+        }
+        String cleanSlug = normalizeDashboardSlug(slug);
+        if (cleanSlug.isEmpty()) {
+            return;
+        }
+        try {
+            String url = normalizeBaseUrl(baseUrl) + "/api/u/" + URLEncoder.encode(cleanSlug, StandardCharsets.UTF_8.name()) + "/logout";
+            postJson(url, token, new JSONObject());
+        } catch (Exception ignored) {
+        }
+    }
+
+    public JSONObject resolveNumpad(String baseUrl, String idOrName) throws Exception {
+        String needle = idOrName == null ? "" : idOrName.trim();
+        if (needle.isEmpty()) {
+            throw new IllegalArgumentException("Numpad name or ID is required");
+        }
+        String url = normalizeBaseUrl(baseUrl) + "/api/numpads/public/resolve?query="
+                + URLEncoder.encode(needle, StandardCharsets.UTF_8.name());
+        return getJson(url, null);
+    }
+
+    public JSONObject unlockNumpad(String baseUrl, String idOrName, String pin) throws Exception {
+        String needle = idOrName == null ? "" : idOrName.trim();
+        if (needle.isEmpty()) {
+            throw new IllegalArgumentException("Numpad identifier is required");
+        }
+        String url = normalizeBaseUrl(baseUrl) + "/api/numpads/public/"
+                + URLEncoder.encode(needle, StandardCharsets.UTF_8.name()).replace("+", "%20")
+                + "/unlock";
+        JSONObject body = new JSONObject();
+        body.put("pin", pin == null ? "" : pin.trim());
+        return postJson(url, null, body);
     }
 
     public byte[] fetchVisualImageBytes(String baseUrl, String token, String imageUrlOrFilename) throws Exception {

@@ -132,10 +132,14 @@ class nodeFactory:
                 return varText
             if n.getType() == "DELEGATE":
                 varText = f"{varText}\t\tepoh={n.getDelegateEpoh()}\n"
-                if n.getDelegateUsername():
-                    varText = f'{varText}\t\tusername="{n.getDelegateUsername()}"\n'
-                if n.getDelegatePassword():
-                    varText = f'{varText}\t\tpassword="{n.getDelegatePassword()}"\n'
+                dUsers = n.getDelegateUsers() if hasattr(n, "getDelegateUsers") else []
+                for du_name, du_pass in dUsers:
+                    varText = f'{varText}\t\tuser "{du_name}" "{du_pass}"\n'
+                if not dUsers:
+                    if n.getDelegateUsername():
+                        varText = f'{varText}\t\tusername="{n.getDelegateUsername()}"\n'
+                    if n.getDelegatePassword():
+                        varText = f'{varText}\t\tpassword="{n.getDelegatePassword()}"\n'
                 return varText
             if n.getSlaveOf() != None:
                 varText = f"{varText}\t\tmaster = {n.getSlaveOf()}\n"
@@ -724,6 +728,20 @@ class nodeFactory:
 
             targetNode = self.getNodeByIndex(targetIdx)
             if delegateNode is not None and targetNode is not None:
+                isReadOnlyTarget = False
+                for sen in targetNode.getSensors():
+                    if sen.getReadings() == matchedVarName:
+                        isReadOnlyTarget = True
+                        break
+                if not isReadOnlyTarget and hasattr(targetNode, "getSignals"):
+                    for sig in targetNode.getSignals():
+                        if sig.getReadings() == matchedVarName:
+                            isReadOnlyTarget = True
+                            break
+                if isReadOnlyTarget:
+                    logit(f"Delegate node {delegateNode.getNodeIndex()} cannot write to read-only sensor/signal variable {matchedVarName}.", 2)
+                    continue
+
                 isElementProg = False
                 for sw in targetNode.getElementSwitches():
                     if sw.getValue() == matchedVarName and sw.getForce() != matchedVarName:

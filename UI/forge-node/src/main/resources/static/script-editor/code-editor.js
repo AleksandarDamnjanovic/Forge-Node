@@ -227,17 +227,32 @@
     });
 
     // Diagnostics
-    elDiagCount.textContent = diags.length;
-    if (diags.length === 0) {
-      elDiagnosticsList.innerHTML = `
-        <div class="empty-state" style="color:var(--success);border-color:rgba(63,185,80,0.3);padding:12px;">
-          ✓ All syntax &amp; AAU .fn semantic checks passed.
-        </div>
-      `;
-      return;
-    }
+    const fixCount = typeof getFnAutoCorrections === "function" ? getFnAutoCorrections(model).length : 0;
+    const syncAutoBtn = (btn) => {
+      if (!btn) return;
+      if (fixCount > 0 && diags.length > 0) {
+        btn.classList.remove("hidden");
+        btn.disabled = false;
+        btn.textContent = `✨ Auto-Correct (${fixCount})`;
+      } else {
+        btn.classList.add("hidden");
+        btn.disabled = true;
+      }
+    };
+    syncAutoBtn(document.getElementById("btnAutoCorrectCodeDiag"));
+    syncAutoBtn(document.getElementById("btnAutoCorrectDiag"));
 
-    elDiagnosticsList.innerHTML = diags
+    const modalDiagCount = document.getElementById("modalDiagCount");
+    const modalDiagnosticsList = document.getElementById("modalDiagnosticsList");
+    elDiagCount.textContent = diags.length;
+    if (modalDiagCount) modalDiagCount.textContent = diags.length;
+
+    const emptyHtml = `
+      <div class="empty-state" style="color:var(--success);border-color:rgba(63,185,80,0.3);padding:12px;">
+        ✓ All syntax &amp; AAU .fn semantic checks passed.
+      </div>
+    `;
+    const diagsHtml = diags
       .map((d) => {
         const hasNode = d.nodeIndex !== "-" && !isNaN(Number(d.nodeIndex));
         const loc = hasNode ? `Node #${escapeHtml(d.nodeIndex)}` : "Script";
@@ -253,9 +268,49 @@
       })
       .join("");
 
+    elDiagnosticsList.innerHTML = diags.length === 0 ? emptyHtml : diagsHtml;
+    if (modalDiagnosticsList) {
+      modalDiagnosticsList.innerHTML = diags.length === 0 ? emptyHtml : diagsHtml;
+    }
+
     elDiagnosticsList.querySelectorAll(".diag-jump").forEach((btn) => {
       btn.addEventListener("click", () => jumpToLine(findNodeLine(btn.dataset.nodeId)));
     });
+    if (modalDiagnosticsList) {
+      modalDiagnosticsList.querySelectorAll(".diag-jump").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.getElementById("diagnosticsModal")?.classList.add("hidden");
+          jumpToLine(findNodeLine(btn.dataset.nodeId));
+        });
+      });
+    }
+  }
+
+  function applyCodeAutoCorrect() {
+    if (typeof autoCorrectFnModel !== "function") return;
+    let parsed;
+    try {
+      parsed = parseFnScript(elEditor.value);
+    } catch (_) {
+      parsed = state.model;
+    }
+    if (!parsed || !Array.isArray(parsed.nodes) || parsed.nodes.length === 0) {
+      showToast("Cannot auto-correct: no valid node blocks parsed", true);
+      return;
+    }
+    const { model: corrected, changes } = autoCorrectFnModel(parsed);
+    if (!changes || changes.length === 0) {
+      showToast("No auto-correctable issues found.");
+      renderOutlineAndDiagnostics();
+      return;
+    }
+    elEditor.value = serializeFnScript(corrected);
+    state.model = corrected;
+    state.isDirty = true;
+    updateEditorVisuals();
+    renderOutlineAndDiagnostics();
+    syncDraftToLocalStorage();
+    showToast(`Auto-corrected ${changes.length} issue(s): ${changes.slice(0, 3).join("; ")}${changes.length > 3 ? ` (+${changes.length - 3} more)` : ""}`);
   }
 
   function updateSaveButtonsState(valid, errorCount) {
@@ -368,7 +423,7 @@
       },
       {
         label: `node [DELEGATE] #${nextId}`,
-        insert: `${nextId}("Delegate_${nextId}", "del_${nextId}", [DELEGATE]){\n    <meta>\n        epoh=3\n        username="admin1"\n    </meta>\n    <reading>\n    </reading>\n    <writing>\n    </writing>\n}`,
+        insert: `${nextId}("Delegate_${nextId}", "del_${nextId}", [DELEGATE]){\n    <meta>\n        epoh=3\n        user "admin1" ""\n    </meta>\n    <reading>\n    </reading>\n    <writing>\n    </writing>\n}`,
         kind: "node",
         meta: "Full DELEGATE block",
       },
@@ -774,6 +829,23 @@
       state.nodeFilter = e.target.value;
       renderOutlineAndDiagnostics();
     });
+
+    const diagModal = document.getElementById("diagnosticsModal");
+    if (elValidationBadge && diagModal) {
+      elValidationBadge.title = "Click to inspect validation details & Auto-Correct";
+      elValidationBadge.addEventListener("click", () => {
+        renderOutlineAndDiagnostics();
+        diagModal.classList.remove("hidden");
+      });
+      const closeDiag = () => diagModal.classList.add("hidden");
+      document.getElementById("btnCloseDiagnosticsModal")?.addEventListener("click", closeDiag);
+      document.getElementById("btnFooterCloseDiagnostics")?.addEventListener("click", closeDiag);
+      diagModal.addEventListener("click", (e) => {
+        if (e.target === diagModal) closeDiag();
+      });
+    }
+    document.getElementById("btnAutoCorrectCodeDiag")?.addEventListener("click", applyCodeAutoCorrect);
+    document.getElementById("btnAutoCorrectDiag")?.addEventListener("click", applyCodeAutoCorrect);
 
     document.getElementById("btnFormatCode").addEventListener("click", formatScript);
     document.getElementById("btnSyncStudio").addEventListener("click", () => {

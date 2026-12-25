@@ -79,6 +79,9 @@ public class MqttBridgeController {
 	@org.springframework.context.annotation.Lazy
 	private StreamerController streamerController;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private MonitorService monitorService;
+
 	public MqttBridgeController(
 			@Value("${expose-mqtt:true}") String exposeMqttValue,
 			@org.springframework.beans.factory.annotation.Autowired(required = false) @org.springframework.context.annotation.Lazy AauConfigController aauConfigController,
@@ -367,6 +370,9 @@ public class MqttBridgeController {
 			Files.deleteIfExists(logFile);
 			activeBridgePort = requestedPort;
 			mirrorToFullConfiguration();
+			if (monitorService != null) {
+				monitorService.recordAdminAction("MQTT Bridge Started", "port=" + activeBridgePort);
+			}
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
 					"running", true,
@@ -386,6 +392,9 @@ public class MqttBridgeController {
 	public synchronized ResponseEntity<Map<String, Object>> stopBridgeEndpoint() {
 		stopBridgeGently();
 		mirrorToFullConfiguration();
+		if (monitorService != null) {
+			monitorService.recordAdminAction("MQTT Bridge Stopped", "port=" + activeBridgePort);
+		}
 		return ResponseEntity.ok(Map.of(
 				"ok", true,
 				"running", isBridgeListening(),
@@ -495,6 +504,9 @@ public class MqttBridgeController {
 				localRunning = aauConfigController.isLocalAauRunning();
 			}
 			mirrorToFullConfiguration();
+			if (monitorService != null) {
+				monitorService.recordAdminAction("Default Script Changed", "file=" + fileName);
+			}
 			Map<String, Object> resp = new LinkedHashMap<>();
 			resp.put("ok", true);
 			resp.put("defaultScript", fileName);
@@ -1903,6 +1915,9 @@ public class MqttBridgeController {
 		try {
 			applyLocalMosquittoSetupInternal();
 			mirrorToFullConfiguration();
+			if (monitorService != null) {
+				monitorService.recordAdminAction("Local MQTT Config Applied", "applied=true");
+			}
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
 					"localConfigApplied", true,
@@ -1937,6 +1952,9 @@ public class MqttBridgeController {
 				}
 			}
 			mirrorToFullConfiguration();
+			if (monitorService != null) {
+				monitorService.recordAdminAction("Local MQTT Started", "running=" + isMosquittoServiceActive());
+			}
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
 					"localConfigApplied", isLocalConfigApplied(),
@@ -1973,6 +1991,9 @@ public class MqttBridgeController {
 			boolean running = isMosquittoServiceActive();
 			boolean applied = isLocalConfigApplied();
 			mirrorToFullConfiguration();
+			if (!running && monitorService != null) {
+				monitorService.recordAdminAction("Local MQTT Stopped", "running=false");
+			}
 			if (running) {
 				String psDetails = "";
 				try {
@@ -2150,6 +2171,10 @@ public class MqttBridgeController {
 
 			// 6. Mirror changes to main full-configuration.conf
 			mirrorToFullConfiguration();
+			if (monitorService != null) {
+				monitorService.recordAdminAction("Local MQTT Users Synced",
+						"added=" + addedCount + ", deleted=" + deleteUserNames.size() + ", total=" + mergedUsers.size());
+			}
 
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
@@ -2188,6 +2213,7 @@ public class MqttBridgeController {
 		}
 		try (Stream<Path> stream = Files.list(dir)) {
 			stream.filter(Files::isRegularFile)
+					.filter(p -> !MonitorService.isMonitorArtifactFile(p.getFileName().toString()))
 					.sorted()
 					.forEach(p -> {
 						String name = p.getFileName().toString();
@@ -2481,6 +2507,9 @@ public class MqttBridgeController {
 
 			Map<String, Object> resp = new LinkedHashMap<>(buildCertsStatusMap());
 			resp.put("backupDir", "SHARED/" + folderName);
+			if (monitorService != null) {
+				monitorService.recordAdminAction("Certificates Backed Up", "dir=SHARED/" + folderName);
+			}
 			return ResponseEntity.ok(resp);
 		} catch (Exception e) {
 			Map<String, Object> err = new LinkedHashMap<>(buildCertsStatusMap());
@@ -2516,6 +2545,9 @@ public class MqttBridgeController {
 
 			Map<String, Object> resp = new LinkedHashMap<>(buildCertsStatusMap());
 			resp.put("restoredFrom", "SHARED/" + backupDir.getFileName().toString());
+			if (monitorService != null) {
+				monitorService.recordAdminAction("Certificates Restored", "from=SHARED/" + backupDir.getFileName().toString());
+			}
 			return ResponseEntity.ok(resp);
 		} catch (Exception e) {
 			Map<String, Object> err = new LinkedHashMap<>(buildCertsStatusMap());
@@ -2529,6 +2561,9 @@ public class MqttBridgeController {
 	public synchronized ResponseEntity<Map<String, Object>> deleteCerts() {
 		try {
 			executeHelperScript("removeCerts.sh", null);
+			if (monitorService != null) {
+				monitorService.recordAdminAction("Certificates Deleted", "Removed ca.crt, broker.crt, broker.key");
+			}
 			return ResponseEntity.ok(buildCertsStatusMap());
 		} catch (Exception e) {
 			Map<String, Object> err = new LinkedHashMap<>(buildCertsStatusMap());
@@ -2577,6 +2612,9 @@ public class MqttBridgeController {
 				status.put("ok", false);
 				status.put("error", "createCerts.sh completed, but certificates were not found in SHARED/");
 				return ResponseEntity.status(500).body(status);
+			}
+			if (monitorService != null) {
+				monitorService.recordAdminAction("Certificates Created", "cn=" + safeCommonName);
 			}
 			return ResponseEntity.ok(status);
 		} catch (Exception e) {
@@ -2772,7 +2810,11 @@ public class MqttBridgeController {
 
 	@PostMapping(value = "/publish", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<String> publish(@RequestBody(required = false) String rawBody) {
-		return proxyPost("/api/publish", rawBody);
+		ResponseEntity<String> res = proxyPost("/api/publish", rawBody);
+		if (monitorService != null && res.getStatusCode().is2xxSuccessful()) {
+			monitorService.recordAdminAction("Manual MQTT Published", rawBody == null ? "" : (rawBody.length() > 240 ? rawBody.substring(0, 240) + "..." : rawBody));
+		}
+		return res;
 	}
 
 	@GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

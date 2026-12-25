@@ -52,6 +52,9 @@ public class AuConfigController {
 	@org.springframework.context.annotation.Lazy
 	private InstanceConfigController instanceConfigController;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private MonitorService monitorService;
+
 	private void mirrorToFullConfiguration() {
 		if (instanceConfigController != null) {
 			instanceConfigController.mirrorIfPreconfiguredAndPresent();
@@ -495,6 +498,9 @@ public class AuConfigController {
 	public synchronized ResponseEntity<Map<String, Object>> createNewApiKeyEndpoint() {
 		try {
 			String key = regenerateApiKey();
+			if (monitorService != null) {
+				monitorService.recordAdminAction("AU API Key Regenerated", "path=" + API_KEY_REL_PATH);
+			}
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
 					"apiKey", key,
@@ -551,6 +557,9 @@ public class AuConfigController {
 							"error", "Empty response received from AU server."
 					));
 				}
+				if (monitorService != null) {
+					monitorService.recordAdminAction("AI Tool Executed", "au_command=" + (command.length() > 200 ? command.substring(0, 200) + "..." : command));
+				}
 				return ResponseEntity.ok(Map.of(
 						"ok", true,
 						"response", respText
@@ -598,6 +607,9 @@ public class AuConfigController {
 		resp.put("auPort", this.auPort);
 		resp.put("auRunning", isLocalAuRunning());
 		resp.put("auConfigured", isAuConfigReady());
+		if (monitorService != null) {
+			monitorService.recordAdminAction("AU Settings Changed", "exposeAu=" + this.exposeAu + ", auPort=" + this.auPort);
+		}
 		return ResponseEntity.ok(resp);
 	}
 
@@ -673,6 +685,7 @@ public class AuConfigController {
 		}
 		try (Stream<Path> stream = Files.list(dir)) {
 			stream.filter(Files::isRegularFile)
+					.filter(p -> !MonitorService.isMonitorArtifactFile(p.getFileName().toString()))
 					.sorted()
 					.forEach(p -> {
 						String name = p.getFileName().toString();
@@ -851,6 +864,9 @@ public class AuConfigController {
 				));
 			}
 			startupLog.toFile().deleteOnExit();
+			if (monitorService != null) {
+				monitorService.recordAdminAction("AU Started", "port=" + this.auPort);
+			}
 
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
@@ -889,6 +905,9 @@ public class AuConfigController {
 		localAuProcess = null;
 		readAndCleanupStartupLog(localAuStartupLog);
 		localAuStartupLog = null;
+		if (monitorService != null) {
+			monitorService.recordAdminAction("AU Stopped", "port=" + this.auPort);
+		}
 		return ResponseEntity.ok(Map.of(
 				"ok", true,
 				"auRunning", false,

@@ -65,6 +65,7 @@ def parseNodes(factory, __nodes, __globalVars):
             delegateWriting = list()
             delegateUsername = ""
             delegatePassword = ""
+            delegateUsers = list()
             delegateSyncGroups = dict()
             streamUser = ""
             streamPassword = ""
@@ -118,6 +119,10 @@ def parseNodes(factory, __nodes, __globalVars):
                                     val = val[1:-1]
                                 delegatePassword = val
                                 streamPassword = val
+                            elif unitType == "DELEGATE" and m.startswith("user") and "=" not in m:
+                                usrM = re.match(r'^user\s+"([^"]+)"\s+"([^"]*)"\s*$', m)
+                                if usrM:
+                                    delegateUsers.append((usrM.group(1).strip(), usrM.group(2).strip()))
                             elif m.startswith("user") and "=" in m:
                                 val = m.split("=", 1)[1].strip()
                                 if len(val) >= 2 and val.startswith('"') and val.endswith('"'):
@@ -261,7 +266,8 @@ def parseNodes(factory, __nodes, __globalVars):
             __nodes.append(node(unitIndex, unitName, unitTopic, list(), list(), list(), list(),
                                 list(), list(), list(), list(), list(), unitType, slaveOf, masterOf,
                                 delegateEpoh, delegateReading, delegateWriting, list(), list(),
-                                delegateUsername, delegatePassword, delegateReadingMeta))
+                                delegateUsername, delegatePassword, delegateReadingMeta,
+                                delegateUsers=delegateUsers))
             continue
 
         try:

@@ -1183,3 +1183,8 @@
 *** 13.12.2026 22:28:43 *** MESSAGE: Processing script
 *** 20.12.2026 21:04:22 *** MESSAGE: Processing script
 *** 20.12.2026 21:09:53 *** MESSAGE: Processing script
+*** 23.12.2026 21:49:23 *** WARNING: Delegate node 2 cannot write to read-only sensor/signal variable $temp.
+*** 23.12.2026 21:49:23 *** WARNING: Delegate node 2 cannot write to read-only sensor/signal variable $sig.
+*** 23.12.2026 21:49:36 *** WARNING: Delegate node 2 cannot write to read-only sensor/signal variable $temp.
+*** 23.12.2026 21:49:36 *** WARNING: Delegate node 2 cannot write to read-only sensor/signal variable $sig.
+*** 23.12.2026 21:49:36 *** WARNING: Delegate write type validation failed for RI_1_$f1_1 (expected string): 'NoneType' object has no attribute 'getGlobalVars'

@@ -19,6 +19,7 @@ import support
 import script
 import sys, os
 from accessories.ks_logger import logit
+from accessories import monitor_tracker
 import traceback
 
 wakeupEvent = threading.Event()
@@ -226,7 +227,8 @@ class running(threading.Thread):
   # 📎 entry point
 if __name__ == "__main__":
     script.buildAll()
-    script.refresh()
+    script.refresh(emit_telemetry=False)
+    monitor_tracker.seed_baseline(support.nodes)
 
     clients = dict()
 

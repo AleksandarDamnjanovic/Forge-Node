@@ -119,9 +119,11 @@
         .map((r) => (r && typeof r === "object" ? `array ${r.ref}` : r))
         .join(", ") || "none";
       const writes = (n.delegateWriting || []).map((w) => `${w.type} ${w.ref}`).join(", ") || "none";
+      const userNames = (n.meta?.users || []).map((u) => u?.username).filter(Boolean);
+      const userLabel = userNames.length > 0 ? userNames.join(", ") : (n.meta?.username || "(unset)");
       extra = `
         <div class="hud-section">
-          <div><strong>epoh:</strong> ${esc(n.meta?.epoh ?? 3)}s · <strong>user:</strong> ${esc(n.meta?.username || "(unset)")}</div>
+          <div><strong>epoh:</strong> ${esc(n.meta?.epoh ?? 3)}s · <strong>users:</strong> ${esc(userLabel)}</div>
           <div><strong>&lt;reading&gt;:</strong> <code>${esc(reads)}</code></div>
           <div><strong>&lt;writing&gt;:</strong> <code>${esc(writes)}</code></div>
         </div>
@@ -1025,47 +1027,60 @@
 
     async function fetchStateAndRender(force = false) {
       if (destroyed || draggedEntityId) return;
-      const [fnRes, aauRes, mqttRes, auRes, streamerRes] = await Promise.all([
-        fetch("/api/working-fn", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
-        fetch("/api/aau/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
-        fetch("/api/mqtt/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
-        fetch("/api/au/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
-        fetch("/api/streamer/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
-      ]);
+      let nodes = [];
+      let sys = {};
+      let sigPayload = null;
 
-      if (destroyed) return;
+      if (typeof options.stateFetcher === "function") {
+        const fetched = await options.stateFetcher();
+        if (destroyed || !fetched) return;
+        nodes = Array.isArray(fetched.nodes) ? fetched.nodes : [];
+        sys = fetched.sys && typeof fetched.sys === "object" ? fetched.sys : {};
+        sigPayload = { nodes, sys };
+      } else {
+        const [fnRes, aauRes, mqttRes, auRes, streamerRes] = await Promise.all([
+          fetch("/api/working-fn", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch("/api/aau/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch("/api/mqtt/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch("/api/au/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch("/api/streamer/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
+        ]);
 
-      let scriptText = fnRes && fnRes.content ? fnRes.content : "";
-      if (!scriptText.trim()) {
-        try {
-          scriptText = localStorage.getItem("forge_node_studio_code_v1") || "";
-        } catch (_) {}
+        if (destroyed) return;
+
+        let scriptText = fnRes && fnRes.content ? fnRes.content : "";
+        if (!scriptText.trim()) {
+          try {
+            scriptText = localStorage.getItem("forge_node_studio_code_v1") || "";
+          } catch (_) {}
+        }
+        const model = scriptText.trim() && typeof global.parseFnScript === "function"
+          ? global.parseFnScript(scriptText)
+          : { nodes: [] };
+        nodes = model.nodes || [];
+
+        sys = {
+          aauLocal: aauRes ? !aauRes.remoteAau : false,
+          aauRunning: aauRes ? Boolean(aauRes.localAauRunning) : false,
+          mqttLocal: mqttRes ? !mqttRes.remoteMqtt : false,
+          mqttRunning: mqttRes ? Boolean(mqttRes.localMqttRunning) : false,
+          mqttIp: mqttRes?.config?.ip || "remote",
+          mqttPort: mqttRes?.config?.port || 8883,
+          auLocal: auRes ? Boolean(auRes.exposeAu) : false,
+          auRunning: auRes ? Boolean(auRes.auRunning) : false,
+          auPort: auRes?.auPort || 10010,
+          streamerConnected: streamerRes ? Boolean(streamerRes.connected) : false,
+          streamerUrl: streamerRes?.streamerUrl || "",
+          attachedStreamIndices: Array.isArray(streamerRes?.attachedIndices) ? streamerRes.attachedIndices.map((x) => Number(x)) : [],
+        };
+        sigPayload = { scriptText, sys };
       }
-      const model = scriptText.trim() && typeof global.parseFnScript === "function"
-        ? global.parseFnScript(scriptText)
-        : { nodes: [] };
-      const nodes = model.nodes || [];
-
-      const sys = {
-        aauLocal: aauRes ? !aauRes.remoteAau : false,
-        aauRunning: aauRes ? Boolean(aauRes.localAauRunning) : false,
-        mqttLocal: mqttRes ? !mqttRes.remoteMqtt : false,
-        mqttRunning: mqttRes ? Boolean(mqttRes.localMqttRunning) : false,
-        mqttIp: mqttRes?.config?.ip || "remote",
-        mqttPort: mqttRes?.config?.port || 8883,
-        auLocal: auRes ? Boolean(auRes.exposeAu) : false,
-        auRunning: auRes ? Boolean(auRes.auRunning) : false,
-        auPort: auRes?.auPort || 10010,
-        streamerConnected: streamerRes ? Boolean(streamerRes.connected) : false,
-        streamerUrl: streamerRes?.streamerUrl || "",
-        attachedStreamIndices: Array.isArray(streamerRes?.attachedIndices) ? streamerRes.attachedIndices.map((x) => Number(x)) : [],
-      };
 
       if (onStateUpdate) {
         onStateUpdate({ nodes, sys });
       }
 
-      const sig = JSON.stringify({ scriptText, sys });
+      const sig = JSON.stringify(sigPayload);
       if (force || sig !== lastStateSignature) {
         lastStateSignature = sig;
         renderDiagram(nodes, sys);

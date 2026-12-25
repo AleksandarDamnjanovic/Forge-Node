@@ -15,6 +15,7 @@ import java.util.UUID;
 public class DelegateSession {
     private static final String PREFS = "fn_delegate_prefs";
     private static final String KEY_PROFILES = "delegate_profiles";
+    private static final String KEY_APP_STYLE = "app_style";
 
     // Legacy single-delegate keys for one-time migration
     private static final String KEY_SERVER_URL = "server_url";
@@ -29,6 +30,8 @@ public class DelegateSession {
         public static final String TYPE_DELEGATE = "delegate";
         public static final String TYPE_STREAM = "stream";
         public static final String TYPE_VISUAL = "visual";
+        public static final String TYPE_USER_DASHBOARD = "dashboard";
+        public static final String TYPE_NUMPAD = "numpad";
 
         public String id;
         public String profileType;
@@ -48,6 +51,16 @@ public class DelegateSession {
         public String delegateJson;
         public String visualSetName;
         public String visualJson;
+        public String dashboardSlug;
+        public String dashboardTitle;
+        public boolean dashboardRequiresAuth;
+        public String dashboardAuthMode;
+        public String dashboardPreferredStyle;
+        public String numpadId;
+        public String numpadName;
+        public String numpadTargetType;
+        public String numpadTargetLabel;
+        public transient boolean ephemeral;
         public String iconKey;
 
         public DelegateProfile() {
@@ -69,6 +82,16 @@ public class DelegateSession {
             this.delegateJson = "";
             this.visualSetName = "";
             this.visualJson = "";
+            this.dashboardSlug = "";
+            this.dashboardTitle = "";
+            this.dashboardRequiresAuth = false;
+            this.dashboardAuthMode = "";
+            this.dashboardPreferredStyle = "";
+            this.numpadId = "";
+            this.numpadName = "";
+            this.numpadTargetType = "";
+            this.numpadTargetLabel = "";
+            this.ephemeral = false;
             this.iconKey = DelegateIcons.DEFAULT_KEY;
         }
 
@@ -80,7 +103,36 @@ public class DelegateSession {
             return TYPE_VISUAL.equalsIgnoreCase(profileType);
         }
 
+        public boolean isUserDashboardProfile() {
+            return TYPE_USER_DASHBOARD.equalsIgnoreCase(profileType);
+        }
+
+        public boolean isNumpadProfile() {
+            return TYPE_NUMPAD.equalsIgnoreCase(profileType);
+        }
+
         public String getDisplayTitle() {
+            if (isNumpadProfile()) {
+                if (numpadName != null && !numpadName.trim().isEmpty()) {
+                    return numpadName.trim();
+                }
+                if (delegateName != null && !delegateName.trim().isEmpty()) {
+                    return delegateName.trim();
+                }
+                return "Numerical Numpad";
+            }
+            if (isUserDashboardProfile()) {
+                if (dashboardTitle != null && !dashboardTitle.trim().isEmpty()) {
+                    return dashboardTitle.trim();
+                }
+                if (delegateName != null && !delegateName.trim().isEmpty()) {
+                    return delegateName.trim();
+                }
+                if (dashboardSlug != null && !dashboardSlug.trim().isEmpty()) {
+                    return "/u/" + dashboardSlug.trim();
+                }
+                return "User Dashboard";
+            }
             if (isVisualProfile()) {
                 if (visualSetName != null && !visualSetName.trim().isEmpty()) {
                     return visualSetName.trim();
@@ -168,7 +220,11 @@ public class DelegateSession {
                 obj.put("id", id == null ? UUID.randomUUID().toString() : id);
                 String resolvedType = isStreamProfile()
                         ? TYPE_STREAM
-                        : (isVisualProfile() ? TYPE_VISUAL : TYPE_DELEGATE);
+                        : (isVisualProfile()
+                        ? TYPE_VISUAL
+                        : (isUserDashboardProfile()
+                        ? TYPE_USER_DASHBOARD
+                        : (isNumpadProfile() ? TYPE_NUMPAD : TYPE_DELEGATE)));
                 obj.put("profileType", resolvedType);
                 obj.put("serverUrl", serverUrl == null ? "" : serverUrl);
                 obj.put("streamerUrl", streamerUrl == null ? "" : streamerUrl);
@@ -186,6 +242,15 @@ public class DelegateSession {
                 obj.put("delegateJson", delegateJson == null ? "" : delegateJson);
                 obj.put("visualSetName", visualSetName == null ? "" : visualSetName);
                 obj.put("visualJson", visualJson == null ? "" : visualJson);
+                obj.put("dashboardSlug", dashboardSlug == null ? "" : dashboardSlug);
+                obj.put("dashboardTitle", dashboardTitle == null ? "" : dashboardTitle);
+                obj.put("dashboardRequiresAuth", dashboardRequiresAuth);
+                obj.put("dashboardAuthMode", dashboardAuthMode == null ? "" : dashboardAuthMode);
+                obj.put("dashboardPreferredStyle", dashboardPreferredStyle == null ? "" : dashboardPreferredStyle);
+                obj.put("numpadId", numpadId == null ? "" : numpadId);
+                obj.put("numpadName", numpadName == null ? "" : numpadName);
+                obj.put("numpadTargetType", numpadTargetType == null ? "" : numpadTargetType);
+                obj.put("numpadTargetLabel", numpadTargetLabel == null ? "" : numpadTargetLabel);
                 obj.put("iconKey", DelegateIcons.resolve(iconKey).key);
             } catch (Exception ignored) {
             }
@@ -218,6 +283,15 @@ public class DelegateSession {
             p.delegateJson = obj.optString("delegateJson", "");
             p.visualSetName = obj.optString("visualSetName", "");
             p.visualJson = obj.optString("visualJson", "");
+            p.dashboardSlug = obj.optString("dashboardSlug", "");
+            p.dashboardTitle = obj.optString("dashboardTitle", "");
+            p.dashboardRequiresAuth = obj.optBoolean("dashboardRequiresAuth", false);
+            p.dashboardAuthMode = obj.optString("dashboardAuthMode", "");
+            p.dashboardPreferredStyle = obj.optString("dashboardPreferredStyle", "");
+            p.numpadId = obj.optString("numpadId", "");
+            p.numpadName = obj.optString("numpadName", "");
+            p.numpadTargetType = obj.optString("numpadTargetType", "");
+            p.numpadTargetLabel = obj.optString("numpadTargetLabel", "");
             p.iconKey = DelegateIcons.resolve(obj.optString("iconKey", "")).key;
             if (p.delegateName.isEmpty() && !p.delegateJson.isEmpty()) {
                 p.applyDelegateJson(p.delegateJson);
@@ -243,6 +317,14 @@ public class DelegateSession {
     public DelegateSession(Context context) {
         this.prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         ensureMigrated();
+    }
+
+    public String getAppStyle() {
+        return DelegateTheme.resolveStyleKey(prefs.getString(KEY_APP_STYLE, DelegateTheme.STYLE_LIGHT));
+    }
+
+    public void setAppStyle(String style) {
+        prefs.edit().putString(KEY_APP_STYLE, DelegateTheme.resolveStyleKey(style)).apply();
     }
 
     private synchronized void ensureMigrated() {
@@ -317,7 +399,7 @@ public class DelegateSession {
     public synchronized DelegateProfile findDuplicate(String rawServerUrl, int delegateIndex, String topicOrName, String excludeProfileId) {
         String normalizedUrl = DelegateApiClient.normalizeBaseUrl(rawServerUrl);
         for (DelegateProfile p : getProfiles()) {
-            if (p.isStreamProfile() || p.isVisualProfile()) {
+            if (p.isStreamProfile() || p.isVisualProfile() || p.isUserDashboardProfile() || p.isNumpadProfile()) {
                 continue;
             }
             if (excludeProfileId != null && excludeProfileId.equals(p.id)) {
@@ -380,6 +462,64 @@ public class DelegateSession {
         return null;
     }
 
+    public synchronized DelegateProfile findDuplicateDashboard(String rawServerUrl, String slug, String excludeProfileId) {
+        String normalizedUrl = DelegateApiClient.normalizeBaseUrl(rawServerUrl);
+        String cleanSlug = DelegateApiClient.normalizeDashboardSlug(slug);
+        for (DelegateProfile p : getProfiles()) {
+            if (!p.isUserDashboardProfile()) {
+                continue;
+            }
+            if (excludeProfileId != null && excludeProfileId.equals(p.id)) {
+                continue;
+            }
+            if (!normalizedUrl.equalsIgnoreCase(DelegateApiClient.normalizeBaseUrl(p.serverUrl))) {
+                continue;
+            }
+            String pSlug = DelegateApiClient.normalizeDashboardSlug(p.dashboardSlug);
+            if (!cleanSlug.isEmpty() && cleanSlug.equals(pSlug)) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    public synchronized DelegateProfile findDuplicateNumpad(String rawServerUrl, String numpadId, String numpadName, String excludeProfileId) {
+        String normalizedUrl = DelegateApiClient.normalizeBaseUrl(rawServerUrl);
+        String cleanId = numpadId == null ? "" : numpadId.trim();
+        String cleanName = numpadName == null ? "" : numpadName.trim().toLowerCase(java.util.Locale.ROOT);
+        for (DelegateProfile p : getProfiles()) {
+            if (!p.isNumpadProfile()) {
+                continue;
+            }
+            if (excludeProfileId != null && excludeProfileId.equals(p.id)) {
+                continue;
+            }
+            if (!normalizedUrl.equalsIgnoreCase(DelegateApiClient.normalizeBaseUrl(p.serverUrl))) {
+                continue;
+            }
+            if (!cleanId.isEmpty() && cleanId.equals(p.numpadId == null ? "" : p.numpadId.trim())) {
+                return p;
+            }
+            if (!cleanName.isEmpty() && cleanName.equals(p.numpadName == null ? "" : p.numpadName.trim().toLowerCase(java.util.Locale.ROOT))) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    public static DelegateProfile parseInlineProfile(String rawJson) {
+        if (rawJson == null || rawJson.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            DelegateProfile p = DelegateProfile.fromJson(new JSONObject(rawJson));
+            p.ephemeral = true;
+            return p;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public synchronized void addProfile(DelegateProfile profile) {
         List<DelegateProfile> list = getProfiles();
         list.add(profile);
@@ -387,7 +527,7 @@ public class DelegateSession {
     }
 
     public synchronized void updateProfile(DelegateProfile updated) {
-        if (updated == null || updated.id == null) {
+        if (updated == null || updated.id == null || updated.ephemeral) {
             return;
         }
         List<DelegateProfile> list = getProfiles();

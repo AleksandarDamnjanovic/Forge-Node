@@ -55,6 +55,9 @@ public class StreamerController {
 	private volatile List<Integer> attachedIndices = new ArrayList<>();
 	private volatile String lastSyncError = "";
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private MonitorService monitorService;
+
 	public StreamerController() {
 		this.httpClient = buildTrustAllHttpClient();
 	}
@@ -168,6 +171,9 @@ public class StreamerController {
 			resp.put("attachedIndices", this.attachedIndices);
 			resp.put("streamCount", syncRes.streamCount);
 			resp.put("delegateCount", syncRes.delegateCount);
+			if (monitorService != null) {
+				monitorService.recordAdminAction("Companion Service Connected", "fn-streamer: " + url + " (streams=" + syncRes.streamCount + ")");
+			}
 			return ResponseEntity.ok(resp);
 		} catch (Exception e) {
 			this.connected = false;
@@ -178,6 +184,9 @@ public class StreamerController {
 			}
 			if (detail == null || detail.isBlank()) {
 				detail = e.getClass().getSimpleName();
+			}
+			if (monitorService != null) {
+				monitorService.recordAdminAction("Companion Service Error", "fn-streamer connect failed: " + detail);
 			}
 			return ResponseEntity.status(502).body(Map.of("ok", false, "error", "Failed to connect to fn-streamer: " + detail));
 		}
@@ -199,6 +208,9 @@ public class StreamerController {
 		this.certsSent = false;
 		this.attachedIndices = new ArrayList<>();
 		this.lastSyncError = "";
+		if (monitorService != null) {
+			monitorService.recordAdminAction("Companion Service Disconnected", "fn-streamer disconnected");
+		}
 		return ResponseEntity.ok(Map.of(
 				"ok", true,
 				"connected", false,
@@ -336,6 +348,15 @@ public class StreamerController {
 					"extension", extension
 			));
 			HttpResponse<String> resp = postToStreamer(streamerUrl + endpoint, streamerUser, streamerPass, json);
+			if (monitorService != null && resp.statusCode() < 300) {
+				monitorService.recordEvent(
+						state == 1 ? "Stream Channel Opened" : "Stream Channel Closed",
+						"topic:" + topic,
+						"var=" + varName + ", mode=" + mode + ", ext=" + extension,
+						"AAU",
+						MonitorService.currentRequest()
+				);
+			}
 			return ResponseEntity.status(resp.statusCode()).body(Map.of("ok", resp.statusCode() < 300));
 		} catch (Exception e) {
 			return ResponseEntity.status(502).body(Map.of("ok", false, "error", e.getMessage()));
