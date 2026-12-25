@@ -3988,4 +3988,123 @@ class ForgeNodeApplicationTests {
 			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie));
 		}
 	}
+
+	@Test
+	void userDashboardAnalyticsMultiElementSelectionFiltersEndToEnd() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path dashFile = root.resolve("AAU/script/user-dashboards/dashboards.json");
+		String origDashJson = java.nio.file.Files.exists(dashFile) ? java.nio.file.Files.readString(dashFile) : null;
+
+		try {
+			String[] elEvents = new String[] {
+					"{\"typeName\":\"Element State Changed\",\"subject\":\"node:1 switch \\\"Pump\\\"\",\"value\":\"0 -> 1\",\"source\":\"AAU\"}",
+					"{\"typeName\":\"Element State Changed\",\"subject\":\"node:2 sensor \\\"Temp\\\"\",\"value\":\"20 -> 24\",\"source\":\"AAU\"}",
+					"{\"typeName\":\"Element State Changed\",\"subject\":\"node:3 signal \\\"Volt\\\"\",\"value\":\"220 -> 230\",\"source\":\"AAU\"}"
+			};
+			for (String ev : elEvents) {
+				mockMvc.perform(post("/api/monitor/internal/event")
+								.with(req -> { req.setRemoteAddr("127.0.0.1"); return req; })
+								.contentType(MediaType.APPLICATION_JSON)
+								.content(ev))
+						.andExpect(status().isOk());
+			}
+
+			String dashPayload = """
+					{
+					  "name": "Multi Element Dash",
+					  "slug": "multi-el-dash",
+					  "widgets": [
+					    {
+					      "type": "analytics",
+					      "title": "Pump + Temp Only",
+					      "config": {
+					        "plots": [
+					          {
+					            "trackMode": "element",
+					            "chartType": "step",
+					            "window": "24h",
+					            "xAxisTitle": "Timestamp",
+					            "yAxisTitle": "State / Temp",
+					            "elementFilters": ["node:1 switch \\"Pump\\"", "node:2 sensor \\"Temp\\""],
+					            "elementLabels": {
+					              "node:1 switch \\"Pump\\"": "Main Pump"
+					            }
+					          }
+					        ]
+					      }
+					    }
+					  ]
+					}
+					""";
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(dashPayload))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.elementFilters.length()").value(2))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].elementFilters[0]").value("node:1 switch \"Pump\""))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].elementFilters[1]").value("node:2 sensor \"Temp\""))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].xAxisTitle").value("Timestamp"))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].yAxisTitle").value("State / Temp"))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].elementLabels['node:1 switch \"Pump\"']").value("Main Pump"));
+
+			mockMvc.perform(get("/api/u/multi-el-dash/config"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.widgets[0].config.plots[0].xAxisTitle").value("Timestamp"))
+					.andExpect(jsonPath("$.widgets[0].config.plots[0].yAxisTitle").value("State / Temp"))
+					.andExpect(jsonPath("$.widgets[0].config.plots[0].elementLabels['node:1 switch \"Pump\"']").value("Main Pump"));
+
+			// Query scoped /api/u/multi-el-dash/analytics with multiple selected elementFilter params
+			mockMvc.perform(get("/api/u/multi-el-dash/analytics")
+							.param("window", "24h")
+							.param("elementFilter", "node:1 switch \"Pump\"")
+							.param("elementFilter", "node:2 sensor \"Temp\""))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.summary.totalMatching").value(2))
+					.andExpect(jsonPath("$.elementTransitions.length()").value(2))
+					.andExpect(jsonPath("$.elementTransitions[0].element").value("node:1 switch \"Pump\""))
+					.andExpect(jsonPath("$.elementTransitions[1].element").value("node:2 sensor \"Temp\""));
+
+			// Admin /api/monitor/analytics also supports multi elementFilter params
+			mockMvc.perform(get("/api/monitor/analytics")
+							.cookie(tokenCookie)
+							.param("window", "24h")
+							.param("elementFilter", "node:1 switch \"Pump\"")
+							.param("elementFilter", "node:2 sensor \"Temp\""))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.summary.totalMatching").value(2));
+
+			// Studio & chart scripts ship multi-element checkbox picker, custom legend alias & axis label inputs
+			mockMvc.perform(get("/user-dashboards.js").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-elem-chk")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-elem-alias")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-xlabel")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-ylabel")));
+
+			mockMvc.perform(get("/analytics-charts.js"))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("elementFilters")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("elementLabels")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("xAxisTitle")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("yAxisTitle")));
+		} finally {
+			if (origDashJson != null) java.nio.file.Files.writeString(dashFile, origDashJson);
+			else java.nio.file.Files.deleteIfExists(dashFile);
+			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie));
+		}
+	}
 }

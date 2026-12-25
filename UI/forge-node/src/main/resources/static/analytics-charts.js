@@ -106,6 +106,21 @@
   }
 
   function buildAnalyticsSpec(analyticsData, cfg = {}) {
+    const res = _buildRawAnalyticsSpec(analyticsData, cfg);
+    const xLbl = String(cfg.xAxisTitle || "").trim();
+    const yLbl = String(cfg.yAxisTitle || "").trim();
+    if (res && res.spec && res.spec.encoding) {
+      if (xLbl && res.spec.encoding.x) {
+        res.spec.encoding.x = Object.assign({}, res.spec.encoding.x, { title: xLbl });
+      }
+      if (yLbl && res.spec.encoding.y) {
+        res.spec.encoding.y = Object.assign({}, res.spec.encoding.y, { title: yLbl });
+      }
+    }
+    return res;
+  }
+
+  function _buildRawAnalyticsSpec(analyticsData, cfg = {}) {
     const d = analyticsData || {};
     const trackMode = String(cfg.trackMode || "").toLowerCase();
 
@@ -113,14 +128,26 @@
       const mark = String(cfg.chartType || (trackMode === "element" ? "step" : "bar"));
 
       if (trackMode === "element") {
-        const elemFilter = String(cfg.elementFilter || "").trim();
+        const elemList = Array.isArray(cfg.elementFilters)
+          ? cfg.elementFilters.map((x) => String(x || "").trim()).filter(Boolean)
+          : [];
+        const singleElem = String(cfg.elementFilter || "").trim();
+        if (singleElem && !elemList.includes(singleElem)) elemList.push(singleElem);
+        const elemSet = elemList.length > 0 ? new Set(elemList) : null;
+        const aliases = (cfg.elementLabels && typeof cfg.elementLabels === "object") ? cfg.elementLabels : {};
+        const resolveAlias = (raw) => {
+          const custom = aliases[raw];
+          return (typeof custom === "string" && custom.trim()) ? custom.trim() : raw;
+        };
         const allTrans = d.elementTransitions || [];
-        const filtered = elemFilter ? allTrans.filter((t) => t.element === elemFilter) : allTrans;
+        const filtered = (elemSet ? allTrans.filter((t) => elemSet.has(t.element)) : allTrans)
+          .map((t) => Object.assign({}, t, { element: resolveAlias(t.element) }));
+        const isSingleElem = elemList.length === 1;
 
         if (mark === "donut" || mark === "pie") {
           const valMap = new Map();
           filtered.forEach((t) => {
-            const label = elemFilter ? (t.newValue || "(empty)") : `${t.element}: ${t.newValue || "(empty)"}`;
+            const label = isSingleElem ? (t.newValue || "(empty)") : `${t.element}: ${t.newValue || "(empty)"}`;
             valMap.set(label, (valMap.get(label) || 0) + 1);
           });
           const values = Array.from(valMap.entries())

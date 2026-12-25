@@ -842,9 +842,19 @@ public class UserDashboardController {
 		String ipVal = isAdminFilter ? stringVal(rawCfg.get("ipAddress")) : "";
 		String plotTitle = stringVal(rawCfg.get("title"));
 		if (plotTitle.length() > 80) plotTitle = plotTitle.substring(0, 80);
+		String xAxisTitle = stringVal(rawCfg.get("xAxisTitle"));
+		if (xAxisTitle.length() > 80) xAxisTitle = xAxisTitle.substring(0, 80);
+		String yAxisTitle = stringVal(rawCfg.get("yAxisTitle"));
+		if (yAxisTitle.length() > 80) yAxisTitle = yAxisTitle.substring(0, 80);
+
+		List<String> elementFilters = sanitizeElementFilters(rawCfg.get("elementFilters"), rawCfg.get("elementFilter"));
+		String singleElem = elementFilters.size() == 1 ? elementFilters.get(0) : "";
+		Map<String, String> elementLabels = sanitizeElementLabels(rawCfg.get("elementLabels"));
 
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("title", plotTitle);
+		out.put("xAxisTitle", xAxisTitle);
+		out.put("yAxisTitle", yAxisTitle);
 		out.put("trackMode", trackMode);
 		out.put("isAdminFilter", isAdminFilter);
 		out.put("chartRole", role);
@@ -856,9 +866,44 @@ public class UserDashboardController {
 		out.put("category", stringVal(rawCfg.get("category")));
 		out.put("subject", subjectVal);
 		out.put("ipAddress", ipVal);
-		out.put("elementFilter", stringVal(rawCfg.get("elementFilter")));
+		out.put("elementFilter", singleElem);
+		out.put("elementFilters", elementFilters);
+		out.put("elementLabels", elementLabels);
 		out.put("targetFilter", stringVal(rawCfg.get("targetFilter")));
 		out.put("autoRefresh", autoRefresh);
+		return out;
+	}
+
+	private static Map<String, String> sanitizeElementLabels(Object rawLabelsObj) {
+		Map<String, String> out = new LinkedHashMap<>();
+		if (!(rawLabelsObj instanceof Map<?, ?> map)) return out;
+		for (Map.Entry<?, ?> e : map.entrySet()) {
+			String k = stringVal(e.getKey());
+			String v = stringVal(e.getValue());
+			if (k.isEmpty() || v.isEmpty()) continue;
+			if (k.length() > 160) k = k.substring(0, 160);
+			if (v.length() > 80) v = v.substring(0, 80);
+			out.put(k, v);
+			if (out.size() >= 64) break;
+		}
+		return out;
+	}
+
+	private static List<String> sanitizeElementFilters(Object rawListObj, Object rawSingleObj) {
+		List<String> out = new ArrayList<>();
+		if (rawListObj instanceof List<?> list) {
+			for (Object o : list) {
+				String s = stringVal(o);
+				if (!s.isEmpty() && !out.contains(s)) {
+					out.add(s);
+					if (out.size() >= 64) break;
+				}
+			}
+		}
+		String single = stringVal(rawSingleObj);
+		if (!single.isEmpty() && !out.contains(single) && out.size() < 64) {
+			out.add(single);
+		}
 		return out;
 	}
 
@@ -1966,7 +2011,8 @@ public class UserDashboardController {
 			@RequestParam(value = "typeName", required = false) String typeName,
 			@RequestParam(value = "subject", required = false) String subject,
 			@RequestParam(value = "ipAddress", required = false) String ipAddress,
-			@RequestParam(value = "elementFilter", required = false) String elementFilter,
+			@RequestParam(value = "elementFilter", required = false) List<String> elementFilter,
+			@RequestParam(value = "elementFilters", required = false) List<String> elementFilters,
 			@RequestParam(value = "targetFilter", required = false) String targetFilter) {
 		try {
 			Map<String, Object> dash = findDashboardBySlugLocked(rawSlug);
@@ -1983,6 +2029,11 @@ public class UserDashboardController {
 				return ResponseEntity.status(503).body(Map.of("ok", false, "error", "Monitor service unavailable"));
 			}
 
+			List<String> mergedElems = sanitizeElementFilters(elementFilters, null);
+			for (String e : sanitizeElementFilters(elementFilter, null)) {
+				if (!mergedElems.contains(e)) mergedElems.add(e);
+			}
+
 			Map<String, Object> filters = new LinkedHashMap<>();
 			filters.put("window", window);
 			filters.put("bucket", bucket);
@@ -1990,7 +2041,8 @@ public class UserDashboardController {
 			filters.put("typeName", typeName == null ? "" : typeName.trim());
 			filters.put("subject", subject == null ? "" : subject.trim());
 			filters.put("ipAddress", ipAddress == null ? "" : ipAddress.trim());
-			filters.put("elementFilter", elementFilter == null ? "" : elementFilter.trim());
+			filters.put("elementFilters", mergedElems);
+			filters.put("elementFilter", mergedElems.size() == 1 ? mergedElems.get(0) : "");
 			filters.put("targetFilter", targetFilter == null ? "" : targetFilter.trim());
 			return ResponseEntity.ok(monitorService.getAnalytics(filters));
 		} catch (Exception e) {
@@ -2496,8 +2548,10 @@ public class UserDashboardController {
 		filters.put("bucket", stringVal(pCfg.get("bucket")).isEmpty() ? "auto" : stringVal(pCfg.get("bucket")));
 		filters.put("category", stringVal(pCfg.get("category")));
 		filters.put("subject", stringVal(pCfg.get("subject")));
+		List<String> elFilters = sanitizeElementFilters(pCfg.get("elementFilters"), pCfg.get("elementFilter"));
 		filters.put("ipAddress", Boolean.TRUE.equals(pCfg.get("isAdminFilter")) ? stringVal(pCfg.get("ipAddress")) : "");
-		filters.put("elementFilter", stringVal(pCfg.get("elementFilter")));
+		filters.put("elementFilters", elFilters);
+		filters.put("elementFilter", elFilters.size() == 1 ? elFilters.get(0) : "");
 		filters.put("targetFilter", stringVal(pCfg.get("targetFilter")));
 		return monitorService.getAnalytics(filters);
 	}

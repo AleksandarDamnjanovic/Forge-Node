@@ -101,7 +101,8 @@ public class MonitorController {
 			@RequestParam(value = "typeName", required = false) String typeName,
 			@RequestParam(value = "subject", required = false) String subject,
 			@RequestParam(value = "ipAddress", required = false) String ipAddress,
-			@RequestParam(value = "elementFilter", required = false) String elementFilter,
+			@RequestParam(value = "elementFilter", required = false) List<String> elementFilter,
+			@RequestParam(value = "elementFilters", required = false) List<String> elementFilters,
 			@RequestParam(value = "targetFilter", required = false) String targetFilter) {
 		try {
 			Map<String, Object> filters = new LinkedHashMap<>();
@@ -111,7 +112,21 @@ public class MonitorController {
 			if (typeName != null && !typeName.isBlank()) filters.put("typeName", typeName.trim());
 			if (subject != null && !subject.isBlank()) filters.put("subject", subject.trim());
 			if (ipAddress != null && !ipAddress.isBlank()) filters.put("ipAddress", ipAddress.trim());
-			if (elementFilter != null && !elementFilter.isBlank()) filters.put("elementFilter", elementFilter.trim());
+			List<String> mergedElems = new java.util.ArrayList<>();
+			if (elementFilters != null) {
+				for (String e : elementFilters) {
+					if (e != null && !e.isBlank() && !mergedElems.contains(e.trim())) mergedElems.add(e.trim());
+				}
+			}
+			if (elementFilter != null) {
+				for (String e : elementFilter) {
+					if (e != null && !e.isBlank() && !mergedElems.contains(e.trim())) mergedElems.add(e.trim());
+				}
+			}
+			if (!mergedElems.isEmpty()) {
+				filters.put("elementFilters", mergedElems);
+				if (mergedElems.size() == 1) filters.put("elementFilter", mergedElems.get(0));
+			}
 			if (targetFilter != null && !targetFilter.isBlank()) filters.put("targetFilter", targetFilter.trim());
 			return ResponseEntity.ok(monitorService.getAnalytics(filters));
 		} catch (Exception e) {

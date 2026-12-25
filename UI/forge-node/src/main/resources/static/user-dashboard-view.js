@@ -909,9 +909,14 @@
           category: pCfg.category || "",
           subject: pCfg.subject || "",
           ipAddress: pCfg.isAdminFilter ? (pCfg.ipAddress || "") : "",
-          elementFilter: pCfg.elementFilter || "",
           targetFilter: pCfg.targetFilter || "",
         });
+        const elList = Array.isArray(pCfg.elementFilters)
+          ? pCfg.elementFilters.filter(Boolean)
+          : (pCfg.elementFilter ? [pCfg.elementFilter] : []);
+        for (const ef of elList) {
+          p.append("elementFilter", ef);
+        }
         try {
           const res = await fetch(`/api/u/${encodeURIComponent(runtime.slug)}/analytics?${p.toString()}`, {
             headers: authHeaders(),

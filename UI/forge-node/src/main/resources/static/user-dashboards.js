@@ -72,6 +72,10 @@
         isAdminFilter: false,
         ipAddress: "",
         elementFilter: "",
+        elementFilters: [],
+        elementLabels: {},
+        xAxisTitle: "",
+        yAxisTitle: "",
         targetFilter: "",
         chartType: "bar",
         window: "24h",
@@ -86,6 +90,10 @@
             isAdminFilter: false,
             ipAddress: "",
             elementFilter: "",
+            elementFilters: [],
+            elementLabels: {},
+            xAxisTitle: "",
+            yAxisTitle: "",
             targetFilter: "",
             chartType: "bar",
             window: "24h",
@@ -549,7 +557,12 @@
       if (mode === "user") {
         scopeDesc = p0.subject ? `User: ${p0.subject}` : "All Users";
       } else if (mode === "element") {
-        scopeDesc = p0.elementFilter ? `Element: ${p0.elementFilter}` : "All Elements";
+        const elList = Array.isArray(p0.elementFilters) && p0.elementFilters.length > 0
+          ? p0.elementFilters
+          : (p0.elementFilter ? [p0.elementFilter] : []);
+        scopeDesc = elList.length === 1
+          ? `Element: ${elList[0]}`
+          : (elList.length > 1 ? `${elList.length} Elements` : "All Elements");
       } else if (mode === "target") {
         const tgt = (state.analyticsCatalog?.targets || []).find((t) => t.value === p0.targetFilter);
         scopeDesc = tgt ? tgt.label : (p0.targetFilter || "Select target");
@@ -784,6 +797,10 @@
             isAdminFilter: Boolean(cfg.isAdminFilter),
             ipAddress: cfg.ipAddress || "",
             elementFilter: cfg.elementFilter || "",
+            elementFilters: Array.isArray(cfg.elementFilters) ? cfg.elementFilters.slice() : (cfg.elementFilter ? [cfg.elementFilter] : []),
+            elementLabels: (cfg.elementLabels && typeof cfg.elementLabels === "object") ? Object.assign({}, cfg.elementLabels) : {},
+            xAxisTitle: cfg.xAxisTitle || "",
+            yAxisTitle: cfg.yAxisTitle || "",
             targetFilter: cfg.targetFilter || "",
             chartType: cfg.chartType || "bar",
             window: cfg.window || "24h",
@@ -968,6 +985,8 @@
           const p = state.editingPlotsDraft[pi];
           if (!p) return;
           p.title = box.querySelector(".wc-p-title")?.value.trim() || "";
+          p.xAxisTitle = box.querySelector(".wc-p-xlabel")?.value.trim() || "";
+          p.yAxisTitle = box.querySelector(".wc-p-ylabel")?.value.trim() || "";
           p.trackMode = box.querySelector(".wc-p-mode")?.value || "system";
           p.chartType = box.querySelector(".wc-p-type")?.value || "bar";
           p.theme = box.querySelector(".wc-p-theme")?.value || "ggplot2";
@@ -984,7 +1003,16 @@
             p.subject = "";
             p.isAdminFilter = false;
             p.ipAddress = "";
-            p.elementFilter = box.querySelector(".wc-p-elem")?.value || "";
+            const checkedElems = Array.from(box.querySelectorAll(".wc-p-elem-chk:checked")).map((cb) => cb.value);
+            p.elementFilters = checkedElems;
+            p.elementFilter = checkedElems.length === 1 ? checkedElems[0] : "";
+            const lblMap = {};
+            box.querySelectorAll(".wc-p-elem-alias").forEach((inp) => {
+              const k = inp.dataset.elem;
+              const v = inp.value.trim();
+              if (k && v) lblMap[k] = v;
+            });
+            p.elementLabels = lblMap;
             p.targetFilter = "";
           } else if (p.trackMode === "target") {
             p.subject = "";
@@ -1029,13 +1057,37 @@
               </div>`;
           } else if (m === "element") {
             const elems = catalog.elements || [];
-            const elOpts = [`<option value="">All Monitored Elements</option>`].concat(
-              elems.map((el) => `<option value="${esc(el.value)}" ${p.elementFilter === el.value ? "selected" : ""}>${esc(el.label)}</option>`)
-            );
+            const selectedArr = Array.isArray(p.elementFilters) && p.elementFilters.length > 0
+              ? p.elementFilters
+              : (p.elementFilter ? [p.elementFilter] : []);
+            const selectedSet = new Set(selectedArr);
+            const labelsMap = (p.elementLabels && typeof p.elementLabels === "object") ? p.elementLabels : {};
+            const cntLabel = selectedSet.size === 0 ? "All Monitored Elements" : `${selectedSet.size} selected`;
+            const elChecksHtml = elems.length > 0
+              ? elems.map((el) => `
+                  <div class="wc-p-elem-item" data-search="${esc(String(el.label || el.value).toLowerCase())}" style="display:flex;align-items:center;gap:8px;padding:3px 2px;">
+                    <label class="checkbox-label" style="flex:1;min-width:0;margin:0;font-size:12px;">
+                      <input type="checkbox" class="wc-p-elem-chk" value="${esc(el.value)}" ${selectedSet.has(el.value) ? "checked" : ""} />
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(el.label)}">${esc(el.label)}</span>
+                    </label>
+                    <input type="text" class="input input-sm wc-p-elem-alias" data-elem="${esc(el.value)}" value="${esc(labelsMap[el.value] || "")}" placeholder="Custom legend name…" maxlength="80" style="width:175px;flex-shrink:0;" />
+                  </div>
+                `).join("")
+              : `<div style="font-size:12px;color:var(--text-muted);padding:4px;">No monitored elements configured in Telemetry yet.</div>`;
             dynHtml = `
-              <div class="form-row">
-                <label>Select Element</label>
-                <select class="select wc-p-elem">${elOpts.join("")}</select>
+              <div class="form-row" style="gap:6px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <label style="margin:0;">Select Elements (<span class="wc-p-elem-cnt">${cntLabel}</span>)</label>
+                  <div style="display:flex;gap:6px;">
+                    <button type="button" class="btn btn-xs btn-secondary wc-p-elem-all">All</button>
+                    <button type="button" class="btn btn-xs btn-secondary wc-p-elem-none">Clear (All)</button>
+                  </div>
+                </div>
+                <input type="search" class="input input-sm wc-p-elem-search" placeholder="Filter switches, sensors, signals…" />
+                <div class="wc-p-elem-list" style="max-height:185px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:6px 8px;display:flex;flex-direction:column;gap:3px;background:var(--bg-input);">
+                  ${elChecksHtml}
+                </div>
+                <div style="font-size:11px;color:var(--text-muted);">Check elements to include and optionally type a custom legend name beside each (blank keeps the script name).</div>
               </div>`;
           } else if (m === "target") {
             const targets = catalog.targets || [];
@@ -1105,6 +1157,14 @@
                     <option value="all" ${p.window === "all" ? "selected" : ""}>All Time</option>
                   </select>
                 </div>
+                <div class="form-row">
+                  <label>X-Axis Label (optional)</label>
+                  <input type="text" class="input input-sm wc-p-xlabel" value="${esc(p.xAxisTitle || "")}" placeholder="Auto (e.g. Time)" maxlength="80" />
+                </div>
+                <div class="form-row">
+                  <label>Y-Axis Label (optional)</label>
+                  <input type="text" class="input input-sm wc-p-ylabel" value="${esc(p.yAxisTitle || "")}" placeholder="Auto (e.g. Temperature °C)" maxlength="80" />
+                </div>
               </div>
               ${dynHtml}
             </div>
@@ -1133,6 +1193,45 @@
             state.editingPlotsDraft.splice(pi, 1);
             renderPlotsEditor();
           });
+
+          const updateElemCnt = () => {
+            const n = box.querySelectorAll(".wc-p-elem-chk:checked").length;
+            const span = box.querySelector(".wc-p-elem-cnt");
+            if (span) span.textContent = n === 0 ? "All Monitored Elements" : `${n} selected`;
+          };
+          box.querySelectorAll(".wc-p-elem-chk").forEach((cb) => {
+            cb.addEventListener("change", () => {
+              syncDomIntoPlotsDraft();
+              updateElemCnt();
+            });
+          });
+          box.querySelectorAll(".wc-p-elem-alias").forEach((inp) => {
+            inp.addEventListener("input", () => {
+              syncDomIntoPlotsDraft();
+            });
+          });
+          box.querySelector(".wc-p-elem-search")?.addEventListener("input", (ev) => {
+            const q = ev.target.value.trim().toLowerCase();
+            box.querySelectorAll(".wc-p-elem-item").forEach((lbl) => {
+              const hay = lbl.dataset.search || "";
+              lbl.style.display = !q || hay.includes(q) ? "" : "none";
+            });
+          });
+          box.querySelector(".wc-p-elem-all")?.addEventListener("click", () => {
+            box.querySelectorAll(".wc-p-elem-item").forEach((lbl) => {
+              if (lbl.style.display !== "none") {
+                const cb = lbl.querySelector(".wc-p-elem-chk");
+                if (cb) cb.checked = true;
+              }
+            });
+            syncDomIntoPlotsDraft();
+            updateElemCnt();
+          });
+          box.querySelector(".wc-p-elem-none")?.addEventListener("click", () => {
+            box.querySelectorAll(".wc-p-elem-chk").forEach((cb) => { cb.checked = false; });
+            syncDomIntoPlotsDraft();
+            updateElemCnt();
+          });
         });
       };
 
@@ -1150,6 +1249,10 @@
           isAdminFilter: false,
           ipAddress: "",
           elementFilter: "",
+          elementFilters: [],
+          elementLabels: {},
+          xAxisTitle: "",
+          yAxisTitle: "",
           targetFilter: "",
           chartType: "bar",
           window: "24h",
@@ -1332,8 +1435,21 @@
           const uSel = box.querySelector(".wc-p-user");
           const uOpt = uSel ? uSel.options[uSel.selectedIndex] : null;
           const isAdm = m === "user" && Boolean(uOpt && uOpt.dataset.admin === "1");
+          const pickedElems = m === "element"
+            ? Array.from(box.querySelectorAll(".wc-p-elem-chk:checked")).map((cb) => cb.value)
+            : [];
+          const pickedLabels = {};
+          if (m === "element") {
+            box.querySelectorAll(".wc-p-elem-alias").forEach((inp) => {
+              const k = inp.dataset.elem;
+              const v = inp.value.trim();
+              if (k && v) pickedLabels[k] = v;
+            });
+          }
           plotsOut.push({
             title: box.querySelector(".wc-p-title")?.value.trim() || "",
+            xAxisTitle: box.querySelector(".wc-p-xlabel")?.value.trim() || "",
+            yAxisTitle: box.querySelector(".wc-p-ylabel")?.value.trim() || "",
             trackMode: m,
             chartType: box.querySelector(".wc-p-type")?.value || "bar",
             theme: box.querySelector(".wc-p-theme")?.value || "ggplot2",
@@ -1345,7 +1461,9 @@
             subject: m === "user" && uSel ? uSel.value : "",
             isAdminFilter: isAdm,
             ipAddress: isAdm ? (box.querySelector(".wc-p-ip")?.value.trim() || "") : "",
-            elementFilter: m === "element" ? (box.querySelector(".wc-p-elem")?.value || "") : "",
+            elementFilter: pickedElems.length === 1 ? pickedElems[0] : "",
+            elementFilters: pickedElems,
+            elementLabels: pickedLabels,
             targetFilter: m === "target" ? (box.querySelector(".wc-p-target")?.value || "") : "",
           });
         });

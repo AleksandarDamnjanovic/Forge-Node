@@ -253,6 +253,22 @@ def _append_window_filter(where, params, window):
         return window_start
     return ""
 
+def _append_element_filters(where, params, req):
+    items = []
+    raw_list = req.get("elementFilters")
+    if isinstance(raw_list, list):
+        for item in raw_list:
+            s = str(item or "").strip()
+            if s and s not in items:
+                items.append(s)
+    single = str(req.get("elementFilter") or "").strip()
+    if single and single not in items:
+        items.append(single)
+    if items:
+        placeholders = ", ".join(["?"] * len(items))
+        where.append(f'''t."Name" = 'Element State Changed' AND r."Subject" IN ({placeholders})''')
+        params.extend(items)
+
 def _append_target_filter(where, params, raw_tf):
     tf = str(raw_tf or "").strip()
     if not tf:
@@ -680,9 +696,7 @@ def handle_cmd(req):
         if req.get("ipAddress"):
             where.append('r."IPAddress" = ?')
             params.append(str(req["ipAddress"]).strip())
-        if req.get("elementFilter"):
-            where.append('''t."Name" = 'Element State Changed' AND r."Subject" = ?''')
-            params.append(str(req["elementFilter"]).strip())
+        _append_element_filters(where, params, req)
         if req.get("targetFilter"):
             _append_target_filter(where, params, req.get("targetFilter"))
 
