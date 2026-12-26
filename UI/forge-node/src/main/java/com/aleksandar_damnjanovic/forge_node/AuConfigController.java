@@ -55,6 +55,9 @@ public class AuConfigController {
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private MonitorService monitorService;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private NetworkTrafficTracker networkTrafficTracker;
+
 	private void mirrorToFullConfiguration() {
 		if (instanceConfigController != null) {
 			instanceConfigController.mirrorIfPreconfiguredAndPresent();
@@ -551,6 +554,12 @@ public class AuConfigController {
 					buffer.write(chunk, 0, read);
 				}
 				String respText = buffer.toString(StandardCharsets.UTF_8).trim();
+				if (networkTrafficTracker != null) {
+					long tx = command.getBytes(StandardCharsets.UTF_8).length;
+					long rx = buffer.size();
+					networkTrafficTracker.recordComponentExchange(
+							NetworkTrafficTracker.PART_API_BRIDGE_INTERNAL, tx, rx, true, true);
+				}
 				if (respText.isEmpty()) {
 					return ResponseEntity.status(502).body(Map.of(
 							"ok", false,

@@ -4036,6 +4036,17 @@ class ForgeNodeApplicationTests {
 					            "trackMode": "element",
 					            "chartType": "step",
 					            "window": "24h",
+					            "bucket": "hour",
+					            "category": "RUNTIME",
+					            "plotGroupBy": "state",
+					            "plotMetric": "on_off_split",
+					            "showPoints": false,
+					            "curveStyle": "monotone",
+					            "strokeWidth": 3.0,
+					            "barOrientation": "vertical",
+					            "barMode": "grouped",
+					            "showValues": true,
+					            "legendPosition": "bottom",
 					            "xAxisTitle": "Timestamp",
 					            "yAxisTitle": "State / Temp",
 					            "elementFilters": ["node:1 switch \\"Pump\\"", "node:2 sensor \\"Temp\\""],
@@ -4059,13 +4070,27 @@ class ForgeNodeApplicationTests {
 					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].elementFilters[1]").value("node:2 sensor \"Temp\""))
 					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].xAxisTitle").value("Timestamp"))
 					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].yAxisTitle").value("State / Temp"))
-					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].elementLabels['node:1 switch \"Pump\"']").value("Main Pump"));
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].elementLabels['node:1 switch \"Pump\"']").value("Main Pump"))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].plotGroupBy").value("state"))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].plotMetric").value("on_off_split"))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].showPoints").value(false))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].curveStyle").value("monotone"))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].strokeWidth").value(3.0))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].barOrientation").value("vertical"))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].barMode").value("grouped"))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].showValues").value(true))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].legendPosition").value("bottom"))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].bucket").value("hour"))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.plots[0].category").value("RUNTIME"));
 
 			mockMvc.perform(get("/api/u/multi-el-dash/config"))
 					.andExpect(status().isOk())
 					.andExpect(jsonPath("$.widgets[0].config.plots[0].xAxisTitle").value("Timestamp"))
 					.andExpect(jsonPath("$.widgets[0].config.plots[0].yAxisTitle").value("State / Temp"))
-					.andExpect(jsonPath("$.widgets[0].config.plots[0].elementLabels['node:1 switch \"Pump\"']").value("Main Pump"));
+					.andExpect(jsonPath("$.widgets[0].config.plots[0].elementLabels['node:1 switch \"Pump\"']").value("Main Pump"))
+					.andExpect(jsonPath("$.widgets[0].config.plots[0].showPoints").value(false))
+					.andExpect(jsonPath("$.widgets[0].config.plots[0].plotMetric").value("on_off_split"))
+					.andExpect(jsonPath("$.widgets[0].config.plots[0].barMode").value("grouped"));
 
 			// Query scoped /api/u/multi-el-dash/analytics with multiple selected elementFilter params
 			mockMvc.perform(get("/api/u/multi-el-dash/analytics")
@@ -4087,23 +4112,708 @@ class ForgeNodeApplicationTests {
 					.andExpect(status().isOk())
 					.andExpect(jsonPath("$.summary.totalMatching").value(2));
 
-			// Studio & chart scripts ship multi-element checkbox picker, custom legend alias & axis label inputs
+			// Studio & chart scripts ship multi-element checkbox picker, custom legend alias & axis label inputs + advanced plot options
 			mockMvc.perform(get("/user-dashboards.js").cookie(tokenCookie))
 					.andExpect(status().isOk())
 					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-elem-chk")))
 					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-elem-alias")))
 					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-xlabel")))
-					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-ylabel")));
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-ylabel")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-groupby")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-metric")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-pts")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-curve")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-orient")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-barmode")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-showvals")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-legend")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-bucket")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-cat")));
 
 			mockMvc.perform(get("/analytics-charts.js"))
 					.andExpect(status().isOk())
 					.andExpect(content().string(org.hamcrest.Matchers.containsString("elementFilters")))
 					.andExpect(content().string(org.hamcrest.Matchers.containsString("elementLabels")))
 					.andExpect(content().string(org.hamcrest.Matchers.containsString("xAxisTitle")))
-					.andExpect(content().string(org.hamcrest.Matchers.containsString("yAxisTitle")));
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("yAxisTitle")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("applyPlotPresentationOptions")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("on_duration_min")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("on_off_split")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("compactStacked")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("viewBox")));
+
+			mockMvc.perform(get("/user-dashboard-view.js"))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("compactStacked")));
+
+			mockMvc.perform(get("/u/multi-el-dash"))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("ud-card-body:has(.ud-charts-wrap)")));
 		} finally {
 			if (origDashJson != null) java.nio.file.Files.writeString(dashFile, origDashJson);
 			else java.nio.file.Files.deleteIfExists(dashFile);
+			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie));
+		}
+	}
+
+	@Test
+	void hashAndEtagCachingAcrossDelegateVisualAndUserDashboard() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+		tools.jackson.databind.ObjectMapper mapper = new tools.jackson.databind.ObjectMapper();
+
+		java.nio.file.Path projectRoot = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && projectRoot != null; i++) {
+			if (java.nio.file.Files.isDirectory(projectRoot.resolve("AAU"))) break;
+			projectRoot = projectRoot.getParent();
+		}
+		assertNotNull(projectRoot);
+		java.nio.file.Path workingFn = projectRoot.resolve("AAU").resolve("script").resolve("working.fn");
+		java.nio.file.Path dashFile = projectRoot.resolve("AAU").resolve("script").resolve("user-dashboards").resolve("dashboards.json");
+
+		String origWorkingFn = java.nio.file.Files.exists(workingFn) ? java.nio.file.Files.readString(workingFn) : null;
+		String origDashJson = java.nio.file.Files.exists(dashFile) ? java.nio.file.Files.readString(dashFile) : null;
+		String createdVisualId = null;
+
+		try {
+			java.nio.file.Files.createDirectories(workingFn.getParent());
+			String fnScript = """
+					1 ("Pump Control", "pump/ctrl", [DELEGATE]) {
+					  <meta>
+					    epoh = 2
+					    user "op" "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+					    user "alice" "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b"
+					  </meta>
+					  <reading>
+					    $1$c1
+					  </reading>
+					  <writing>
+					    switch $1$f1
+					  </writing>
+					}
+					""";
+			java.nio.file.Files.writeString(workingFn, fnScript);
+
+			// 1) Standard Delegate config hash check
+			MvcResult dLogin = mockMvc.perform(post("/api/delegate/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"username\":\"alice\",\"password\":\"secret\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.token").isNotEmpty())
+					.andExpect(jsonPath("$.hash").isNotEmpty())
+					.andReturn();
+			java.util.Map<?, ?> dLoginMap = mapper.readValue(dLogin.getResponse().getContentAsString(), java.util.Map.class);
+			String dTok = String.valueOf(dLoginMap.get("token"));
+			String dHash = String.valueOf(dLoginMap.get("hash"));
+
+			mockMvc.perform(get("/api/delegate/config")
+							.header("Authorization", "Bearer " + dTok)
+							.param("knownHash", dHash))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.unchanged").value(true))
+					.andExpect(jsonPath("$.hash").value(dHash))
+					.andExpect(jsonPath("$.delegate").doesNotExist());
+
+			mockMvc.perform(get("/api/delegate/config")
+							.header("Authorization", "Bearer " + dTok)
+							.param("knownHash", dHash)
+							.param("ignoreCache", "true"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.unchanged").value(false))
+					.andExpect(jsonPath("$.delegate.name").value("Pump Control"));
+
+			// Auth must still reject invalid tokens even if knownHash is sent
+			mockMvc.perform(get("/api/delegate/config")
+							.header("Authorization", "Bearer invalid_tok")
+							.param("knownHash", dHash))
+					.andExpect(status().isUnauthorized());
+
+			// 2) Upload tiny PNG and create 2D Visual
+			byte[] pngBytes = new byte[]{
+					(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+					0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+					0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+					0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, (byte) 0xC4, (byte) 0x89,
+					0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54,
+					0x78, (byte) 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01,
+					0x0D, 0x0A, 0x2D, (byte) 0xB4,
+					0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, (byte) 0xAE, 0x42, 0x60, (byte) 0x82
+			};
+			org.springframework.mock.web.MockMultipartFile mf = new org.springframework.mock.web.MockMultipartFile(
+					"file", "floorplan.png", "image/png", pngBytes);
+			MvcResult upRes = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+							.multipart("/api/visualizations/2d/upload-image")
+							.file(mf)
+							.cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andReturn();
+			java.util.Map<?, ?> upMap = mapper.readValue(upRes.getResponse().getContentAsString(), java.util.Map.class);
+			String imageUrl = String.valueOf(upMap.get("imageUrl"));
+			String imgFile = String.valueOf(upMap.get("filename"));
+
+			String secretHash = "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b";
+			java.util.Map<String, Object> visualReq = new java.util.LinkedHashMap<>();
+			visualReq.put("name", "Cache Floor");
+			visualReq.put("imageUrl", imageUrl);
+			visualReq.put("username", "alice");
+			visualReq.put("passwordHash", secretHash);
+			visualReq.put("pages", java.util.List.of(
+					java.util.Map.of(
+							"id", "p1",
+							"name", "Main Floor",
+							"imageUrl", imageUrl,
+							"items", java.util.List.of()
+					)
+			));
+			MvcResult savedViz = mockMvc.perform(post("/api/visualizations/2d")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(mapper.writeValueAsString(visualReq)))
+					.andExpect(status().isOk())
+					.andReturn();
+			@SuppressWarnings("unchecked")
+			java.util.Map<String, Object> wObj = (java.util.Map<String, Object>) mapper.readValue(savedViz.getResponse().getContentAsString(), java.util.Map.class).get("widget");
+			createdVisualId = String.valueOf(wObj.get("id"));
+
+			MvcResult vLogin = mockMvc.perform(post("/api/delegate/visual/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"setName\":\"Cache Floor\",\"username\":\"alice\",\"passwordHash\":\"" + secretHash + "\"}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.hash").isNotEmpty())
+					.andExpect(jsonPath("$.visual.pages[0].imageHash").isNotEmpty())
+					.andReturn();
+			java.util.Map<?, ?> vLoginMap = mapper.readValue(vLogin.getResponse().getContentAsString(), java.util.Map.class);
+			String vTok = String.valueOf(vLoginMap.get("token"));
+			String vHash = String.valueOf(vLoginMap.get("hash"));
+
+			mockMvc.perform(get("/api/delegate/visual/config")
+							.header("Authorization", "Bearer " + vTok)
+							.param("knownHash", vHash))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.unchanged").value(true))
+					.andExpect(jsonPath("$.hash").value(vHash))
+					.andExpect(jsonPath("$.visual").doesNotExist())
+					.andExpect(jsonPath("$.values").exists());
+
+			mockMvc.perform(get("/api/delegate/visual/config")
+							.header("Authorization", "Bearer " + vTok)
+							.param("knownHash", vHash)
+							.param("ignoreCache", "true"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.unchanged").value(false))
+					.andExpect(jsonPath("$.visual.name").value("Cache Floor"));
+
+			MvcResult imgRes = mockMvc.perform(get("/api/delegate/visual/images/" + imgFile)
+							.header("Authorization", "Bearer " + vTok))
+					.andExpect(status().isOk())
+					.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().exists("ETag"))
+					.andReturn();
+			String etag = imgRes.getResponse().getHeader("ETag");
+
+			mockMvc.perform(get("/api/delegate/visual/images/" + imgFile)
+							.header("Authorization", "Bearer " + vTok)
+							.header("If-None-Match", etag))
+					.andExpect(status().isNotModified())
+					.andExpect(content().bytes(new byte[0]));
+
+			mockMvc.perform(get("/api/delegate/visual/images/" + imgFile)
+							.header("Authorization", "Bearer " + vTok)
+							.header("If-None-Match", etag)
+							.param("ignoreCache", "true"))
+					.andExpect(status().isOk());
+
+			// 3) User Dashboard config hash, nodemap hash, page ETag & image ETag
+			String dashPayload = """
+					{
+					  "name": "Cache Dash",
+					  "slug": "cache-dash",
+					  "widgets": [
+					    { "type": "nodemap", "title": "Topology", "colSpan": 6 },
+					    { "type": "viz2d", "title": "Floor", "colSpan": 6, "config": { "vizWidgetId": "%s" } }
+					  ]
+					}
+					""".formatted(createdVisualId);
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(dashPayload))
+					.andExpect(status().isOk());
+
+			MvcResult uCfg = mockMvc.perform(get("/api/u/cache-dash/config"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.hash").isNotEmpty())
+					.andExpect(jsonPath("$.widgets.length()").value(2))
+					.andReturn();
+			String uHash = String.valueOf(mapper.readValue(uCfg.getResponse().getContentAsString(), java.util.Map.class).get("hash"));
+
+			mockMvc.perform(get("/api/u/cache-dash/config")
+							.param("knownHash", uHash))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.unchanged").value(true))
+					.andExpect(jsonPath("$.hash").value(uHash))
+					.andExpect(jsonPath("$.widgets").doesNotExist());
+
+			MvcResult uMap = mockMvc.perform(get("/api/u/cache-dash/nodemap"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.nodesHash").isNotEmpty())
+					.andExpect(jsonPath("$.nodes").isArray())
+					.andReturn();
+			String nodesHash = String.valueOf(mapper.readValue(uMap.getResponse().getContentAsString(), java.util.Map.class).get("nodesHash"));
+
+			mockMvc.perform(get("/api/u/cache-dash/nodemap")
+							.param("knownNodesHash", nodesHash))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.unchanged").value(true))
+					.andExpect(jsonPath("$.nodesHash").value(nodesHash))
+					.andExpect(jsonPath("$.nodes").doesNotExist())
+					.andExpect(jsonPath("$.sys").exists());
+
+			MvcResult uImg = mockMvc.perform(get("/api/u/cache-dash/images/viz2d/" + imgFile))
+					.andExpect(status().isOk())
+					.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().exists("ETag"))
+					.andReturn();
+			mockMvc.perform(get("/api/u/cache-dash/images/viz2d/" + imgFile)
+							.header("If-None-Match", uImg.getResponse().getHeader("ETag")))
+					.andExpect(status().isNotModified());
+
+			MvcResult uPage = mockMvc.perform(get("/u/cache-dash"))
+					.andExpect(status().isOk())
+					.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().exists("ETag"))
+					.andReturn();
+			mockMvc.perform(get("/u/cache-dash")
+							.header("If-None-Match", uPage.getResponse().getHeader("ETag")))
+					.andExpect(status().isNotModified());
+			mockMvc.perform(get("/u/cache-dash")
+							.header("If-None-Match", uPage.getResponse().getHeader("ETag"))
+							.param("reload", "1"))
+					.andExpect(status().isOk());
+
+			mockMvc.perform(get("/user-dashboard-view.js"))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("knownHash")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("knownNodesHash")));
+		} finally {
+			if (createdVisualId != null) {
+				mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+								.delete("/api/visualizations/2d/" + createdVisualId)
+								.cookie(tokenCookie));
+			}
+			if (origWorkingFn != null) java.nio.file.Files.writeString(workingFn, origWorkingFn);
+			else java.nio.file.Files.deleteIfExists(workingFn);
+			if (origDashJson != null) java.nio.file.Files.writeString(dashFile, origDashJson);
+			else java.nio.file.Files.deleteIfExists(dashFile);
+			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie));
+		}
+	}
+
+	@Test
+	void userDashboardSystemResourcesWidgetEndToEnd() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path dashFile = root.resolve("AAU/script/user-dashboards/dashboards.json");
+		String origDashJson = java.nio.file.Files.exists(dashFile) ? java.nio.file.Files.readString(dashFile) : null;
+
+		try {
+			// Dashboard without system_resources must forbid access to /system-resources
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"name\":\"No Res Dash\",\"slug\":\"no-res-dash\",\"widgets\":[{\"type\":\"clock\",\"title\":\"Clk\"}]}"))
+					.andExpect(status().isOk());
+
+			mockMvc.perform(get("/api/u/no-res-dash/system-resources"))
+					.andExpect(status().isForbidden());
+
+			// Dashboard with system_resources + credentials enforces auth and returns CPU, RAM & Disk
+			String resDashPayload = """
+					{
+					  "name": "Spark Health",
+					  "slug": "spark-health",
+					  "users": [
+					    { "username": "viewer", "password": "sparkres123" }
+					  ],
+					  "widgets": [
+					    {
+					      "type": "system_resources",
+					      "title": "Spark System Resources",
+					      "colSpan": 6,
+					      "config": {
+					        "showCpu": true,
+					        "showRam": true,
+					        "showDisk": true,
+					        "showNetwork": true,
+					        "showNetworkBreakdown": true,
+					        "alwaysShowNetworkTable": true,
+					        "showSparkDetails": true,
+					        "layout": "cards",
+					        "refreshIntervalSec": 5,
+					        "autoRefresh": true
+					      }
+					    }
+					  ]
+					}
+					""";
+
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(resDashPayload))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.dashboard.widgets[0].type").value("system_resources"))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.showCpu").value(true))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.showRam").value(true))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.showDisk").value(true))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.showNetwork").value(true))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.showNetworkBreakdown").value(true))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.alwaysShowNetworkTable").value(true))
+					.andExpect(jsonPath("$.dashboard.widgets[0].config.refreshIntervalSec").value(5));
+
+			// Unauthenticated request must return 401
+			mockMvc.perform(get("/api/u/spark-health/system-resources"))
+					.andExpect(status().isUnauthorized());
+
+			// Authenticated viewer gets live Spark CPU, RAM, Disk & Network + per-part breakdown
+			MvcResult uLogin = mockMvc.perform(post("/api/u/spark-health/login")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"username\":\"viewer\",\"password\":\"sparkres123\"}"))
+					.andExpect(status().isOk())
+					.andReturn();
+			String uTok = new tools.jackson.databind.ObjectMapper()
+					.readTree(uLogin.getResponse().getContentAsString())
+					.get("token").asText();
+
+			mockMvc.perform(get("/api/u/spark-health/system-resources")
+							.header("Authorization", "Bearer " + uTok)
+							.header("X-Forwarded-For", "192.168.1.50"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.cpu.cores").isNumber())
+					.andExpect(jsonPath("$.cpu.sparkPercent").isNumber())
+					.andExpect(jsonPath("$.cpu.systemPercent").isNumber())
+					.andExpect(jsonPath("$.memory.totalBytes").isNumber())
+					.andExpect(jsonPath("$.memory.usedPercent").isNumber())
+					.andExpect(jsonPath("$.memory.sparkHeapMaxBytes").isNumber())
+					.andExpect(jsonPath("$.memory.sparkProcessBytes").isNumber())
+					.andExpect(jsonPath("$.disk.sparkUsedBytes").isNumber())
+					.andExpect(jsonPath("$.disk.sparkBreakdown.sharedBytes").isNumber())
+					.andExpect(jsonPath("$.disk.totalBytes").isNumber())
+					.andExpect(jsonPath("$.disk.usedPercent").isNumber())
+					.andExpect(jsonPath("$.network.sparkOnly").value(true))
+					.andExpect(jsonPath("$.network.totalRxBytes").isNumber())
+					.andExpect(jsonPath("$.network.totalTxBytes").isNumber())
+					.andExpect(jsonPath("$.network.internalBytes").isNumber())
+					.andExpect(jsonPath("$.network.externalBytes").isNumber())
+					.andExpect(jsonPath("$.network.totalBytes").value(org.hamcrest.Matchers.greaterThan(0)))
+					.andExpect(jsonPath("$.network.parts.length()").value(org.hamcrest.Matchers.greaterThanOrEqualTo(6)))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='user_dashboards')].txBytes").value(org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.greaterThan(0))))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='user_dashboards')].scopeLabel").isNotEmpty());
+
+			// Admin /api/system/resources requires admin cookie and returns Spark-only CPU, RAM, Disk & Network breakdown
+			mockMvc.perform(get("/api/system/resources"))
+					.andExpect(status().isUnauthorized());
+
+			mockMvc.perform(get("/api/system/resources").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true))
+					.andExpect(jsonPath("$.network.sparkOnly").value(true))
+					.andExpect(jsonPath("$.network.internalBytes").value(org.hamcrest.Matchers.greaterThan(0)))
+					.andExpect(jsonPath("$.network.externalBytes").value(org.hamcrest.Matchers.greaterThan(0)))
+					.andExpect(jsonPath("$.network.parts.length()").value(org.hamcrest.Matchers.greaterThanOrEqualTo(12)))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='aau_internal')].label").value(org.hamcrest.Matchers.hasItem("AAU (Internal)")))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='aau_internal')].internalOnly").value(org.hamcrest.Matchers.hasItem(true)))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='aau_external')].externalOnly").value(org.hamcrest.Matchers.hasItem(true)))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='api_bridge_internal')].internalOnly").value(org.hamcrest.Matchers.hasItem(true)))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='api_bridge_external')].externalOnly").value(org.hamcrest.Matchers.hasItem(true)))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='streamer_internal')].internalOnly").value(org.hamcrest.Matchers.hasItem(true)))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='streamer_external')].externalOnly").value(org.hamcrest.Matchers.hasItem(true)))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='mqtt_external')].externalOnly").value(org.hamcrest.Matchers.hasItem(true)))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='user_dashboards')].scope").value(org.hamcrest.Matchers.hasItem("mixed")));
+
+			// External browser status polling of AAU / API Bridge / Streamer and AI drawer script/config must NOT leak into service rows
+			mockMvc.perform(get("/api/aau/status").cookie(tokenCookie).header("X-Forwarded-For", "192.168.1.50"))
+					.andExpect(status().isOk());
+			mockMvc.perform(get("/api/api-bridge/status").cookie(tokenCookie).header("X-Forwarded-For", "192.168.1.50"))
+					.andExpect(status().isOk());
+			mockMvc.perform(get("/api/streamer/status").cookie(tokenCookie).header("X-Forwarded-For", "192.168.1.50"))
+					.andExpect(status().isOk());
+			mockMvc.perform(get("/ai-assistant.js").cookie(tokenCookie).header("X-Forwarded-For", "192.168.1.50"))
+					.andExpect(status().isOk());
+			mockMvc.perform(get("/api/ai/config").cookie(tokenCookie).header("X-Forwarded-For", "192.168.1.50"))
+					.andExpect(status().isOk());
+
+			mockMvc.perform(get("/api/system/resources").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.network.parts[?(@.id=='aau_external')].totalBytes").value(org.hamcrest.Matchers.hasItem(0)))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='api_bridge_external')].totalBytes").value(org.hamcrest.Matchers.hasItem(0)))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='streamer_external')].totalBytes").value(org.hamcrest.Matchers.hasItem(0)))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='ai_assistant')].totalBytes").value(org.hamcrest.Matchers.hasItem(0)))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='ai_assistant')].serviceGroup").value(org.hamcrest.Matchers.hasItem("ai")));
+
+			// Deactivating AI blocks /api/ai/chat and keeps ai_assistant at 0 bytes
+			mockMvc.perform(post("/api/system/resources/service-state")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"service\":\"ai\",\"active\":false}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.network.deactivatedServices.ai").value(true));
+
+			mockMvc.perform(post("/api/ai/chat")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"message\":\"hello\"}"))
+					.andExpect(status().isForbidden());
+
+			mockMvc.perform(get("/api/system/resources").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.network.parts[?(@.id=='ai_assistant')].totalBytes").value(org.hamcrest.Matchers.hasItem(0)));
+
+			// Service deactivation stops traffic tracking for that service cleanly
+			mockMvc.perform(post("/api/system/resources/service-state")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"service\":\"aau\",\"active\":false}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.network.deactivatedServices.aau").value(true));
+
+			mockMvc.perform(post("/api/system/resources/service-state")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"service\":\"aau\",\"active\":true}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.network.deactivatedServices.aau").value(false));
+
+			// Internal AAU <-> MQTT RX/TX traffic is recorded into aau_internal
+			mockMvc.perform(post("/api/system/internal/aau-mqtt-traffic")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"rxBytes\":140,\"txBytes\":65,\"internal\":true}"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.ok").value(true));
+
+			mockMvc.perform(get("/api/system/resources").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.network.parts[?(@.id=='aau_internal')].rxBytes").value(org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.greaterThanOrEqualTo(140))))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='aau_internal')].txBytes").value(org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.greaterThanOrEqualTo(65))))
+					.andExpect(jsonPath("$.network.parts[?(@.id=='aau_external')].totalBytes").value(org.hamcrest.Matchers.hasItem(0)));
+
+			// Main dashboard, Studio, Viewer & viz-2d.css include dense grid packing, split components & Service Control
+			mockMvc.perform(get("/viz-2d.css").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("grid-auto-flow: dense")));
+
+			mockMvc.perform(get("/index.html").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("btnAddNetResWidget")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("networkResourcesWidgetCard")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("btnToggleNetResBreakdown")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("chkNetResAlwaysShowTable")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("netResCumulativeBar")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("Service Control")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("data-svc-toggle")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("Internal / External (Docker)")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("netres-scope-split")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("Spark Hard Drive")));
+
+			mockMvc.perform(get("/user-dashboards.html").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("data-wtype=\"system_resources\"")));
+
+			mockMvc.perform(get("/user-dashboards.js").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wcResAlwaysShowTable")));
+
+			mockMvc.perform(get("/u/spark-health"))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("is-always-shown")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("ud-net-cum-bar")));
+
+			mockMvc.perform(get("/user-dashboard-view.js"))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("alwaysShowNetworkTable")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("Always show table")));
+		} finally {
+			if (origDashJson != null) java.nio.file.Files.writeString(dashFile, origDashJson);
+			else java.nio.file.Files.deleteIfExists(dashFile);
+			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie));
+		}
+	}
+
+	@Test
+	void userDashboardSingleElementWidgetsWorkEndToEnd() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("AAU"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path workingFn = root.resolve("AAU/script/working.fn");
+		java.nio.file.Path dashFile = root.resolve("AAU/script/user-dashboards/dashboards.json");
+		String origWorkingFn = java.nio.file.Files.exists(workingFn) ? java.nio.file.Files.readString(workingFn) : null;
+		String origDashJson = java.nio.file.Files.exists(dashFile) ? java.nio.file.Files.readString(dashFile) : null;
+
+		String script = """
+				1("RoomNode", "room/one", [MASTER])
+				{
+				<meta>
+				epoh = 5
+				</meta>
+				<variables>
+				int $sw1 = 1
+				int $fsw1 = null
+				float $temp = 23.5
+				string $sig1 = door_is_open
+				string $trig1 = ready_state
+				string $ftrig1 = null
+				int[] $rngVals = [0-50]
+				int[] $rngNames = [0-50]
+				int $dimIdx = 12
+				int $fdimIdx = null
+				string[] $modeVals = ["eco", "heat", "cool"]
+				string[] $modeNames = ["Eco", "Heat", "Cool"]
+				int $modeIdx = 1
+				int $fmodeIdx = null
+				</variables>
+				<sensors>
+				sensor("Room Temp", 1, analog, $temp)
+				signal("Door Signal", 2, $sig1)
+				</sensors>
+				<elements>
+				switch("Main Light", 3, $sw1, $fsw1)
+				trigger("LCD Banner", 4, $trig1, $ftrig1)
+				list("Dimmer", 5, $rngVals, $rngNames, $dimIdx, $fdimIdx)
+				list("HVAC Mode", 6, $modeVals, $modeNames, $modeIdx, $fmodeIdx)
+				</elements>
+				}
+				""";
+
+		try {
+			java.nio.file.Files.createDirectories(workingFn.getParent());
+			java.nio.file.Files.writeString(workingFn, script);
+
+			// Studio catalog lists all 6 parsed script elements + list range detection
+			mockMvc.perform(get("/api/user-dashboards").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.scriptElements.length()").value(6))
+					.andExpect(jsonPath("$.scriptElements[?(@.elementKind=='signal')].readingVar").value(org.hamcrest.Matchers.hasItem("$sig1")))
+					.andExpect(jsonPath("$.scriptElements[?(@.elementKind=='trigger')].forceVar").value(org.hamcrest.Matchers.hasItem("$ftrig1")))
+					.andExpect(jsonPath("$.scriptElements[?(@.readingVar=='$dimIdx')].isRangeList").value(org.hamcrest.Matchers.hasItem(true)))
+					.andExpect(jsonPath("$.scriptElements[?(@.readingVar=='$modeIdx')].isRangeList").value(org.hamcrest.Matchers.hasItem(false)));
+
+			// Save dashboard with all 5 single_element kinds (omitting colSpan so server defaults to 2)
+			String savePayload = """
+					{
+					  "name": "Single Elements Demo",
+					  "slug": "se-demo",
+					  "widgets": [
+					    { "id": "w_sw", "type": "single_element", "title": "", "config": { "nodeIndex": 1, "elementKind": "switch", "readingVar": "$sw1", "forceVar": "$fsw1", "label": "Ceiling Lamp" } },
+					    { "id": "w_sen", "type": "single_element", "title": "", "config": { "nodeIndex": 1, "elementKind": "sensor", "readingVar": "$temp", "label": "Ambient Temp", "unit": "°C" } },
+					    { "id": "w_sig", "type": "single_element", "title": "", "config": { "nodeIndex": 1, "elementKind": "signal", "readingVar": "$sig1", "label": "Front Door" } },
+					    { "id": "w_trig", "type": "single_element", "title": "", "config": { "nodeIndex": 1, "elementKind": "trigger", "readingVar": "$trig1", "forceVar": "$ftrig1", "label": "LCD Text" } },
+					    { "id": "w_rng", "type": "single_element", "title": "", "config": { "nodeIndex": 1, "elementKind": "list", "readingVar": "$dimIdx", "forceVar": "$fdimIdx", "label": "Dimmer" } },
+					    { "id": "w_sel", "type": "single_element", "title": "", "config": { "nodeIndex": 1, "elementKind": "list", "readingVar": "$modeIdx", "forceVar": "$fmodeIdx", "label": "Mode" } }
+					  ]
+					}
+					""";
+
+			mockMvc.perform(post("/api/user-dashboards")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(savePayload))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.dashboard.widgets.length()").value(6))
+					.andExpect(jsonPath("$.dashboard.widgets[0].colSpan").value(2))
+					.andExpect(jsonPath("$.dashboard.widgets[3].colSpan").value(2))
+					.andExpect(jsonPath("$.dashboard.widgets[4].colSpan").value(2));
+
+			// Public/viewer config resolves singleElement payloads, initialVars, and listMeta range vs dropdown
+			mockMvc.perform(get("/api/u/se-demo/config"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.widgets[0].singleElement.elementKind").value("switch"))
+					.andExpect(jsonPath("$.widgets[0].singleElement.initialVars.$sw1").value("1"))
+					.andExpect(jsonPath("$.widgets[1].singleElement.elementKind").value("sensor"))
+					.andExpect(jsonPath("$.widgets[1].singleElement.unit").value("°C"))
+					.andExpect(jsonPath("$.widgets[2].singleElement.initialVars.$sig1").value("door_is_open"))
+					.andExpect(jsonPath("$.widgets[4].singleElement.listMeta.isRangeList").value(true))
+					.andExpect(jsonPath("$.widgets[5].singleElement.listMeta.isRangeList").value(false))
+					.andExpect(jsonPath("$.widgets[5].singleElement.listMeta.options[1].label").value("Heat"));
+
+			// Read-only enforcement & variable whitelist on /write
+			mockMvc.perform(post("/api/u/se-demo/write")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"widgetId\":\"w_sen\",\"nodeIndex\":1,\"varName\":\"$temp\",\"value\":\"99\"}"))
+					.andExpect(status().isForbidden());
+
+			mockMvc.perform(post("/api/u/se-demo/write")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"widgetId\":\"w_sig\",\"nodeIndex\":1,\"varName\":\"$sig1\",\"value\":\"hacked\"}"))
+					.andExpect(status().isForbidden());
+
+			mockMvc.perform(post("/api/u/se-demo/write")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"widgetId\":\"w_sw\",\"nodeIndex\":1,\"varName\":\"$sw1\",\"value\":\"0\"}"))
+					.andExpect(status().isForbidden());
+
+			mockMvc.perform(post("/api/u/se-demo/write")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"widgetId\":\"w_trig\",\"nodeIndex\":1,\"varName\":\"$ftrig1\",\"value\":\"bad)msg\"}"))
+					.andExpect(status().isBadRequest());
+
+			MvcResult trigRes = mockMvc.perform(post("/api/u/se-demo/write")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"widgetId\":\"w_trig\",\"nodeIndex\":1,\"varName\":\"$ftrig1\",\"value\":\"hello spark world\"}"))
+					.andExpect(status().is(org.hamcrest.Matchers.anyOf(org.hamcrest.Matchers.is(200), org.hamcrest.Matchers.is(502))))
+					.andReturn();
+			if (trigRes.getResponse().getStatus() == 200) {
+				mockMvc.perform(get("/api/u/se-demo/config")).andExpect(status().isOk());
+			}
+
+			// Studio & Viewer assets contain single_element UI handlers
+			mockMvc.perform(get("/user-dashboards.html").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("data-wtype=\"single_element\"")));
+			mockMvc.perform(get("/user-dashboards.js").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wcSeSelect")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("is-single-elem")))
+					.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("btn-w-up"))));
+			mockMvc.perform(get("/user-dashboard-view.js"))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("mountSingleElementWidget")));
+		} finally {
+			if (origWorkingFn != null) {
+				java.nio.file.Files.writeString(workingFn, origWorkingFn);
+			} else {
+				java.nio.file.Files.deleteIfExists(workingFn);
+			}
+			if (origDashJson != null) {
+				java.nio.file.Files.writeString(dashFile, origDashJson);
+			} else {
+				java.nio.file.Files.deleteIfExists(dashFile);
+			}
 			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie));
 		}
 	}

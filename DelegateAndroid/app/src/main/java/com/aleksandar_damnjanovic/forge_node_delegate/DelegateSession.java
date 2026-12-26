@@ -49,13 +49,17 @@ public class DelegateSession {
         public String password;
         public String token;
         public String delegateJson;
+        public String delegateHash;
         public String visualSetName;
         public String visualJson;
+        public String visualHash;
         public String dashboardSlug;
         public String dashboardTitle;
         public boolean dashboardRequiresAuth;
         public String dashboardAuthMode;
         public String dashboardPreferredStyle;
+        public String dashboardConfigJson;
+        public String dashboardConfigHash;
         public String numpadId;
         public String numpadName;
         public String numpadTargetType;
@@ -80,13 +84,17 @@ public class DelegateSession {
             this.password = "";
             this.token = "";
             this.delegateJson = "";
+            this.delegateHash = "";
             this.visualSetName = "";
             this.visualJson = "";
+            this.visualHash = "";
             this.dashboardSlug = "";
             this.dashboardTitle = "";
             this.dashboardRequiresAuth = false;
             this.dashboardAuthMode = "";
             this.dashboardPreferredStyle = "";
+            this.dashboardConfigJson = "";
+            this.dashboardConfigHash = "";
             this.numpadId = "";
             this.numpadName = "";
             this.numpadTargetType = "";
@@ -191,7 +199,14 @@ public class DelegateSession {
         }
 
         public void applyDelegateJson(String jsonStr) {
+            applyDelegateJson(jsonStr, this.delegateHash);
+        }
+
+        public void applyDelegateJson(String jsonStr, String hash) {
             this.delegateJson = jsonStr == null ? "" : jsonStr;
+            if (hash != null) {
+                this.delegateHash = hash.trim();
+            }
             if (this.delegateJson.isEmpty()) {
                 return;
             }
@@ -240,13 +255,17 @@ public class DelegateSession {
                 obj.put("password", password == null ? "" : password);
                 obj.put("token", token == null ? "" : token);
                 obj.put("delegateJson", delegateJson == null ? "" : delegateJson);
+                obj.put("delegateHash", delegateHash == null ? "" : delegateHash);
                 obj.put("visualSetName", visualSetName == null ? "" : visualSetName);
                 obj.put("visualJson", visualJson == null ? "" : visualJson);
+                obj.put("visualHash", visualHash == null ? "" : visualHash);
                 obj.put("dashboardSlug", dashboardSlug == null ? "" : dashboardSlug);
                 obj.put("dashboardTitle", dashboardTitle == null ? "" : dashboardTitle);
                 obj.put("dashboardRequiresAuth", dashboardRequiresAuth);
                 obj.put("dashboardAuthMode", dashboardAuthMode == null ? "" : dashboardAuthMode);
                 obj.put("dashboardPreferredStyle", dashboardPreferredStyle == null ? "" : dashboardPreferredStyle);
+                obj.put("dashboardConfigJson", dashboardConfigJson == null ? "" : dashboardConfigJson);
+                obj.put("dashboardConfigHash", dashboardConfigHash == null ? "" : dashboardConfigHash);
                 obj.put("numpadId", numpadId == null ? "" : numpadId);
                 obj.put("numpadName", numpadName == null ? "" : numpadName);
                 obj.put("numpadTargetType", numpadTargetType == null ? "" : numpadTargetType);
@@ -281,13 +300,17 @@ public class DelegateSession {
             p.password = obj.optString("password", "");
             p.token = obj.optString("token", "");
             p.delegateJson = obj.optString("delegateJson", "");
+            p.delegateHash = obj.optString("delegateHash", "");
             p.visualSetName = obj.optString("visualSetName", "");
             p.visualJson = obj.optString("visualJson", "");
+            p.visualHash = obj.optString("visualHash", "");
             p.dashboardSlug = obj.optString("dashboardSlug", "");
             p.dashboardTitle = obj.optString("dashboardTitle", "");
             p.dashboardRequiresAuth = obj.optBoolean("dashboardRequiresAuth", false);
             p.dashboardAuthMode = obj.optString("dashboardAuthMode", "");
             p.dashboardPreferredStyle = obj.optString("dashboardPreferredStyle", "");
+            p.dashboardConfigJson = obj.optString("dashboardConfigJson", "");
+            p.dashboardConfigHash = obj.optString("dashboardConfigHash", "");
             p.numpadId = obj.optString("numpadId", "");
             p.numpadName = obj.optString("numpadName", "");
             p.numpadTargetType = obj.optString("numpadTargetType", "");
@@ -312,10 +335,12 @@ public class DelegateSession {
         }
     }
 
+    private final Context appContext;
     private final SharedPreferences prefs;
 
     public DelegateSession(Context context) {
-        this.prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        this.appContext = context.getApplicationContext();
+        this.prefs = this.appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         ensureMigrated();
     }
 
@@ -600,6 +625,9 @@ public class DelegateSession {
             }
         }
         saveProfiles(remaining);
+        if (removed != null && removed.isVisualProfile()) {
+            VisualDiskCache.deleteScope(appContext, VisualDiskCache.resolveScopeKey(removed));
+        }
         if (removed != null && removed.delegateIndex > 0) {
             boolean stillUsed = false;
             for (DelegateProfile p : remaining) {

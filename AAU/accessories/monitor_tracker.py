@@ -210,3 +210,84 @@ def check_element_changes(nodes):
                 })
             except queue.Full:
                 break
+
+
+_mqtt_lock = threading.Lock()
+_mqtt_rx_acc = 0
+_mqtt_tx_acc = 0
+_mqtt_reporter_started = False
+
+
+def _is_local_broker_addr():
+    try:
+        import support
+        addr = str(getattr(support, "address", "") or "").strip().lower()
+        return addr in ("", "localhost", "127.0.0.1", "::1") or addr.startswith("127.")
+    except Exception:
+        return True
+
+
+def _ensure_mqtt_reporter_thread():
+    global _mqtt_reporter_started
+    if _mqtt_reporter_started:
+        return
+    _mqtt_reporter_started = True
+
+    def _reporter_loop():
+        global _mqtt_rx_acc, _mqtt_tx_acc
+        ui_base = os.environ.get("FN_UI_URL", "http://127.0.0.1:10001").rstrip("/")
+        url = f"{ui_base}/api/system/internal/aau-mqtt-traffic"
+        while True:
+            time.sleep(2.0)
+            with _mqtt_lock:
+                rx = _mqtt_rx_acc
+                tx = _mqtt_tx_acc
+                if rx == 0 and tx == 0:
+                    continue
+                _mqtt_rx_acc = 0
+                _mqtt_tx_acc = 0
+            try:
+                body = json.dumps({
+                    "rxBytes": int(rx),
+                    "txBytes": int(tx),
+                    "internal": _is_local_broker_addr(),
+                }).encode("utf-8")
+                req = urllib.request.Request(
+                    url,
+                    data=body,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=2) as resp:
+                    resp.read()
+            except Exception:
+                pass
+
+    t = threading.Thread(target=_reporter_loop, name="aau-mqtt-traffic-reporter", daemon=True)
+    t.start()
+
+
+def record_mqtt_rx(topic, payload):
+    global _mqtt_rx_acc
+    try:
+        t_len = len(str(topic or "").encode("utf-8"))
+        p_len = len(payload) if isinstance(payload, (bytes, bytearray)) else len(str(payload or "").encode("utf-8"))
+        total = t_len + p_len + 8
+        _ensure_mqtt_reporter_thread()
+        with _mqtt_lock:
+            _mqtt_rx_acc += total
+    except Exception:
+        pass
+
+
+def record_mqtt_tx(topic, payload):
+    global _mqtt_tx_acc
+    try:
+        t_len = len(str(topic or "").encode("utf-8"))
+        p_len = len(payload) if isinstance(payload, (bytes, bytearray)) else len(str(payload or "").encode("utf-8"))
+        total = t_len + p_len + 8
+        _ensure_mqtt_reporter_thread()
+        with _mqtt_lock:
+            _mqtt_tx_acc += total
+    except Exception:
+        pass

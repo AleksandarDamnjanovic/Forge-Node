@@ -48,6 +48,9 @@ public class ApiBridgeController {
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private MonitorService monitorService;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private NetworkTrafficTracker networkTrafficTracker;
+
 	public ApiBridgeController() {
 		this.httpClient = buildTrustAllHttpClient();
 	}
@@ -176,6 +179,9 @@ public class ApiBridgeController {
 			this.brokerHost = reqBrokerHost;
 			this.brokerPort = reqBrokerPort;
 			this.lastSyncError = syncErr;
+			if (networkTrafficTracker != null) {
+				networkTrafficTracker.setServiceRuntimeActive(NetworkTrafficTracker.SERVICE_API_BRIDGE, true);
+			}
 
 			Map<String, Object> resp = new LinkedHashMap<>();
 			resp.put("ok", true);
@@ -217,6 +223,9 @@ public class ApiBridgeController {
 		this.certsSent = false;
 		this.brokerHost = "";
 		this.lastSyncError = "";
+		if (networkTrafficTracker != null) {
+			networkTrafficTracker.setServiceRuntimeActive(NetworkTrafficTracker.SERVICE_API_BRIDGE, false);
+		}
 		if (monitorService != null) {
 			monitorService.recordAdminAction("Companion Service Disconnected", "fn-api-bridge disconnected");
 		}
@@ -224,15 +233,25 @@ public class ApiBridgeController {
 	}
 
 	private HttpResponse<String> postToBridge(String url, String user, String pass, String jsonBody) throws Exception {
+		String payload = jsonBody == null ? "{}" : jsonBody;
 		HttpRequest req = HttpRequest.newBuilder()
 				.uri(URI.create(url))
 				.timeout(Duration.ofSeconds(8))
 				.header("Content-Type", "application/json")
 				.header("X-Bridge-User", user)
 				.header("X-Bridge-Pass", pass)
-				.POST(HttpRequest.BodyPublishers.ofString(jsonBody == null ? "{}" : jsonBody, StandardCharsets.UTF_8))
+				.POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
 				.build();
-		return httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		if (networkTrafficTracker != null) {
+			long tx = payload.getBytes(StandardCharsets.UTF_8).length + 128L;
+			long rx = resp.body() != null ? resp.body().getBytes(StandardCharsets.UTF_8).length + 96L : 96L;
+			boolean isInt = NetworkTrafficTracker.isInternalUrl(url);
+			networkTrafficTracker.recordComponentExchange(
+					isInt ? NetworkTrafficTracker.PART_API_BRIDGE_INTERNAL : NetworkTrafficTracker.PART_API_BRIDGE_EXTERNAL,
+					tx, rx, false, isInt);
+		}
+		return resp;
 	}
 
 	private static final class BrokerEndpoint {

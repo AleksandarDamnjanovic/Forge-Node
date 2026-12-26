@@ -492,19 +492,64 @@
     body.ud-android .ud-grid .ud-panel-card .ud-card-body label {
       pointer-events: none;
     }
+    body.ud-android .ud-grid .ud-panel-card .ud-card-body:has(.ud-charts-wrap) {
+      overflow: hidden;
+    }
+    body.ud-android .ud-grid .ud-panel-card .ud-charts-wrap {
+      height: 100%;
+      max-height: 100%;
+      min-height: 0;
+      max-width: 100%;
+      min-width: 0;
+      gap: 4px;
+      justify-content: center;
+      overflow: hidden;
+    }
+    body.ud-android .ud-grid .ud-panel-card .ud-charts-wrap .ud-subplot-slot {
+      flex: 1 1 0;
+      min-height: 0;
+      max-height: 100%;
+      max-width: 100%;
+      min-width: 0;
+      gap: 2px;
+      overflow: hidden;
+      justify-content: center;
+    }
+    body.ud-android .ud-grid .ud-panel-card .ud-charts-wrap .ud-subplot-title {
+      font-size: 9.5px;
+      line-height: 1.1;
+      flex-shrink: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
     body.ud-android .ud-grid .ud-panel-card .ud-chart-host {
-      min-height: 110px;
+      min-height: 0 !important;
+      height: 100%;
+      max-height: 100%;
+      flex: 1 1 0;
+      width: 100%;
       max-width: 100%;
       min-width: 0;
       overflow: hidden;
     }
-    body.ud-android .ud-grid .ud-panel-card .ud-charts-wrap,
-    body.ud-android .ud-grid .ud-panel-card .ud-subplot-slot {
+    body.ud-android .ud-grid .ud-panel-card .ud-chart-host > div,
+    body.ud-android .ud-grid .ud-panel-card .ud-chart-host .vega-embed {
+      width: 100%;
+      height: 100%;
       max-width: 100%;
-      min-width: 0;
+      max-height: 100%;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      overflow: hidden;
     }
-    body.ud-android .ud-grid .ud-panel-card .ud-chart-host .vega-embed svg {
+    body.ud-android .ud-grid .ud-panel-card .ud-chart-host .vega-embed svg,
+    body.ud-android .ud-grid .ud-panel-card .ud-chart-host .vega-embed canvas {
       max-width: 100% !important;
+      max-height: 100% !important;
+      width: auto !important;
       height: auto !important;
     }
     body.ud-android .ud-grid .ud-panel-card .ud-map-svg {
@@ -576,12 +621,16 @@
       min-height: 0;
       display: flex;
       flex-direction: column;
-      justify-content: center;
+      justify-content: flex-start;
       gap: 12px;
       padding: 12px;
       border-radius: var(--ud-card-radius);
       border: 1px solid var(--border);
       background: rgba(13, 21, 40, var(--ud-card-opacity));
+    }
+    .ud-focus-card > * {
+      margin-top: auto;
+      margin-bottom: auto;
     }
     body.ud-light .ud-focus-card {
       background: rgba(255, 255, 255, var(--ud-card-opacity));
@@ -618,11 +667,17 @@
     }
     body.ud-android .ud-chart-host {
       width: 100%;
+      min-height: 0 !important;
       overflow: hidden;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
+    }
+    body.ud-android .ud-focus-card .ud-chart-host .vega-embed svg,
+    body.ud-android .ud-focus-card .ud-chart-host .vega-embed canvas {
+      max-width: 100% !important;
+      height: auto !important;
     }
     .ud-card-head {
       display: flex;
@@ -1061,6 +1116,446 @@
       font-size: calc(var(--ud-font-size) * 0.85);
       word-break: break-word;
     }
+    .ud-res-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      width: 100%;
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+    .ud-res-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: calc(var(--ud-font-size) * 0.82);
+      color: var(--text-muted);
+    }
+    .ud-res-meta-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .ud-res-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: calc(var(--ud-font-size) * 0.78);
+      border: 1px solid rgba(56, 189, 248, 0.34);
+      background: rgba(56, 189, 248, 0.12);
+      color: var(--ud-accent);
+      white-space: nowrap;
+    }
+    body.ud-light .ud-res-pill {
+      border-color: rgba(47, 129, 247, 0.28);
+      background: rgba(47, 129, 247, 0.08);
+    }
+    .ud-res-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      width: 100%;
+    }
+    .ud-res-grid.layout-bars {
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+    .ud-res-tile {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 12px 14px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.76);
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+      min-width: 0;
+    }
+    body.ud-dark-glass .ud-res-tile {
+      background: rgba(6, 13, 28, 0.56);
+      border-color: rgba(56, 189, 248, 0.24);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.06),
+        0 0 18px rgba(56, 189, 248, 0.09);
+    }
+    .ud-res-tile-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .ud-res-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 700;
+      font-size: calc(var(--ud-font-size) * 0.90);
+      color: var(--text-main);
+    }
+    .ud-res-pct {
+      font-family: var(--font-mono);
+      font-weight: 800;
+      font-size: calc(var(--ud-font-size) * 1.18);
+      color: var(--ud-accent);
+      white-space: nowrap;
+    }
+    .ud-res-bar-track {
+      width: 100%;
+      height: 9px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.22);
+      overflow: hidden;
+    }
+    body.ud-dark-glass .ud-res-bar-track {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+    }
+    .ud-res-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.35s ease, background-color 0.35s ease;
+    }
+    .ud-res-bar-fill.lvl-ok {
+      background: linear-gradient(90deg, #0ea5e9, #38bdf8);
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.42);
+    }
+    .ud-res-bar-fill.lvl-warn {
+      background: linear-gradient(90deg, #d97706, #fbbf24);
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.42);
+    }
+    .ud-res-bar-fill.lvl-crit {
+      background: linear-gradient(90deg, #dc2626, #f87171);
+      box-shadow: 0 0 12px rgba(248, 113, 113, 0.50);
+    }
+    .ud-res-sub {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-family: var(--font-mono);
+      font-size: calc(var(--ud-font-size) * 0.78);
+      color: var(--text-muted);
+    }
+    body.ud-android .ud-android-compact-tile .ud-res-grid {
+      grid-template-columns: 1fr;
+      gap: 6px;
+    }
+    body.ud-android .ud-android-compact-tile .ud-res-tile {
+      padding: 7px 10px;
+      gap: 4px;
+    }
+    body.ud-android .ud-android-compact-tile .ud-res-head {
+      display: none;
+    }
+    .ud-net-io-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: calc(var(--ud-font-size) * 0.86);
+      font-weight: 700;
+    }
+    .ud-net-rx { color: #10b981; }
+    .ud-net-tx { color: var(--ud-accent); }
+    .ud-net-expand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .ud-net-expand-btn {
+      padding: 5px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(148, 163, 184, 0.10);
+      color: var(--text-main);
+      font-size: calc(var(--ud-font-size) * 0.82);
+      font-weight: 700;
+      cursor: pointer;
+    }
+    body.ud-dark-glass .ud-net-expand-btn {
+      border-color: rgba(56, 189, 248, 0.28);
+      background: rgba(56, 189, 248, 0.10);
+      color: #e2e8f0;
+    }
+    .ud-net-breakdown {
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.65);
+      overflow-x: auto;
+    }
+    body.ud-dark-glass .ud-net-breakdown {
+      background: rgba(6, 13, 28, 0.56);
+      border-color: rgba(56, 189, 248, 0.24);
+    }
+    .ud-net-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: calc(var(--ud-font-size) * 0.82);
+    }
+    .ud-net-table th {
+      text-align: left;
+      padding: 7px 9px;
+      font-size: calc(var(--ud-font-size) * 0.75);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .ud-net-table td {
+      padding: 6px 9px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+      font-family: var(--font-mono);
+      white-space: nowrap;
+    }
+    .ud-net-table td:first-child {
+      font-family: inherit;
+      font-weight: 600;
+      white-space: normal;
+    }
+    .ud-net-table tbody tr:last-child td {
+      border-bottom: none;
+    }
+    .ud-net-share-track {
+      width: 56px;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.22);
+      display: inline-block;
+      vertical-align: middle;
+      margin-right: 5px;
+      overflow: hidden;
+    }
+    .ud-net-share-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--ud-accent);
+    }
+    .ud-net-scope-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: calc(var(--ud-font-size) * 0.76);
+      font-weight: 700;
+      border: 1px solid var(--border);
+      background: rgba(148, 163, 184, 0.12);
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .ud-net-scope-badge.scope-internal {
+      color: #0284c7;
+      border-color: rgba(14, 165, 233, 0.42);
+      background: rgba(14, 165, 233, 0.12);
+    }
+    body.ud-dark-glass .ud-net-scope-badge.scope-internal {
+      color: #38bdf8;
+    }
+    .ud-net-scope-badge.scope-external {
+      color: #d97706;
+      border-color: rgba(245, 158, 11, 0.42);
+      background: rgba(245, 158, 11, 0.13);
+    }
+    body.ud-dark-glass .ud-net-scope-badge.scope-external {
+      color: #fbbf24;
+    }
+    .ud-net-scope-badge.scope-mixed {
+      color: #7c3aed;
+      border-color: rgba(139, 92, 246, 0.42);
+      background: rgba(139, 92, 246, 0.13);
+    }
+    body.ud-dark-glass .ud-net-scope-badge.scope-mixed {
+      color: #a78bfa;
+    }
+    .ud-net-scope-badge.scope-deactivated {
+      color: var(--text-muted);
+      border-color: rgba(148, 163, 184, 0.25);
+      background: rgba(148, 163, 184, 0.08);
+      opacity: 0.78;
+    }
+    .ud-net-scope-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+    }
+    .ud-net-scope-split {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      font-family: var(--font-mono);
+      font-size: calc(var(--ud-font-size) * 0.72);
+      color: var(--text-muted);
+      line-height: 1.25;
+    }
+    .ud-net-always-lbl {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: calc(var(--ud-font-size) * 0.80);
+      font-weight: 600;
+      color: var(--text-muted);
+      cursor: pointer;
+      user-select: none;
+    }
+    .ud-net-cum-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: calc(var(--ud-font-size) * 0.76);
+      color: var(--text-muted);
+      background: rgba(148, 163, 184, 0.06);
+    }
+    body.ud-android .ud-android-compact-tile .ud-net-expand-row,
+    body.ud-android .ud-android-compact-tile .ud-net-breakdown:not(.is-always-shown) {
+      display: none;
+    }
+    body.ud-android .ud-android-compact-tile .ud-net-breakdown.is-always-shown {
+      max-height: 165px;
+      overflow: auto;
+      width: 100%;
+    }
+    body.ud-android .ud-android-compact-tile .ud-net-breakdown.is-always-shown .ud-net-table {
+      font-size: 9.5px;
+    }
+    body.ud-android .ud-android-compact-tile .ud-net-breakdown.is-always-shown .ud-net-table th,
+    body.ud-android .ud-android-compact-tile .ud-net-breakdown.is-always-shown .ud-net-table td {
+      padding: 3px 5px;
+    }
+    /* Single Element Widget */
+    .ud-card-single-elem {
+      position: relative;
+      justify-content: center;
+    }
+    .ud-card-single-elem .ud-card-body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 0;
+    }
+    .ud-se-expand-corner {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      z-index: 2;
+      pointer-events: none;
+    }
+    .ud-se-wrap {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-align: center;
+      padding: 4px 2px;
+    }
+    .ud-se-control {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      width: 100%;
+      flex-wrap: wrap;
+    }
+    .ud-se-label {
+      font-size: calc(var(--ud-font-size) * 0.86);
+      font-weight: 600;
+      color: var(--text-muted);
+      line-height: 1.25;
+      word-break: break-word;
+      max-width: 100%;
+    }
+    .ud-se-readout {
+      font-family: var(--font-mono);
+      font-size: calc(var(--ud-font-size) * 1.28);
+      font-weight: 800;
+      color: var(--ud-accent);
+      letter-spacing: -0.2px;
+      line-height: 1.2;
+      word-break: break-word;
+      max-width: 100%;
+    }
+    .ud-se-readout.is-forced {
+      color: #f59e0b;
+    }
+    .ud-se-signal-readout {
+      font-family: inherit;
+      font-size: calc(var(--ud-font-size) * 1.04);
+      font-weight: 700;
+    }
+    .ud-se-trigger-form {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      width: 100%;
+      max-width: 260px;
+    }
+    .ud-se-trigger-input {
+      flex: 1 1 0;
+      min-width: 0;
+      padding: 5px 8px;
+      font-size: calc(var(--ud-font-size) * 0.88);
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.04);
+      color: var(--text-main);
+    }
+    body.ud-dark-glass .ud-se-trigger-input {
+      background: rgba(15, 23, 42, 0.65);
+      border-color: rgba(56, 189, 248, 0.28);
+      color: #e2e8f0;
+    }
+    .ud-se-trigger-current {
+      font-size: calc(var(--ud-font-size) * 0.78);
+      color: var(--text-muted);
+      font-weight: 600;
+      max-width: 100%;
+      word-break: break-word;
+    }
+    .ud-se-select {
+      width: 100%;
+      max-width: 240px;
+      font-size: calc(var(--ud-font-size) * 0.88);
+      padding: 5px 8px;
+      border-radius: 8px;
+    }
+    .ud-se-slider-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      width: 100%;
+      max-width: 240px;
+    }
+    .ud-se-slider {
+      width: 100%;
+      accent-color: var(--ud-accent);
+      cursor: pointer;
+    }
+    .ud-se-rel-btn {
+      padding: 2px 6px;
+      font-size: 11px;
+      line-height: 1.2;
+    }
     @media (max-width: 640px) {
       .ud-tbl-search {
         min-width: 120px;
@@ -1153,7 +1648,7 @@
   <script src="/vendor/vega/vega-lite.min.js"></script>
   <script src="/vendor/vega/vega-embed.min.js"></script>
   <script src="/vendor/vega/vega-themes.min.js"></script>
-  <script src="/analytics-charts.js?v=6"></script>
-  <script src="/user-dashboard-view.js?v=13"></script>
+  <script src="/analytics-charts.js?v=8"></script>
+  <script src="/user-dashboard-view.js?v=23"></script>
 </body>
 </html>

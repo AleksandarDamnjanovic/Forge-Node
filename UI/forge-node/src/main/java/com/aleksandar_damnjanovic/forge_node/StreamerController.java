@@ -58,6 +58,9 @@ public class StreamerController {
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private MonitorService monitorService;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private NetworkTrafficTracker networkTrafficTracker;
+
 	public StreamerController() {
 		this.httpClient = buildTrustAllHttpClient();
 	}
@@ -153,6 +156,9 @@ public class StreamerController {
 			this.streamerPass = pass;
 			this.certsSent = pushedCerts;
 			this.lastSyncError = "";
+			if (networkTrafficTracker != null) {
+				networkTrafficTracker.setServiceRuntimeActive(NetworkTrafficTracker.SERVICE_STREAMER, true);
+			}
 
 			SyncResult syncRes = syncAllStreamsInternal(true);
 			if (!syncRes.ok) {
@@ -208,6 +214,9 @@ public class StreamerController {
 		this.certsSent = false;
 		this.attachedIndices = new ArrayList<>();
 		this.lastSyncError = "";
+		if (networkTrafficTracker != null) {
+			networkTrafficTracker.setServiceRuntimeActive(NetworkTrafficTracker.SERVICE_STREAMER, false);
+		}
 		if (monitorService != null) {
 			monitorService.recordAdminAction("Companion Service Disconnected", "fn-streamer disconnected");
 		}
@@ -364,15 +373,25 @@ public class StreamerController {
 	}
 
 	private HttpResponse<String> postToStreamer(String url, String user, String pass, String jsonBody) throws Exception {
+		String payload = jsonBody == null ? "{}" : jsonBody;
 		HttpRequest req = HttpRequest.newBuilder()
 				.uri(URI.create(url))
 				.timeout(Duration.ofSeconds(8))
 				.header("Content-Type", "application/json")
 				.header("X-Streamer-User", user)
 				.header("X-Streamer-Pass", pass)
-				.POST(HttpRequest.BodyPublishers.ofString(jsonBody == null ? "{}" : jsonBody, StandardCharsets.UTF_8))
+				.POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
 				.build();
-		return httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		if (networkTrafficTracker != null) {
+			long tx = payload.getBytes(StandardCharsets.UTF_8).length + 128L;
+			long rx = resp.body() != null ? resp.body().getBytes(StandardCharsets.UTF_8).length + 96L : 96L;
+			boolean isInt = NetworkTrafficTracker.isInternalUrl(url);
+			networkTrafficTracker.recordComponentExchange(
+					isInt ? NetworkTrafficTracker.PART_STREAMER_INTERNAL : NetworkTrafficTracker.PART_STREAMER_EXTERNAL,
+					tx, rx, false, isInt);
+		}
+		return resp;
 	}
 
 	@SuppressWarnings("unchecked")

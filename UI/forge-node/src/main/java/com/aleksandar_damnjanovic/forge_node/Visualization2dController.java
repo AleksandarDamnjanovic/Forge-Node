@@ -1,7 +1,6 @@
 package com.aleksandar_damnjanovic.forge_node;
 
-import org.springframework.http.CacheControl;
-import org.springframework.http.HttpHeaders;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -31,6 +30,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
@@ -50,6 +50,9 @@ public class Visualization2dController {
 	);
 
 	private final ObjectMapper objectMapper = new ObjectMapper();
+	private final ConcurrentHashMap<String, CachedDigest> imageDigestCache = new ConcurrentHashMap<>();
+
+	private record CachedDigest(long size, long lastModifiedMillis, String sha256) {}
 
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private MonitorService monitorService;
@@ -396,6 +399,32 @@ public class Visualization2dController {
 			return null;
 		}
 		return Files.readAllBytes(target);
+	}
+
+	public String getImageSha256Hex(String imageUrlOrFilename) {
+		String filename = ContentHashUtils.extractImageFilename(imageUrlOrFilename);
+		if (filename.isEmpty() || !SAFE_FILENAME_PATTERN.matcher(filename).matches() || filename.contains("..")) {
+			return "";
+		}
+		try {
+			Path imagesDir = resolveImagesDir().normalize();
+			Path target = imagesDir.resolve(filename).normalize();
+			if (!target.startsWith(imagesDir) || !Files.isRegularFile(target)) {
+				imageDigestCache.remove(filename);
+				return "";
+			}
+			long size = Files.size(target);
+			long mtime = Files.getLastModifiedTime(target).toMillis();
+			CachedDigest cached = imageDigestCache.get(filename);
+			if (cached != null && cached.size() == size && cached.lastModifiedMillis() == mtime) {
+				return cached.sha256();
+			}
+			String digest = ContentHashUtils.sha256Hex(Files.readAllBytes(target));
+			imageDigestCache.put(filename, new CachedDigest(size, mtime, digest));
+			return digest;
+		} catch (IOException e) {
+			return "";
+		}
 	}
 
 	public MediaType resolveImageMediaType(String filename) {
@@ -778,7 +807,10 @@ public class Visualization2dController {
 	}
 
 	@GetMapping("/images/{filename}")
-	public ResponseEntity<byte[]> serveImage(@PathVariable("filename") String filename) {
+	public ResponseEntity<byte[]> serveImage(
+			@PathVariable("filename") String filename,
+			HttpServletRequest request,
+			@RequestParam(value = "ignoreCache", defaultValue = "false") boolean ignoreCache) {
 		if (filename == null || !SAFE_FILENAME_PATTERN.matcher(filename).matches() || filename.contains("..")) {
 			return ResponseEntity.badRequest().build();
 		}
@@ -788,24 +820,9 @@ public class Visualization2dController {
 			if (!target.startsWith(imagesDir) || !Files.isRegularFile(target)) {
 				return ResponseEntity.notFound().build();
 			}
-			String lower = filename.toLowerCase(Locale.ROOT);
-			MediaType mediaType = MediaType.APPLICATION_OCTET_STREAM;
-			if (lower.endsWith(".png")) mediaType = MediaType.IMAGE_PNG;
-			else if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) mediaType = MediaType.IMAGE_JPEG;
-			else if (lower.endsWith(".gif")) mediaType = MediaType.IMAGE_GIF;
-			else if (lower.endsWith(".webp")) mediaType = MediaType.parseMediaType("image/webp");
-			else if (lower.endsWith(".bmp")) mediaType = MediaType.parseMediaType("image/bmp");
-			else if (lower.endsWith(".svg")) mediaType = MediaType.parseMediaType("image/svg+xml");
-
 			byte[] bytes = Files.readAllBytes(target);
-			HttpHeaders headers = new HttpHeaders();
-			headers.setContentType(mediaType);
-			headers.setCacheControl(CacheControl.noCache());
-			headers.set("X-Content-Type-Options", "nosniff");
-			if (lower.endsWith(".svg")) {
-				headers.set("Content-Security-Policy", "sandbox");
-			}
-			return new ResponseEntity<>(bytes, headers, HttpStatus.OK);
+			MediaType mediaType = resolveImageMediaType(filename);
+			return ContentHashUtils.buildCachedBinaryResponse(request, mediaType, bytes, filename, ignoreCache);
 		} catch (Exception e) {
 			return ResponseEntity.status(500).build();
 		}

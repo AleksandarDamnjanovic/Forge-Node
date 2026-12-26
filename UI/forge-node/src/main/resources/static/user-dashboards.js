@@ -33,6 +33,7 @@
     viz2dWidgets: [],
     images: [],
     viz2dImages: [],
+    scriptElements: [],
     analyticsCatalog: { adminUsername: "admin", users: [], targets: [], elements: [] },
     activeId: null,
     draft: null,
@@ -49,9 +50,41 @@
     nodemap: { icon: "🕸️", label: "Node Map", defaultSpan: 12 },
     analytics: { icon: "📈", label: "Analytics Plot", defaultSpan: 6 },
     analytics_table: { icon: "📋", label: "Analytic Table", defaultSpan: 12 },
+    system_resources: { icon: "🖥️", label: "System Resources", defaultSpan: 6 },
+    single_element: { icon: "🧩", label: "Single Element", defaultSpan: 2 },
     clock: { icon: "🕒", label: "Clock", defaultSpan: 4 },
     image: { icon: "📷", label: "Image", defaultSpan: 6 },
   };
+
+  function defaultAnalyticsPlot(trackMode = "user") {
+    return {
+      title: "",
+      trackMode,
+      subject: "",
+      isAdminFilter: false,
+      ipAddress: "",
+      elementFilter: "",
+      elementFilters: [],
+      elementLabels: {},
+      xAxisTitle: "",
+      yAxisTitle: "",
+      targetFilter: "",
+      chartType: trackMode === "element" ? "step" : "bar",
+      window: "24h",
+      bucket: "auto",
+      category: "",
+      plotGroupBy: "auto",
+      plotMetric: "count",
+      showPoints: true,
+      curveStyle: "auto",
+      strokeWidth: 2.2,
+      barOrientation: "auto",
+      barMode: "stacked",
+      showValues: false,
+      legendPosition: "auto",
+      theme: "ggplot2",
+    };
+  }
 
   function defaultWidgetConfig(type) {
     if (type === "delegate") {
@@ -66,41 +99,12 @@
       return { interactive: false, showLegend: true };
     }
     if (type === "analytics") {
-      return {
-        trackMode: "user",
-        subject: "",
-        isAdminFilter: false,
-        ipAddress: "",
-        elementFilter: "",
-        elementFilters: [],
-        elementLabels: {},
-        xAxisTitle: "",
-        yAxisTitle: "",
-        targetFilter: "",
-        chartType: "bar",
-        window: "24h",
-        theme: "ggplot2",
+      const base = defaultAnalyticsPlot("user");
+      return Object.assign({}, base, {
         autoRefresh: true,
         plotsLayout: "stack",
-        plots: [
-          {
-            title: "",
-            trackMode: "user",
-            subject: "",
-            isAdminFilter: false,
-            ipAddress: "",
-            elementFilter: "",
-            elementFilters: [],
-            elementLabels: {},
-            xAxisTitle: "",
-            yAxisTitle: "",
-            targetFilter: "",
-            chartType: "bar",
-            window: "24h",
-            theme: "ggplot2",
-          },
-        ],
-      };
+        plots: [defaultAnalyticsPlot("user")],
+      });
     }
     if (type === "analytics_table") {
       return {
@@ -121,6 +125,44 @@
         showSearch: true,
         compactRows: false,
       };
+    }
+    if (type === "system_resources") {
+      return {
+        showCpu: true,
+        showRam: true,
+        showDisk: true,
+        showNetwork: true,
+        showNetworkBreakdown: true,
+        alwaysShowNetworkTable: false,
+        showSparkDetails: true,
+        layout: "cards",
+        refreshIntervalSec: 3,
+        autoRefresh: true,
+      };
+    }
+    if (type === "single_element") {
+      const firstEl = state.scriptElements[0];
+      return firstEl
+        ? {
+            nodeIndex: Number(firstEl.nodeIndex) || 0,
+            elementKind: firstEl.elementKind || "switch",
+            readingVar: firstEl.readingVar || "",
+            forceVar: firstEl.forceVar || "",
+            label: firstEl.label || "",
+            unit: "",
+            onValue: "1",
+            offValue: "0",
+          }
+        : {
+            nodeIndex: 0,
+            elementKind: "switch",
+            readingVar: "",
+            forceVar: "",
+            label: "",
+            unit: "",
+            onValue: "1",
+            offValue: "0",
+          };
     }
     if (type === "clock") {
       return { clockStyle: "digital", format24h: true, showSeconds: true, showDate: true, timeZone: "" };
@@ -229,6 +271,7 @@
     state.viz2dWidgets = data.viz2dWidgets || [];
     state.images = data.images || [];
     state.viz2dImages = data.viz2dImages || [];
+    state.scriptElements = data.scriptElements || [];
     state.analyticsCatalog = data.analyticsCatalog || { adminUsername: "admin", users: [], targets: [], elements: [] };
   }
 
@@ -580,6 +623,20 @@
             : `User Activity${cfg.userFilter ? `: ${cfg.userFilter}` : ""}`;
       return `${modeLbl} · ${cfg.rowLimit || 25} rows · ${cfg.window || "24h"}`;
     }
+    if (w.type === "system_resources") {
+      const parts = [];
+      if (cfg.showCpu !== false) parts.push("CPU");
+      if (cfg.showRam !== false) parts.push("RAM");
+      if (cfg.showDisk !== false) parts.push("Disk");
+      if (cfg.showNetwork !== false) parts.push("Network");
+      const list = parts.length ? parts.join(" · ") : "CPU · RAM · Disk · Network";
+      return `Spark ${list} · ${cfg.autoRefresh !== false ? `${cfg.refreshIntervalSec || 3}s live` : "manual"}`;
+    }
+    if (w.type === "single_element") {
+      const kind = String(cfg.elementKind || "switch").toUpperCase();
+      const lbl = cfg.label || cfg.readingVar || "Select element";
+      return cfg.nodeIndex ? `Node #${cfg.nodeIndex} · ${kind} · ${lbl}` : "Select a script element";
+    }
     if (w.type === "clock") {
       return `Clock (${cfg.clockStyle || "digital"}, ${cfg.format24h !== false ? "24h" : "12h"})`;
     }
@@ -621,27 +678,31 @@
         const span = Math.max(1, Math.min(12, Number(w.colSpan) || 6));
         const gridCol = w.newRow ? `1 / span ${span}` : `span ${span}`;
         const hLabel = Number(w.heightPx) > 0 ? `${w.heightPx}px` : "Auto";
+        const isSingleElem = w.type === "single_element";
+        const sizeBadgeHtml = isSingleElem ? "" : `<span class="ud-tile-badge">${span}/12 · ${hLabel}</span>`;
+        const spanChoices = isSingleElem ? [12, 6, 4, 2] : [12, 8, 6, 4, 3];
+        const tileTitle = isSingleElem
+          ? (w.title || w.config?.label || w.config?.readingVar || meta.label)
+          : (w.title || meta.label);
         return `
-          <div class="ud-widget-tile" draggable="true" data-idx="${idx}" style="grid-column:${gridCol};border-radius:${Number(t.cardRadius) || 12}px;">
+          <div class="ud-widget-tile${isSingleElem ? " is-single-elem" : ""}" draggable="true" data-idx="${idx}" style="grid-column:${gridCol};border-radius:${Number(t.cardRadius) || 12}px;">
             <div class="ud-tile-top">
-              <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+              <div class="ud-tile-title-row">
                 <span class="ud-drag-handle" title="Drag card to swap position">⋮⋮</span>
                 <span>${meta.icon}</span>
-                <strong style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(w.title || meta.label)}</strong>
+                <strong style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(tileTitle)}</strong>
               </div>
-              <div style="display:flex;align-items:center;gap:4px;">
-                <span class="ud-tile-badge">${span}/12 · ${hLabel}</span>
+              <div class="ud-tile-actions">
+                ${sizeBadgeHtml}
                 <button type="button" class="btn btn-xs btn-secondary btn-w-cfg" data-idx="${idx}" title="Configure">⚙️</button>
-                <button type="button" class="btn btn-xs btn-secondary btn-w-up" data-idx="${idx}" title="Move Up" ${idx === 0 ? "disabled" : ""}>↑</button>
-                <button type="button" class="btn btn-xs btn-secondary btn-w-down" data-idx="${idx}" title="Move Down" ${idx === widgets.length - 1 ? "disabled" : ""}>↓</button>
                 <button type="button" class="btn btn-xs btn-danger btn-w-del" data-idx="${idx}" title="Remove">✕</button>
               </div>
             </div>
-            <div style="font-size:12px;color:var(--text-muted);word-break:break-word;">
+            <div style="font-size:11.5px;color:var(--text-muted);word-break:break-word;">
               ${esc(describeWidgetSummary(w))}
             </div>
             <div class="ud-tile-controls">
-              ${[12, 8, 6, 4, 3].map((p) => `<button type="button" class="ud-span-pill ${span === p ? "active" : ""}" data-idx="${idx}" data-span="${p}">${p === 12 ? "Full" : p === 8 ? "2/3" : p === 6 ? "1/2" : p === 4 ? "1/3" : "1/4"}</button>`).join("")}
+              ${spanChoices.map((p) => `<button type="button" class="ud-span-pill ${span === p ? "active" : ""}" data-idx="${idx}" data-span="${p}">${p === 12 ? "Full" : p === 8 ? "2/3" : p === 6 ? "1/2" : p === 4 ? "1/3" : p === 3 ? "1/4" : "2"}</button>`).join("")}
               <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--text-muted);margin-left:auto;cursor:pointer;">
                 <input type="checkbox" class="chk-w-newrow" data-idx="${idx}" ${w.newRow ? "checked" : ""} />
                 <span>New Row</span>
@@ -662,24 +723,6 @@
     host.querySelectorAll(".chk-w-newrow").forEach((c) => {
       c.addEventListener("change", () => {
         state.draft.widgets[Number(c.dataset.idx)].newRow = c.checked;
-        renderLayoutPreview();
-      });
-    });
-    host.querySelectorAll(".btn-w-up").forEach((b) => {
-      b.addEventListener("click", () => {
-        const i = Number(b.dataset.idx);
-        if (i <= 0) return;
-        const arr = state.draft.widgets;
-        [arr[i - 1], arr[i]] = [arr[i], arr[i - 1]];
-        renderLayoutPreview();
-      });
-    });
-    host.querySelectorAll(".btn-w-down").forEach((b) => {
-      b.addEventListener("click", () => {
-        const i = Number(b.dataset.idx);
-        const arr = state.draft.widgets;
-        if (i >= arr.length - 1) return;
-        [arr[i], arr[i + 1]] = [arr[i + 1], arr[i]];
         renderLayoutPreview();
       });
     });
@@ -790,9 +833,7 @@
     } else if (w.type === "analytics") {
       const initialPlots = Array.isArray(cfg.plots) && cfg.plots.length > 0
         ? JSON.parse(JSON.stringify(cfg.plots))
-        : [{
-            title: "",
-            trackMode: cfg.trackMode || (cfg.chartRole === "elements" ? "element" : (cfg.targetFilter ? "target" : "user")),
+        : [Object.assign(defaultAnalyticsPlot(cfg.trackMode || (cfg.chartRole === "elements" ? "element" : (cfg.targetFilter ? "target" : "user"))), {
             subject: cfg.subject || "",
             isAdminFilter: Boolean(cfg.isAdminFilter),
             ipAddress: cfg.ipAddress || "",
@@ -804,8 +845,19 @@
             targetFilter: cfg.targetFilter || "",
             chartType: cfg.chartType || "bar",
             window: cfg.window || "24h",
+            bucket: cfg.bucket || "auto",
+            category: cfg.category || "",
+            plotGroupBy: cfg.plotGroupBy || "auto",
+            plotMetric: cfg.plotMetric || "count",
+            showPoints: cfg.showPoints !== false,
+            curveStyle: cfg.curveStyle || "auto",
+            strokeWidth: Number(cfg.strokeWidth) || 2.2,
+            barOrientation: cfg.barOrientation || "auto",
+            barMode: cfg.barMode || "stacked",
+            showValues: Boolean(cfg.showValues),
+            legendPosition: cfg.legendPosition || "auto",
             theme: cfg.theme || "ggplot2",
-          }];
+          })];
       state.editingPlotsDraft = initialPlots;
       specificHtml = `
         <div class="ud-form-grid">
@@ -865,6 +917,77 @@
           <label class="checkbox-label"><input type="checkbox" id="wcTblShowIp" ${cfg.showIpColumn ? "checked" : ""} /><span>Show IP &amp; Source column</span></label>
           <label class="checkbox-label"><input type="checkbox" id="wcTblShowSearch" ${cfg.showSearch !== false ? "checked" : ""} /><span>Show live filter bar</span></label>
           <label class="checkbox-label"><input type="checkbox" id="wcTblCompact" ${cfg.compactRows ? "checked" : ""} /><span>Compact rows</span></label>
+        </div>
+      `;
+    } else if (w.type === "system_resources") {
+      specificHtml = `
+        <div class="ud-form-grid">
+          <div class="form-row">
+            <label>Display Style</label>
+            <select id="wcResLayout" class="select">
+              <option value="cards" ${(cfg.layout || "cards") === "cards" ? "selected" : ""}>Metric Cards + Progress Bars</option>
+              <option value="bars" ${cfg.layout === "bars" ? "selected" : ""}>Compact Stacked Bars</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>Refresh Interval</label>
+            <select id="wcResInterval" class="select">
+              ${[2, 3, 5, 10, 30].map((sec) => `<option value="${sec}" ${Number(cfg.refreshIntervalSec || 3) === sec ? "selected" : ""}>Every ${sec} seconds</option>`).join("")}
+            </select>
+          </div>
+        </div>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;">
+          <label class="checkbox-label"><input type="checkbox" id="wcResCpu" ${cfg.showCpu !== false ? "checked" : ""} /><span>Show CPU Utilization</span></label>
+          <label class="checkbox-label"><input type="checkbox" id="wcResRam" ${cfg.showRam !== false ? "checked" : ""} /><span>Show RAM Memory</span></label>
+          <label class="checkbox-label"><input type="checkbox" id="wcResDisk" ${cfg.showDisk !== false ? "checked" : ""} /><span>Show Hard Drive Space</span></label>
+          <label class="checkbox-label"><input type="checkbox" id="wcResNet" ${cfg.showNetwork !== false ? "checked" : ""} /><span>Show Network Utilization (RX/TX)</span></label>
+          <label class="checkbox-label"><input type="checkbox" id="wcResNetBreakdown" ${cfg.showNetworkBreakdown !== false ? "checked" : ""} /><span>Allow Expandable Spark Component Network Breakdown</span></label>
+          <label class="checkbox-label"><input type="checkbox" id="wcResAlwaysShowTable" ${cfg.alwaysShowNetworkTable ? "checked" : ""} /><span>Always show component network table (visible by default on Web &amp; Android)</span></label>
+          <label class="checkbox-label"><input type="checkbox" id="wcResSpark" ${cfg.showSparkDetails !== false ? "checked" : ""} /><span>Show Spark Process &amp; Heap Details</span></label>
+          <label class="checkbox-label"><input type="checkbox" id="wcResAuto" ${cfg.autoRefresh !== false ? "checked" : ""} /><span>Auto-refresh live</span></label>
+        </div>
+      `;
+    } else if (w.type === "single_element") {
+      const elems = state.scriptElements || [];
+      const curKey = `${Number(cfg.nodeIndex) || 0}:${String(cfg.elementKind || "switch")}:${String(cfg.readingVar || "")}:${String(cfg.forceVar || "")}`;
+      const selOpts = elems.length
+        ? elems.map((el, i) => {
+            const k = `${Number(el.nodeIndex) || 0}:${String(el.elementKind || "")}:${String(el.readingVar || "")}:${String(el.forceVar || "")}`;
+            const kindTag = String(el.elementKind || "").toUpperCase();
+            const vTxt = el.readingVar || el.forceVar || "";
+            const nTxt = el.nodeName ? `Node #${el.nodeIndex} (${el.nodeName})` : `Node #${el.nodeIndex}`;
+            return `<option value="${i}" ${k === curKey ? "selected" : ""}>${esc(nTxt)} · [${esc(kindTag)}] ${esc(el.label || vTxt)} (${esc(vTxt)})</option>`;
+          }).join("")
+        : `<option value="-1">— No node elements found in working.fn —</option>`;
+      specificHtml = `
+        <div class="form-row">
+          <label>Filter Elements</label>
+          <input type="text" id="wcSeSearch" class="input input-sm" placeholder="Search by node, kind (switch/sensor/signal/trigger/list), label, or $var…" />
+        </div>
+        <div class="form-row">
+          <label>Script Element</label>
+          <select id="wcSeSelect" class="select">${selOpts}</select>
+        </div>
+        <div id="wcSeHint" style="font-size:11.5px;color:var(--text-muted);padding:6px 10px;border-radius:6px;background:var(--bg-panel);border:1px solid var(--border);"></div>
+        <div class="ud-form-grid">
+          <div class="form-row">
+            <label>Label / Explanation Underneath</label>
+            <input type="text" id="wcSeLabel" class="input" value="${esc(cfg.label || "")}" placeholder="e.g. Living Room Light" maxlength="80" />
+          </div>
+          <div class="form-row" id="wcSeUnitRow">
+            <label>Sensor Unit (optional)</label>
+            <input type="text" id="wcSeUnit" class="input" value="${esc(cfg.unit || "")}" placeholder="e.g. °C, %, bar" maxlength="24" />
+          </div>
+        </div>
+        <div class="ud-form-grid" id="wcSeSwitchValsRow">
+          <div class="form-row">
+            <label>Switch ON Value</label>
+            <input type="text" id="wcSeOnVal" class="input" value="${esc(cfg.onValue || "1")}" placeholder="1" maxlength="24" />
+          </div>
+          <div class="form-row">
+            <label>Switch OFF Value</label>
+            <input type="text" id="wcSeOffVal" class="input" value="${esc(cfg.offValue || "0")}" placeholder="0" maxlength="24" />
+          </div>
         </div>
       `;
     } else if (w.type === "clock") {
@@ -940,8 +1063,8 @@
     body.innerHTML = `
       <div class="ud-form-grid">
         <div class="form-row">
-          <label>Widget Title</label>
-          <input type="text" id="wcTitle" class="input" value="${esc(w.title || meta.label)}" />
+          <label>${w.type === "single_element" ? "Optional Card Header Title" : "Widget Title"}</label>
+          <input type="text" id="wcTitle" class="input" value="${esc(w.type === "single_element" ? (w.title || "") : (w.title || meta.label))}" placeholder="${w.type === "single_element" ? "Leave blank for clean element + label below" : ""}" />
         </div>
         <div class="form-row">
           <label>Grid Width (1–12 columns)</label>
@@ -951,7 +1074,8 @@
             <option value="6" ${Number(w.colSpan) === 6 ? "selected" : ""}>6 / 12 — Half (2 per line)</option>
             <option value="4" ${Number(w.colSpan) === 4 ? "selected" : ""}>4 / 12 — Third (3 per line)</option>
             <option value="3" ${Number(w.colSpan) === 3 ? "selected" : ""}>3 / 12 — Quarter (4 per line)</option>
-            ${![12, 8, 6, 4, 3].includes(Number(w.colSpan)) ? `<option value="${Number(w.colSpan)}" selected>${Number(w.colSpan)} / 12 (Custom)</option>` : ""}
+            <option value="2" ${Number(w.colSpan) === 2 ? "selected" : ""}>2 / 12 — Compact Tile (6 per line)</option>
+            ${![12, 8, 6, 4, 3, 2].includes(Number(w.colSpan)) ? `<option value="${Number(w.colSpan)}" selected>${Number(w.colSpan)} / 12 (Custom)</option>` : ""}
           </select>
         </div>
         <div class="form-row">
@@ -991,6 +1115,17 @@
           p.chartType = box.querySelector(".wc-p-type")?.value || "bar";
           p.theme = box.querySelector(".wc-p-theme")?.value || "ggplot2";
           p.window = box.querySelector(".wc-p-window")?.value || "24h";
+          p.bucket = box.querySelector(".wc-p-bucket")?.value || "auto";
+          p.category = box.querySelector(".wc-p-cat")?.value || "";
+          p.plotGroupBy = box.querySelector(".wc-p-groupby")?.value || "auto";
+          p.plotMetric = box.querySelector(".wc-p-metric")?.value || "count";
+          p.showPoints = box.querySelector(".wc-p-pts")?.checked !== false;
+          p.curveStyle = box.querySelector(".wc-p-curve")?.value || "auto";
+          p.strokeWidth = parseFloat(box.querySelector(".wc-p-stroke")?.value || "2.2") || 2.2;
+          p.barOrientation = box.querySelector(".wc-p-orient")?.value || "auto";
+          p.barMode = box.querySelector(".wc-p-barmode")?.value || "stacked";
+          p.showValues = Boolean(box.querySelector(".wc-p-showvals")?.checked);
+          p.legendPosition = box.querySelector(".wc-p-legend")?.value || "auto";
           if (p.trackMode === "user") {
             const uSel = box.querySelector(".wc-p-user");
             const opt = uSel ? uSel.options[uSel.selectedIndex] : null;
@@ -1158,12 +1293,107 @@
                   </select>
                 </div>
                 <div class="form-row">
+                  <label>Time Granularity (Bucket)</label>
+                  <select class="select wc-p-bucket">
+                    <option value="auto" ${(p.bucket || "auto") === "auto" ? "selected" : ""}>Auto</option>
+                    <option value="minute" ${p.bucket === "minute" ? "selected" : ""}>Per Minute</option>
+                    <option value="hour" ${p.bucket === "hour" ? "selected" : ""}>Per Hour</option>
+                    <option value="day" ${p.bucket === "day" ? "selected" : ""}>Per Day</option>
+                  </select>
+                </div>
+                <div class="form-row">
                   <label>X-Axis Label (optional)</label>
                   <input type="text" class="input input-sm wc-p-xlabel" value="${esc(p.xAxisTitle || "")}" placeholder="Auto (e.g. Time)" maxlength="80" />
                 </div>
                 <div class="form-row">
                   <label>Y-Axis Label (optional)</label>
                   <input type="text" class="input input-sm wc-p-ylabel" value="${esc(p.yAxisTitle || "")}" placeholder="Auto (e.g. Temperature °C)" maxlength="80" />
+                </div>
+              </div>
+              <div style="border-top:1px dashed var(--border);padding-top:8px;display:flex;flex-direction:column;gap:8px;">
+                <span style="font-size:11.5px;font-weight:700;color:var(--text-muted);">Category, Grouping &amp; Aggregation</span>
+                <div class="ud-form-grid">
+                  <div class="form-row">
+                    <label>Group / Categorize By</label>
+                    <select class="select wc-p-groupby">
+                      <option value="auto" ${(p.plotGroupBy || "auto") === "auto" ? "selected" : ""}>Auto (Default for track mode)</option>
+                      <option value="element" ${p.plotGroupBy === "element" ? "selected" : ""}>Element Name</option>
+                      <option value="state" ${p.plotGroupBy === "state" ? "selected" : ""}>State / New Value (e.g. ON vs OFF)</option>
+                      <option value="time" ${p.plotGroupBy === "time" ? "selected" : ""}>Time Bucket (Timeline Bars / Lines)</option>
+                      <option value="category" ${p.plotGroupBy === "category" ? "selected" : ""}>Event Category (AUTH, DELEGATE, RUNTIME…)</option>
+                      <option value="typeName" ${p.plotGroupBy === "typeName" ? "selected" : ""}>Event Type (Login, Switch Change…)</option>
+                      <option value="source" ${p.plotGroupBy === "source" ? "selected" : ""}>Source / Channel (WEB, DELEGATE, AAU…)</option>
+                      <option value="severity" ${p.plotGroupBy === "severity" ? "selected" : ""}>Severity (INFO, WARN, SECURITY…)</option>
+                      <option value="subject" ${p.plotGroupBy === "subject" ? "selected" : ""}>User / Subject</option>
+                    </select>
+                  </div>
+                  <div class="form-row">
+                    <label>Metric / Calculation</label>
+                    <select class="select wc-p-metric">
+                      <option value="count" ${(p.plotMetric || "count") === "count" ? "selected" : ""}>Total Event / Change Count</option>
+                      <option value="on_off_split" ${p.plotMetric === "on_off_split" ? "selected" : ""}>Switch ON vs OFF Counts</option>
+                      <option value="on_duration_min" ${p.plotMetric === "on_duration_min" ? "selected" : ""}>Active ON Duration (Minutes)</option>
+                      <option value="avg_value" ${p.plotMetric === "avg_value" ? "selected" : ""}>Average Numeric Value</option>
+                      <option value="min_value" ${p.plotMetric === "min_value" ? "selected" : ""}>Minimum Numeric Value</option>
+                      <option value="max_value" ${p.plotMetric === "max_value" ? "selected" : ""}>Maximum Numeric Value</option>
+                    </select>
+                  </div>
+                  <div class="form-row">
+                    <label>Filter Event Category (optional)</label>
+                    <select class="select wc-p-cat">
+                      <option value="">All Categories</option>
+                      ${["AUTH", "DELEGATE", "RUNTIME", "SCRIPT", "SERVICE", "SECURITY", "AI"].map((c) => `<option value="${c}" ${p.category === c ? "selected" : ""}>${c}</option>`).join("")}
+                    </select>
+                  </div>
+                </div>
+              </div>
+              <div style="border-top:1px dashed var(--border);padding-top:8px;display:flex;flex-direction:column;gap:8px;">
+                <span style="font-size:11.5px;font-weight:700;color:var(--text-muted);">Visual Style &amp; Presentation</span>
+                <div class="ud-form-grid">
+                  <div class="form-row">
+                    <label>Line Curve Style</label>
+                    <select class="select wc-p-curve">
+                      <option value="auto" ${(p.curveStyle || "auto") === "auto" ? "selected" : ""}>Auto (Step / Linear)</option>
+                      <option value="linear" ${p.curveStyle === "linear" ? "selected" : ""}>Straight Lines (Linear)</option>
+                      <option value="monotone" ${p.curveStyle === "monotone" ? "selected" : ""}>Smooth Curve (Monotone)</option>
+                      <option value="step-after" ${p.curveStyle === "step-after" ? "selected" : ""}>Stepped (Step-After)</option>
+                    </select>
+                  </div>
+                  <div class="form-row">
+                    <label>Line Thickness</label>
+                    <select class="select wc-p-stroke">
+                      ${[1.5, 2.2, 3.0, 4.0].map((sw) => `<option value="${sw}" ${Math.abs((Number(p.strokeWidth) || 2.2) - sw) < 0.2 ? "selected" : ""}>${sw} px</option>`).join("")}
+                    </select>
+                  </div>
+                  <div class="form-row">
+                    <label>Bar Orientation</label>
+                    <select class="select wc-p-orient">
+                      <option value="auto" ${(p.barOrientation || "auto") === "auto" ? "selected" : ""}>Auto</option>
+                      <option value="vertical" ${p.barOrientation === "vertical" ? "selected" : ""}>Vertical Columns</option>
+                      <option value="horizontal" ${p.barOrientation === "horizontal" ? "selected" : ""}>Horizontal Bars</option>
+                    </select>
+                  </div>
+                  <div class="form-row">
+                    <label>Multi-Series Bars</label>
+                    <select class="select wc-p-barmode">
+                      <option value="stacked" ${(p.barMode || "stacked") === "stacked" ? "selected" : ""}>Stacked</option>
+                      <option value="grouped" ${p.barMode === "grouped" ? "selected" : ""}>Grouped (Side-by-Side)</option>
+                    </select>
+                  </div>
+                  <div class="form-row">
+                    <label>Legend Position</label>
+                    <select class="select wc-p-legend">
+                      <option value="auto" ${(p.legendPosition || "auto") === "auto" ? "selected" : ""}>Auto</option>
+                      <option value="right" ${p.legendPosition === "right" ? "selected" : ""}>Right</option>
+                      <option value="bottom" ${p.legendPosition === "bottom" ? "selected" : ""}>Bottom</option>
+                      <option value="top" ${p.legendPosition === "top" ? "selected" : ""}>Top</option>
+                      <option value="none" ${p.legendPosition === "none" ? "selected" : ""}>Hidden (No Legend)</option>
+                    </select>
+                  </div>
+                </div>
+                <div style="display:flex;gap:14px;flex-wrap:wrap;">
+                  <label class="checkbox-label"><input type="checkbox" class="wc-p-pts" ${p.showPoints !== false ? "checked" : ""} /><span>Show Dots on Line / Step Plots</span></label>
+                  <label class="checkbox-label"><input type="checkbox" class="wc-p-showvals" ${p.showValues ? "checked" : ""} /><span>Show Data Value Labels</span></label>
                 </div>
               </div>
               ${dynHtml}
@@ -1242,22 +1472,7 @@
           showToast("Up to 6 plots per card is supported", true);
           return;
         }
-        state.editingPlotsDraft.push({
-          title: "",
-          trackMode: "system",
-          subject: "",
-          isAdminFilter: false,
-          ipAddress: "",
-          elementFilter: "",
-          elementFilters: [],
-          elementLabels: {},
-          xAxisTitle: "",
-          yAxisTitle: "",
-          targetFilter: "",
-          chartType: "bar",
-          window: "24h",
-          theme: "ggplot2",
-        });
+        state.editingPlotsDraft.push(defaultAnalyticsPlot("system"));
         renderPlotsEditor();
       });
     } else if (w.type === "analytics_table") {
@@ -1404,6 +1619,50 @@
 
       renderTblDyn();
       modeSel?.addEventListener("change", renderTblDyn);
+    } else if (w.type === "single_element") {
+      const elems = state.scriptElements || [];
+      const sel = document.getElementById("wcSeSelect");
+      const searchInp = document.getElementById("wcSeSearch");
+      const labelInp = document.getElementById("wcSeLabel");
+      const hintBox = document.getElementById("wcSeHint");
+      const unitRow = document.getElementById("wcSeUnitRow");
+      const swRow = document.getElementById("wcSeSwitchValsRow");
+
+      const KIND_HINTS = {
+        switch: "Toggle Switch: displays the switch icon button (cyan ON / orange forced) with the explanation label underneath.",
+        sensor: "Sensor (Read-Only): displays the live reading value (+ optional unit) with the explanation label underneath.",
+        signal: "Signal (Read-Only): underscores (_) sent by the microcontroller are displayed to the user as spaces.",
+        trigger: "Transmitter: user can enter text with spaces; spaces are replaced with underscores (_) when sent toward the microcontroller.",
+        list: "List: renders a range slider when list values/names form a numeric span (>10 items or range), otherwise a drop-down list.",
+      };
+
+      const syncSeKindUi = (autoFillLabel) => {
+        const idxVal = parseInt(sel?.value ?? "-1", 10);
+        const picked = idxVal >= 0 ? elems[idxVal] : null;
+        const kind = picked ? String(picked.elementKind || "switch") : String(cfg.elementKind || "switch");
+        if (hintBox) {
+          hintBox.textContent = KIND_HINTS[kind] || "";
+        }
+        if (unitRow) {
+          unitRow.style.display = kind === "sensor" ? "" : "none";
+        }
+        if (swRow) {
+          swRow.style.display = kind === "switch" ? "" : "none";
+        }
+        if (autoFillLabel && picked && labelInp) {
+          labelInp.value = picked.label || "";
+        }
+      };
+
+      syncSeKindUi(false);
+      sel?.addEventListener("change", () => syncSeKindUi(true));
+      searchInp?.addEventListener("input", () => {
+        const q = searchInp.value.trim().toLowerCase();
+        if (!sel) return;
+        Array.from(sel.options).forEach((opt) => {
+          opt.hidden = Boolean(q) && !opt.textContent.toLowerCase().includes(q);
+        });
+      });
     }
     document.getElementById("widgetConfigModal").classList.remove("hidden");
   }
@@ -1454,9 +1713,18 @@
             chartType: box.querySelector(".wc-p-type")?.value || "bar",
             theme: box.querySelector(".wc-p-theme")?.value || "ggplot2",
             window: box.querySelector(".wc-p-window")?.value || "24h",
-            category: "",
+            bucket: box.querySelector(".wc-p-bucket")?.value || "auto",
+            category: box.querySelector(".wc-p-cat")?.value || "",
             groupBy: "typeName",
-            bucket: "auto",
+            plotGroupBy: box.querySelector(".wc-p-groupby")?.value || "auto",
+            plotMetric: box.querySelector(".wc-p-metric")?.value || "count",
+            showPoints: box.querySelector(".wc-p-pts")?.checked !== false,
+            curveStyle: box.querySelector(".wc-p-curve")?.value || "auto",
+            strokeWidth: parseFloat(box.querySelector(".wc-p-stroke")?.value || "2.2") || 2.2,
+            barOrientation: box.querySelector(".wc-p-orient")?.value || "auto",
+            barMode: box.querySelector(".wc-p-barmode")?.value || "stacked",
+            showValues: Boolean(box.querySelector(".wc-p-showvals")?.checked),
+            legendPosition: box.querySelector(".wc-p-legend")?.value || "auto",
             chartRole: m === "element" ? "elements" : (m === "user" ? "actorIp" : "timeline"),
             subject: m === "user" && uSel ? uSel.value : "",
             isAdminFilter: isAdm,
@@ -1495,6 +1763,31 @@
       cfg.elementFilter = m === "element_changes" ? (document.getElementById("wcTblElem")?.value || "") : "";
       cfg.category = m === "system_events" ? (document.getElementById("wcTblCat")?.value || "") : "";
       cfg.search = m === "system_events" ? (document.getElementById("wcTblSearch")?.value.trim() || "") : "";
+    } else if (w.type === "system_resources") {
+      cfg.layout = document.getElementById("wcResLayout")?.value === "bars" ? "bars" : "cards";
+      cfg.refreshIntervalSec = Math.max(2, Math.min(60, parseInt(document.getElementById("wcResInterval")?.value || "3", 10) || 3));
+      cfg.showCpu = document.getElementById("wcResCpu")?.checked !== false;
+      cfg.showRam = document.getElementById("wcResRam")?.checked !== false;
+      cfg.showDisk = document.getElementById("wcResDisk")?.checked !== false;
+      cfg.showNetwork = document.getElementById("wcResNet")?.checked !== false;
+      cfg.showNetworkBreakdown = document.getElementById("wcResNetBreakdown")?.checked !== false;
+      cfg.alwaysShowNetworkTable = Boolean(document.getElementById("wcResAlwaysShowTable")?.checked);
+      cfg.showSparkDetails = document.getElementById("wcResSpark")?.checked !== false;
+      cfg.autoRefresh = document.getElementById("wcResAuto")?.checked !== false;
+    } else if (w.type === "single_element") {
+      const elems = state.scriptElements || [];
+      const pickedIdx = parseInt(document.getElementById("wcSeSelect")?.value ?? "-1", 10);
+      const picked = pickedIdx >= 0 ? elems[pickedIdx] : null;
+      if (picked) {
+        cfg.nodeIndex = Number(picked.nodeIndex) || 0;
+        cfg.elementKind = String(picked.elementKind || "switch");
+        cfg.readingVar = String(picked.readingVar || "");
+        cfg.forceVar = String(picked.forceVar || "");
+      }
+      cfg.label = document.getElementById("wcSeLabel")?.value.trim() || (picked?.label || "");
+      cfg.unit = cfg.elementKind === "sensor" ? (document.getElementById("wcSeUnit")?.value.trim() || "") : "";
+      cfg.onValue = document.getElementById("wcSeOnVal")?.value.trim() || "1";
+      cfg.offValue = document.getElementById("wcSeOffVal")?.value.trim() || "0";
     } else if (w.type === "clock") {
       cfg.clockStyle = document.getElementById("wcClkStyle").value;
       cfg.timeZone = document.getElementById("wcClkTz").value.trim();
@@ -1675,7 +1968,7 @@
         const w = {
           id: "w_" + Math.random().toString(36).slice(2, 10),
           type,
-          title: meta.label,
+          title: type === "single_element" ? "" : meta.label,
           colSpan: meta.defaultSpan,
           newRow: type === "image" || type === "nodemap",
           heightPx: type === "nodemap" ? 420 : type === "viz2d" ? 360 : 0,

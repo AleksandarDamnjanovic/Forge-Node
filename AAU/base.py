@@ -87,6 +87,7 @@ def on_connect(client, data, flags, returnCode):
 # 📎 MQTT function that reacts on messages sent by another party to topic that we listen
 def on_message(client, data, message):
     try:
+        monitor_tracker.record_mqtt_rx(getattr(message, "topic", ""), getattr(message, "payload", b""))
         text = message.payload.decode("utf-8")
 
         if str(text).__contains__("--no response--") or str(text).startswith("--response--"):
@@ -99,6 +100,7 @@ def on_message(client, data, message):
                 client = clients.get(0)
                 if client != None:
                     client.publish("admin", mess)
+                    monitor_tracker.record_mqtt_tx("admin", mess)
                 if "RESTARTING" in mess:
                     schedule_self_restart()
                 elif "UPDATED" in mess:
@@ -147,6 +149,7 @@ def on_message(client, data, message):
                                 break
                         if targetClient != None:
                             targetClient.publish(message.topic, reply)
+                            monitor_tracker.record_mqtt_tx(message.topic, reply)
 
                 if has_ri or has_tl:
                     return
@@ -200,6 +203,7 @@ def sendMessages(targetPubIds=None):
             continue
         try:
             client.publish(n.getTopic(), message)
+            monitor_tracker.record_mqtt_tx(n.getTopic(), message)
         except Exception as e:
             logit(f"--sendMessage function-- error message:{e}", 2)
 

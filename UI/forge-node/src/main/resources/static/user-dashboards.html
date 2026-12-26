@@ -36,6 +36,8 @@
       background: var(--bg-card);
       border-radius: 10px;
       padding: 12px;
+      box-sizing: border-box;
+      overflow: hidden;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -66,7 +68,10 @@
       cursor: grab;
       padding-right: 2px;
     }
-    .ud-tile-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .ud-tile-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+    .ud-tile-title-row { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1 1 auto; }
+    .ud-tile-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: auto; }
+    .ud-widget-tile.is-single-elem { padding: 10px; gap: 8px; }
     .ud-tile-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 700; border: 1px solid var(--border); background: var(--bg-input); }
     .ud-tile-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 8px; border-top: 1px dashed var(--border); }
     .ud-span-pill { padding: 3px 8px; font-size: 11px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text-muted); cursor: pointer; font-weight: 600; }
@@ -218,6 +223,8 @@
                 <button type="button" class="btn btn-xs btn-secondary btn-add-widget" data-wtype="nodemap">🕸️ ＋ Node Map</button>
                 <button type="button" class="btn btn-xs btn-secondary btn-add-widget" data-wtype="analytics">📈 ＋ Analytics Plot</button>
                 <button type="button" class="btn btn-xs btn-secondary btn-add-widget" data-wtype="analytics_table">📋 ＋ Analytic Table</button>
+                <button type="button" class="btn btn-xs btn-secondary btn-add-widget" data-wtype="system_resources">🖥️ ＋ System Resources</button>
+                <button type="button" class="btn btn-xs btn-secondary btn-add-widget" data-wtype="single_element">🧩 ＋ Single Element</button>
                 <button type="button" class="btn btn-xs btn-primary" id="btnToolbarBgPicker">🎨 Background</button>
               </div>
             </div>
@@ -519,6 +526,6 @@
   </div>
 
   <div class="toast-container" id="toastContainer"></div>
-  <script src="user-dashboards.js?v=11"></script>
+  <script src="user-dashboards.js?v=16"></script>
 </body>
 </html>

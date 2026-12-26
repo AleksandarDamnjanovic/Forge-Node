@@ -174,6 +174,9 @@ public class AiAssistantController {
 	private final Object configLock = new Object();
 
 	private final AauConfigController aauConfigController;
+
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private NetworkTrafficTracker networkTrafficTracker;
 	private final AuConfigController auConfigController;
 	private final MqttBridgeController mqttBridgeController;
 	private final FileTransferController fileTransferController;
@@ -196,6 +199,20 @@ public class AiAssistantController {
 		this.fileTransferController = fileTransferController;
 		this.streamerController = streamerController;
 		this.instanceConfigController = instanceConfigController;
+	}
+
+	@jakarta.annotation.PostConstruct
+	private void syncInitialAiTrafficState() {
+		if (networkTrafficTracker == null) return;
+		AiConfigState cfg = loadConfig();
+		boolean active = cfg.accessMode != AccessMode.PRIVACY && isProfileReady(getActiveProfile(cfg));
+		networkTrafficTracker.setServiceDeactivated(NetworkTrafficTracker.SERVICE_AI, !active);
+		networkTrafficTracker.setServiceRuntimeActive(NetworkTrafficTracker.SERVICE_AI, active);
+	}
+
+	private boolean isAiTrafficDisabled() {
+		return networkTrafficTracker != null
+				&& networkTrafficTracker.isServiceDeactivated(NetworkTrafficTracker.SERVICE_AI);
 	}
 
 	private Path resolveProjectRoot() {
@@ -420,6 +437,11 @@ public class AiAssistantController {
 		}
 
 		saveConfig(state);
+		if (networkTrafficTracker != null) {
+			boolean active = state.accessMode != AccessMode.PRIVACY && isProfileReady(getActiveProfile(state));
+			networkTrafficTracker.setServiceDeactivated(NetworkTrafficTracker.SERVICE_AI, !active);
+			networkTrafficTracker.setServiceRuntimeActive(NetworkTrafficTracker.SERVICE_AI, active);
+		}
 		if (monitorService != null) {
 			monitorService.recordAdminAction("AI Config Changed", "accessMode=" + state.accessMode.name() + ", profiles=" + state.profiles.size());
 		}
@@ -429,6 +451,12 @@ public class AiAssistantController {
 	@SuppressWarnings("unchecked")
 	@PostMapping(value = "/models", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<Map<String, Object>> fetchModels(@RequestBody(required = false) Map<String, Object> body) {
+		if (isAiTrafficDisabled()) {
+			return ResponseEntity.status(403).body(Map.of(
+					"ok", false,
+					"error", "AI Assistant & LLM traffic is deactivated."
+			));
+		}
 		try {
 			AiConfigState state = loadConfig();
 			ProviderType pt = body != null && body.containsKey("provider")
@@ -565,6 +593,12 @@ public class AiAssistantController {
 			Map<String, Object> body,
 			boolean dashAllowControl,
 			ScopedAiRuntime runtime) {
+		if (isAiTrafficDisabled()) {
+			return ResponseEntity.status(403).body(Map.of(
+					"ok", false,
+					"error", "AI Assistant & LLM service is deactivated by the administrator."
+			));
+		}
 		if (body == null) {
 			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing request body"));
 		}
@@ -621,6 +655,12 @@ public class AiAssistantController {
 			Map<String, Object> body,
 			boolean dashAllowControl,
 			ScopedAiRuntime runtime) {
+		if (isAiTrafficDisabled()) {
+			return ResponseEntity.status(403).body(Map.of(
+					"ok", false,
+					"error", "AI Assistant & LLM service is deactivated by the administrator."
+			));
+		}
 		if (body == null) {
 			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing request body"));
 		}
@@ -683,6 +723,12 @@ public class AiAssistantController {
 
 	@PostMapping(value = "/chat", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<Map<String, Object>> chat(@RequestBody(required = false) Map<String, Object> body) {
+		if (isAiTrafficDisabled()) {
+			return ResponseEntity.status(403).body(Map.of(
+					"ok", false,
+					"error", "AI Assistant & LLM service is deactivated."
+			));
+		}
 		if (body == null) {
 			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing request body"));
 		}
@@ -735,6 +781,12 @@ public class AiAssistantController {
 
 	@PostMapping(value = "/approve", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<Map<String, Object>> approveAction(@RequestBody(required = false) Map<String, Object> body) {
+		if (isAiTrafficDisabled()) {
+			return ResponseEntity.status(403).body(Map.of(
+					"ok", false,
+					"error", "AI Assistant & LLM service is deactivated."
+			));
+		}
 		if (body == null) {
 			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Missing request body"));
 		}
@@ -1692,7 +1744,13 @@ public class AiAssistantController {
 				.header("Accept", "application/json")
 				.GET();
 		headers.forEach(b::header);
-		return httpClient.send(b.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		HttpResponse<String> resp = httpClient.send(b.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		if (networkTrafficTracker != null) {
+			long rx = resp.body() != null ? resp.body().getBytes(StandardCharsets.UTF_8).length : 0L;
+			networkTrafficTracker.recordComponentExchange(
+					NetworkTrafficTracker.PART_AI, 128L, rx + 128L, false, NetworkTrafficTracker.isInternalUrl(url));
+		}
+		return resp;
 	}
 
 	private HttpResponse<String> sendPost(String url, Map<String, String> headers, String jsonBody) throws Exception {
@@ -1703,7 +1761,14 @@ public class AiAssistantController {
 				.header("Accept", "application/json")
 				.POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8));
 		headers.forEach(b::header);
-		return httpClient.send(b.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		HttpResponse<String> resp = httpClient.send(b.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		if (networkTrafficTracker != null) {
+			long tx = jsonBody != null ? jsonBody.getBytes(StandardCharsets.UTF_8).length : 0L;
+			long rx = resp.body() != null ? resp.body().getBytes(StandardCharsets.UTF_8).length : 0L;
+			networkTrafficTracker.recordComponentExchange(
+					NetworkTrafficTracker.PART_AI, tx + 160L, rx + 128L, false, NetworkTrafficTracker.isInternalUrl(url));
+		}
+		return resp;
 	}
 
 	@SuppressWarnings("unchecked")

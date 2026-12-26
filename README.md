@@ -3,9 +3,9 @@
 # Forge Node
 
 ## News
-- **December 20:** Added the **`phase`** program (`$ff = phase(...)`) to `.fn` scripts, AAU, parser, and `.fn` Script Studio, enabling line-by-line sequential execution, non-blocking **`wait(<seconds>)`** delays via AAU's scheduler, and automatic `1 → 0` completion reset.
-- **December 20:** Upgraded Dashboard **Visualization** with a live **Node Map** shortcut and a full **2D Visualization Studio** (Full/Half centered cards, multi-set floor/zone images, Sensors, Signals, Switches, Triggers, named/slider Lists, Node Markers, synchronized **Sync Groups**, and **Element Arrays** with nested groups).
-- **December 20:** Added **2D Visuals** support to **`DelegateAndroid`** (`FN Delegate`) using SHA-256 credentials and strict force-variable-only writes, featuring proportional pin scaling, interactive Sync Group & Array dialogs, a full-screen aspect-preserving canvas with swipe switching across sets, and a tap-to-reveal floating menu.
+- **December 26:** Launched **User Dashboard Studio & Runtime (`/u/{slug}`)** — build drag-and-drop multi-widget dashboards (Delegate panels, 2D Visuals, Node Map, multi-plot Analytics cards, Analytic Tables, Spark System & Network Resources Monitor, and compact **Single Element** widgets for switches, sensors, space-formatted signals, underscore-encoded transmitters, and range-slider / dropdown lists) with SHA-256 multi-user credentials, visual themes, header clock, and a strictly dashboard-scoped AI Assistant.
+- **December 26:** Added **Telemetry & Analytics (`SHARED/monitor.sql`)**, **Numerical Numpads**, and **Spark Resource & Network Telemetry** — monitor admin IPs, delegate actions, and individual element changes with interactive ggplot-style charts and tables; protect routines (`phase`), Delegates, 2D Visuals, or User Dashboards with Numpad PINs; auto-correct `.fn` script errors; and inspect local Spark-only CPU, RAM, Disk, and **Internal (Docker) vs External** per-component network rates (with always-visible table persistence and service deactivation controls for AAU, API Bridge, Media Streamer, and AI/LLM).
+- **December 26:** Upgraded **`DelegateAndroid` (`FN Delegate`)** to mirror User Dashboards (compact portrait/landscape tiles + full-screen interactive Focus mode, Single Elements, Numpad gates, multi-plot charts, and component network tables) and added SHA-256 / ETag static config and image caching to cut mobile bandwidth usage.
 
 ## Useful links
 - [YouTube tutorials](https://www.youtube.com/playlist?list=PLGrycSvrOKWc)

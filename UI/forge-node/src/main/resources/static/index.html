@@ -247,6 +247,223 @@
       background-color: var(--success);
       box-shadow: 0 0 8px var(--success);
     }
+    .netres-kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+      gap: 10px;
+    }
+    .viz-widget-half .netres-kpis {
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    }
+    .netres-tile {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 11px 13px;
+      border-radius: var(--fn-radius-sm, 10px);
+      border: 1px solid var(--border);
+      background: var(--bg-app);
+    }
+    .netres-tile-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .netres-tile-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-main);
+    }
+    .netres-tile-pct {
+      font-family: var(--font-mono);
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--primary);
+    }
+    .netres-bar-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(139, 148, 158, 0.20);
+      overflow: hidden;
+    }
+    .netres-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.3s ease;
+      background: linear-gradient(90deg, #2f81f7, #38bdf8);
+    }
+    .netres-bar-fill.lvl-warn {
+      background: linear-gradient(90deg, #d29922, #f59e0b);
+    }
+    .netres-bar-fill.lvl-crit {
+      background: linear-gradient(90deg, #e5484d, #f87171);
+    }
+    .netres-tile-sub {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .netres-net-io {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .netres-rx { color: #2ea043; }
+    .netres-tx { color: #2f81f7; }
+    .netres-scope-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      border: 1px solid var(--border);
+      background: rgba(139, 148, 158, 0.12);
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .netres-scope-badge.scope-internal {
+      color: #0ea5e9;
+      border-color: rgba(14, 165, 233, 0.42);
+      background: rgba(14, 165, 233, 0.12);
+    }
+    .netres-scope-badge.scope-external {
+      color: #d97706;
+      border-color: rgba(217, 119, 6, 0.42);
+      background: rgba(217, 119, 6, 0.12);
+    }
+    .netres-scope-badge.scope-mixed {
+      color: #8b5cf6;
+      border-color: rgba(139, 92, 246, 0.42);
+      background: rgba(139, 92, 246, 0.12);
+    }
+    .netres-scope-badge.scope-deactivated {
+      color: var(--text-dim, #8b949e);
+      border-color: rgba(139, 148, 158, 0.25);
+      background: rgba(139, 148, 158, 0.08);
+      opacity: 0.78;
+    }
+    .netres-svc-btn {
+      padding: 2px 8px;
+      font-size: 11px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-panel, rgba(139, 148, 158, 0.10));
+      color: var(--text-main);
+      cursor: pointer;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .netres-svc-btn:hover {
+      border-color: var(--primary);
+    }
+    .netres-svc-btn.is-off {
+      color: #f85149;
+      border-color: rgba(248, 81, 73, 0.35);
+      background: rgba(248, 81, 73, 0.08);
+    }
+    .netres-svc-btn.is-on {
+      color: #2ea043;
+      border-color: rgba(46, 160, 67, 0.40);
+      background: rgba(46, 160, 67, 0.10);
+    }
+    .netres-scope-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+    }
+    .netres-scope-split {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-muted);
+      line-height: 1.25;
+    }
+    .netres-breakdown-wrap {
+      margin-top: 10px;
+      border: 1px solid var(--border);
+      border-radius: var(--fn-radius-sm, 10px);
+      background: var(--bg-app);
+      overflow: hidden;
+    }
+    .netres-breakdown-scroll {
+      overflow-x: auto;
+    }
+    .netres-breakdown-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    .netres-breakdown-table th {
+      text-align: left;
+      padding: 8px 10px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .netres-breakdown-table td {
+      padding: 7px 10px;
+      border-bottom: 1px solid rgba(139, 148, 158, 0.14);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      white-space: nowrap;
+    }
+    .netres-breakdown-table td:first-child {
+      font-family: inherit;
+      font-weight: 600;
+      color: var(--text-main);
+      white-space: normal;
+    }
+    .netres-breakdown-table tbody tr:last-child td {
+      border-bottom: none;
+    }
+    .netres-share-track {
+      width: 72px;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(139, 148, 158, 0.20);
+      display: inline-block;
+      vertical-align: middle;
+      margin-right: 6px;
+      overflow: hidden;
+    }
+    .netres-share-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--primary);
+    }
+    .netres-cumulative-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-panel, rgba(139, 148, 158, 0.06));
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
     .startup-error-banner {
       display: flex;
       flex-direction: column;
@@ -567,6 +784,13 @@
             <button type="button" class="btn btn-primary btn-sm" id="btnAddNodeMapWidget">
               <span data-fn-icon="plus">＋</span><span>Add Node Map</span>
             </button>
+            <select id="selNetResWidgetSize" class="select select-sm" title="Network Resources Monitor Size" style="min-width:96px;">
+              <option value="full">Full Size</option>
+              <option value="half">Half Size</option>
+            </select>
+            <button type="button" class="btn btn-primary btn-sm" id="btnAddNetResWidget">
+              <span>📡</span><span>Add Network Resources Monitor</span>
+            </button>
           </div>
         </div>
       </div>
@@ -630,6 +854,57 @@
               <span class="viz-legend-item"><span class="viz-legend-dot" style="background:#8957e5;"></span>DELEGATE</span>
               <span class="viz-legend-item"><span class="viz-legend-dot" style="background:#2f81f7;"></span>STREAM</span>
               <span class="viz-legend-item"><span class="viz-legend-dot" style="background:#e5484d;"></span>Remote / Offline</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="subcard viz-widget-full hidden" id="networkResourcesWidgetCard">
+          <div class="subcard-top">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span class="card-title"><span>📡</span> Network Resources Monitor</span>
+              <span id="netResSubtitle" style="font-size:11.5px;color:var(--text-muted);font-family:var(--font-mono);">Sampling Spark CPU, RAM, Disk &amp; Network…</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="subcard-badge badge-valCondition" id="netResWidgetSizeBadge">Full · Live</span>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnToggleNetResSize" title="Switch between Full Size and Half Size">Half Size</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action" id="btnRefreshNetResWidget" data-tooltip="Refresh Network Resources" aria-label="Refresh Network Resources">
+                <span data-fn-icon="refresh">🔄</span>
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-action" id="btnRemoveNetResWidget" data-tooltip="Remove Network Resources Monitor" aria-label="Remove Network Resources Monitor">
+                <span data-fn-icon="close">✕</span>
+              </button>
+            </div>
+          </div>
+          <div id="netResKpisHost" class="netres-kpis"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px;">
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnToggleNetResBreakdown">▸ Show Network Breakdown by Spark Component</button>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted);cursor:pointer;margin:0;user-select:none;" title="Always show component network utilization table automatically when logged in">
+                <input type="checkbox" id="chkNetResAlwaysShowTable" />
+                <span>Always show table</span>
+              </label>
+            </div>
+            <span id="netResIfacesSummary" style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);"></span>
+          </div>
+          <div id="netResBreakdownPanel" class="netres-breakdown-wrap hidden">
+            <div id="netResCumulativeBar" class="netres-cumulative-bar"></div>
+            <div class="netres-breakdown-scroll">
+              <table class="netres-breakdown-table">
+                <thead>
+                  <tr>
+                    <th>Spark Component</th>
+                    <th>Live Rate (RX / TX)</th>
+                    <th>Internal / External (Docker)</th>
+                    <th>Received (To Spark)</th>
+                    <th>Sent (From Spark)</th>
+                    <th>Total</th>
+                    <th>Share</th>
+                    <th>Requests</th>
+                    <th>Service Control</th>
+                  </tr>
+                </thead>
+                <tbody id="netResBreakdownBody"></tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -3588,7 +3863,10 @@
 
     refreshStreamerStatus();
     window.addEventListener("pageshow", refreshStreamerStatus);
-    setInterval(refreshStreamerStatus, 4000);
+    setInterval(() => {
+      if (window.__fnDeactivatedServices?.streamer) return;
+      refreshStreamerStatus();
+    }, 4000);
 
     // --- API Bridge (fn-api-bridge) Controls ---
     const apiBridgeStatusPill = document.getElementById("apiBridgeStatusPill");
@@ -3712,7 +3990,10 @@
 
     refreshApiBridgeStatus();
     window.addEventListener("pageshow", refreshApiBridgeStatus);
-    setInterval(refreshApiBridgeStatus, 4000);
+    setInterval(() => {
+      if (window.__fnDeactivatedServices?.api_bridge) return;
+      refreshApiBridgeStatus();
+    }, 4000);
 
     // --- Instance Notes Dialog ---
     const btnOpenNotes = document.getElementById("btnOpenNotes");
@@ -4011,6 +4292,9 @@
     (function () {
       const WIDGET_STORAGE_KEY = "forge_node_dashboard_nodemap_widget_v1";
       const WIDGET_SIZE_KEY = "forge_node_dashboard_nodemap_size_v1";
+      const NETRES_STORAGE_KEY = "forge_node_dashboard_netres_widget_v1";
+      const NETRES_SIZE_KEY = "forge_node_dashboard_netres_size_v1";
+      const NETRES_ALWAYS_TABLE_KEY = "forge_node_dashboard_netres_always_table_v1";
       const dashboardWidgetsGrid = document.getElementById("dashboardWidgetsGrid");
       const btnAddNodeMapWidget = document.getElementById("btnAddNodeMapWidget");
       const selNodeMapWidgetSize = document.getElementById("selNodeMapWidgetSize");
@@ -4022,9 +4306,30 @@
       const widgetMapSubtitle = document.getElementById("widgetMapSubtitle");
       const viz2dSummaryBadge = document.getElementById("viz2dSummaryBadge");
 
+      const btnAddNetResWidget = document.getElementById("btnAddNetResWidget");
+      const selNetResWidgetSize = document.getElementById("selNetResWidgetSize");
+      const networkResourcesWidgetCard = document.getElementById("networkResourcesWidgetCard");
+      const btnToggleNetResSize = document.getElementById("btnToggleNetResSize");
+      const netResWidgetSizeBadge = document.getElementById("netResWidgetSizeBadge");
+      const btnRefreshNetResWidget = document.getElementById("btnRefreshNetResWidget");
+      const btnRemoveNetResWidget = document.getElementById("btnRemoveNetResWidget");
+      const netResSubtitle = document.getElementById("netResSubtitle");
+      const netResKpisHost = document.getElementById("netResKpisHost");
+      const btnToggleNetResBreakdown = document.getElementById("btnToggleNetResBreakdown");
+      const chkNetResAlwaysShowTable = document.getElementById("chkNetResAlwaysShowTable");
+      const netResBreakdownPanel = document.getElementById("netResBreakdownPanel");
+      const netResCumulativeBar = document.getElementById("netResCumulativeBar");
+      const netResBreakdownBody = document.getElementById("netResBreakdownBody");
+      const netResIfacesSummary = document.getElementById("netResIfacesSummary");
+
       let widgetController = null;
       let widgetActive = false;
       let nodeMapSize = "full";
+      let netResActive = false;
+      let netResSize = "full";
+      let netResTimer = null;
+      let netResAlwaysShowTable = false;
+      let netResBreakdownOpen = false;
       let saved2dWidgets = [];
       let live2dStore = null;
       let live2dCanvases = new Map(); // widgetId -> { widget, canvasEl, mqttPill, mqttLabel }
@@ -4033,12 +4338,16 @@
       try {
         widgetActive = localStorage.getItem(WIDGET_STORAGE_KEY) === "1";
         nodeMapSize = localStorage.getItem(WIDGET_SIZE_KEY) === "half" ? "half" : "full";
+        netResActive = localStorage.getItem(NETRES_STORAGE_KEY) === "1";
+        netResSize = localStorage.getItem(NETRES_SIZE_KEY) === "half" ? "half" : "full";
+        netResAlwaysShowTable = localStorage.getItem(NETRES_ALWAYS_TABLE_KEY) === "1";
+        if (netResAlwaysShowTable) netResBreakdownOpen = true;
       } catch (_) {}
 
       function syncWidgetsGridVisibility() {
         if (!dashboardWidgetsGrid) return;
         const hasPinned2d = saved2dWidgets.some((w) => w.pinnedToDashboard);
-        dashboardWidgetsGrid.classList.toggle("hidden", !widgetActive && !hasPinned2d);
+        dashboardWidgetsGrid.classList.toggle("hidden", !widgetActive && !netResActive && !hasPinned2d);
       }
 
       function syncNodeMapSizeUi() {
@@ -4158,6 +4467,319 @@
       });
 
       setWidgetEnabled(widgetActive, false);
+
+      // --- Network Resources Monitor Widget on Main Dashboard ---
+      function fmtBytes(bytes) {
+        const n = Number(bytes) || 0;
+        if (n <= 0) return "0 B";
+        const units = ["B", "KB", "MB", "GB", "TB"];
+        let i = 0;
+        let v = n;
+        while (v >= 1024 && i < units.length - 1) {
+          v /= 1024;
+          i++;
+        }
+        const d = i === 0 ? 0 : (v >= 100 ? 0 : (v >= 10 ? 1 : 2));
+        return `${v.toFixed(d)} ${units[i]}`;
+      }
+
+      function fmtRate(bps) {
+        return `${fmtBytes(bps)}/s`;
+      }
+
+      function fmtUptime(ms) {
+        const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+        const d = Math.floor(s / 86400);
+        const h = Math.floor((s % 86400) / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        if (d > 0) return `${d}d ${h}h ${m}m`;
+        if (h > 0) return `${h}h ${m}m`;
+        return `${m}m ${s % 60}s`;
+      }
+
+      function barLevel(pct) {
+        if (pct >= 85) return "lvl-crit";
+        if (pct >= 65) return "lvl-warn";
+        return "";
+      }
+
+      function syncNetResSizeUi() {
+        if (networkResourcesWidgetCard) {
+          networkResourcesWidgetCard.classList.toggle("viz-widget-full", netResSize !== "half");
+          networkResourcesWidgetCard.classList.toggle("viz-widget-half", netResSize === "half");
+        }
+        if (selNetResWidgetSize) selNetResWidgetSize.value = netResSize;
+        if (netResWidgetSizeBadge) {
+          netResWidgetSizeBadge.textContent = netResSize === "half" ? "Half · Live" : "Full · Live";
+        }
+        if (btnToggleNetResSize) {
+          btnToggleNetResSize.textContent = netResSize === "half" ? "Full Size" : "Half Size";
+        }
+      }
+
+      function setNetResSize(nextSize) {
+        netResSize = nextSize === "half" ? "half" : "full";
+        try { localStorage.setItem(NETRES_SIZE_KEY, netResSize); } catch (_) {}
+        syncNetResSizeUi();
+      }
+
+      function syncNetResButtonUi() {
+        if (!btnAddNetResWidget) return;
+        btnAddNetResWidget.classList.toggle("btn-primary", !netResActive);
+        btnAddNetResWidget.classList.toggle("btn-secondary", netResActive);
+        btnAddNetResWidget.innerHTML = netResActive
+          ? '<span data-fn-icon="close">✕</span><span>Remove Network Resources Monitor</span>'
+          : '<span>📡</span><span>Add Network Resources Monitor</span>';
+      }
+
+      function syncNetResBreakdownUi() {
+        const isOpen = netResAlwaysShowTable || netResBreakdownOpen;
+        if (chkNetResAlwaysShowTable) {
+          chkNetResAlwaysShowTable.checked = netResAlwaysShowTable;
+        }
+        if (netResBreakdownPanel) {
+          netResBreakdownPanel.classList.toggle("hidden", !isOpen);
+        }
+        if (btnToggleNetResBreakdown) {
+          btnToggleNetResBreakdown.textContent = isOpen
+            ? "▾ Hide Network Breakdown by Spark Component"
+            : "▸ Show Network Breakdown by Spark Component";
+          btnToggleNetResBreakdown.disabled = netResAlwaysShowTable;
+          btnToggleNetResBreakdown.style.opacity = netResAlwaysShowTable ? "0.65" : "";
+        }
+      }
+
+      async function fetchAndRenderNetRes() {
+        if (!netResActive) return;
+        try {
+          const res = await fetch("/api/system/resources", { cache: "no-store" });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (!data || !data.ok) return;
+
+          const cpu = data.cpu || {};
+          const mem = data.memory || {};
+          const disk = data.disk || {};
+          const net = data.network || {};
+
+          if (netResSubtitle) {
+            netResSubtitle.textContent =
+              `Uptime ${fmtUptime(data.uptimeMillis)} · RX ${fmtRate(net.rxRateBps)} · TX ${fmtRate(net.txRateBps)}`;
+          }
+
+          const sparkCpu = Math.max(0, Math.min(100, Number(cpu.sparkPercent) || 0));
+          const memPct = Math.max(0, Math.min(100, Number(mem.sparkHeapPercent ?? mem.usedPercent) || 0));
+          const sparkDiskBytes = Math.max(0, Number(disk.sparkUsedBytes ?? disk.usedBytes) || 0);
+          const diskBd = disk.sparkBreakdown || {};
+          const sharedBytes = Math.max(0, Number(diskBd.sharedBytes) || 0);
+          const runtimeBytes = Math.max(0, (Number(diskBd.aauBytes) || 0) + (Number(diskBd.auBytes) || 0) + (Number(diskBd.helpersBytes) || 0));
+          const uiBytes = Math.max(0, Number(diskBd.uiBytes) || 0);
+          const dataRatioPct = sparkDiskBytes > 0 ? Math.min(100, ((sharedBytes + runtimeBytes) * 100) / sparkDiskBytes) : 0;
+
+          if (netResKpisHost) {
+            netResKpisHost.innerHTML = `
+              <div class="netres-tile">
+                <div class="netres-tile-top">
+                  <span class="netres-tile-title">⚙️ Spark CPU Utilization</span>
+                  <span class="netres-tile-pct">${sparkCpu.toFixed(1)}%</span>
+                </div>
+                <div class="netres-bar-track"><div class="netres-bar-fill ${barLevel(sparkCpu)}" style="width:${sparkCpu.toFixed(1)}%"></div></div>
+                <div class="netres-tile-sub">
+                  <span>Local Spark process</span>
+                  <span>${Number(cpu.cores) || 1} core(s)${cpu.sparkThreads ? ` · ${Number(cpu.sparkThreads)} threads` : ""}</span>
+                </div>
+              </div>
+              <div class="netres-tile">
+                <div class="netres-tile-top">
+                  <span class="netres-tile-title">🧠 Spark RAM Memory</span>
+                  <span class="netres-tile-pct">${memPct.toFixed(1)}%</span>
+                </div>
+                <div class="netres-bar-track"><div class="netres-bar-fill ${barLevel(memPct)}" style="width:${memPct.toFixed(1)}%"></div></div>
+                <div class="netres-tile-sub">
+                  <span>Heap: ${fmtBytes(mem.sparkHeapUsedBytes)} / ${fmtBytes(mem.sparkHeapMaxBytes)}</span>
+                  <span>${Number(mem.sparkRssBytes) > 0 ? `RSS: ${fmtBytes(mem.sparkRssBytes)}` : `Non-Heap: ${fmtBytes(mem.sparkNonHeapUsedBytes)}`}</span>
+                </div>
+              </div>
+              <div class="netres-tile">
+                <div class="netres-tile-top">
+                  <span class="netres-tile-title">💾 Spark Hard Drive</span>
+                  <span class="netres-tile-pct">${fmtBytes(sparkDiskBytes)}</span>
+                </div>
+                <div class="netres-bar-track"><div class="netres-bar-fill" style="width:${dataRatioPct.toFixed(1)}%"></div></div>
+                <div class="netres-tile-sub">
+                  <span>SHARED + AAU: ${fmtBytes(sharedBytes + runtimeBytes)}</span>
+                  <span>UI / App: ${fmtBytes(uiBytes)}</span>
+                </div>
+              </div>
+              <div class="netres-tile">
+                <div class="netres-tile-top">
+                  <span class="netres-tile-title">🌐 Spark Network</span>
+                  <span class="netres-tile-pct">${fmtBytes(net.totalBytes)}</span>
+                </div>
+                <div class="netres-net-io">
+                  <span class="netres-rx">↓ ${fmtBytes(net.totalRxBytes)}</span>
+                  <span class="netres-tx">↑ ${fmtBytes(net.totalTxBytes)}</span>
+                </div>
+                <div class="netres-tile-sub">
+                  <span>RX: ${fmtRate(net.rxRateBps)}</span>
+                  <span>TX: ${fmtRate(net.txRateBps)}</span>
+                </div>
+              </div>
+            `;
+          }
+
+          if (netResIfacesSummary) {
+            const peers = Number(net.externalMqttPeers) || 0;
+            const peerTxt = peers > 0 ? ` · Ext MQTT Nodes: ${peers}` : "";
+            netResIfacesSummary.textContent =
+              `Internal (Docker): ${fmtBytes(net.internalBytes)} · External: ${fmtBytes(net.externalBytes)}${peerTxt}`;
+          }
+
+          if (netResCumulativeBar) {
+            netResCumulativeBar.innerHTML = `
+              <span><strong>Cumulative:</strong> ${fmtBytes(net.totalBytes)} (<span class="netres-rx">↓ ${fmtBytes(net.totalRxBytes)} RX</span> · <span class="netres-tx">↑ ${fmtBytes(net.totalTxBytes)} TX</span>)</span>
+              <span>🐳 Internal: ${fmtBytes(net.internalBytes)} (↓${fmtBytes(net.internalRxBytes)} ↑${fmtBytes(net.internalTxBytes)})</span>
+              <span>🌍 External: ${fmtBytes(net.externalBytes)} (↓${fmtBytes(net.externalRxBytes)} ↑${fmtBytes(net.externalTxBytes)})</span>
+            `;
+          }
+
+          if (netResBreakdownBody) {
+            window.__fnDeactivatedServices = net.deactivatedServices || {};
+            const parts = Array.isArray(net.parts) ? net.parts : [];
+            netResBreakdownBody.innerHTML = parts.map((p) => {
+              const share = Math.max(0, Math.min(100, Number(p.sharePercent) || 0));
+              const scope = String(p.scope || "idle");
+              const scopeText = p.scopeLabel || (scope === "internal" ? "Internal (Docker)" : scope === "external" ? "External" : scope === "mixed" ? "Internal + External" : scope === "deactivated" ? "Deactivated" : "Idle");
+              const scopeIcon = scope === "internal" ? "🐳" : scope === "external" ? "🌍" : scope === "mixed" ? "🔄" : scope === "deactivated" ? "○" : "•";
+              const intB = Number(p.internalBytes) || 0;
+              const extB = Number(p.externalBytes) || 0;
+              let splitHtml = "";
+              if (p.internalOnly && !p.externalOnly) {
+                splitHtml = intB > 0
+                  ? `<div class="netres-scope-split"><span>🐳 Int: ${fmtBytes(intB)} (↓${fmtBytes(p.internalRxBytes)} ↑${fmtBytes(p.internalTxBytes)})</span></div>`
+                  : "";
+              } else if (p.externalOnly) {
+                splitHtml = extB > 0
+                  ? `<div class="netres-scope-split"><span>🌍 Ext: ${fmtBytes(extB)} (↓${fmtBytes(p.externalRxBytes)} ↑${fmtBytes(p.externalTxBytes)})</span></div>`
+                  : "";
+              } else if (intB > 0 || extB > 0) {
+                splitHtml = `
+                  <div class="netres-scope-split">
+                    <span>🐳 Int: ${fmtBytes(intB)} (↓${fmtBytes(p.internalRxBytes)} ↑${fmtBytes(p.internalTxBytes)})</span>
+                    <span>🌍 Ext: ${fmtBytes(extB)} (↓${fmtBytes(p.externalRxBytes)} ↑${fmtBytes(p.externalTxBytes)})</span>
+                  </div>
+                `;
+              }
+              const svcGroup = String(p.serviceGroup || "");
+              const svcDeactivated = Boolean(p.deactivated);
+              const svcBtnHtml = svcGroup
+                ? `<button type="button" class="netres-svc-btn ${svcDeactivated ? "is-on" : "is-off"}" data-svc-toggle="${esc2d(svcGroup)}" data-next-active="${svcDeactivated ? "1" : "0"}">${svcDeactivated ? "Activate" : "Deactivate"}</button>`
+                : `<span style="font-size:11px;color:var(--text-dim);">—</span>`;
+              return `
+                <tr>
+                  <td>${esc2d(p.label)}</td>
+                  <td><span class="netres-rx">↓ ${fmtRate(p.rxRateBps)}</span> / <span class="netres-tx">↑ ${fmtRate(p.txRateBps)}</span></td>
+                  <td>
+                    <div class="netres-scope-cell">
+                      <span class="netres-scope-badge scope-${esc2d(scope)}">${scopeIcon} ${esc2d(scopeText)}</span>
+                      ${splitHtml}
+                    </div>
+                  </td>
+                  <td class="netres-rx">↓ ${fmtBytes(p.rxBytes)}</td>
+                  <td class="netres-tx">↑ ${fmtBytes(p.txBytes)}</td>
+                  <td><strong>${fmtBytes(p.totalBytes)}</strong></td>
+                  <td><span class="netres-share-track"><span class="netres-share-fill" style="width:${share.toFixed(1)}%"></span></span>${share.toFixed(1)}%</td>
+                  <td>${Number(p.requests) || 0}</td>
+                  <td>${svcBtnHtml}</td>
+                </tr>
+              `;
+            }).join("");
+          }
+        } catch (_) {}
+      }
+
+      function startNetResPolling() {
+        stopNetResPolling();
+        fetchAndRenderNetRes();
+        netResTimer = setInterval(fetchAndRenderNetRes, 3000);
+      }
+
+      function stopNetResPolling() {
+        if (netResTimer) {
+          clearInterval(netResTimer);
+          netResTimer = null;
+        }
+      }
+
+      function setNetResEnabled(enabled, showFeedback = false) {
+        netResActive = Boolean(enabled);
+        try { localStorage.setItem(NETRES_STORAGE_KEY, netResActive ? "1" : "0"); } catch (_) {}
+        if (networkResourcesWidgetCard) {
+          networkResourcesWidgetCard.classList.toggle("hidden", !netResActive);
+        }
+        syncNetResSizeUi();
+        syncNetResButtonUi();
+        syncNetResBreakdownUi();
+        syncWidgetsGridVisibility();
+        if (netResActive) {
+          startNetResPolling();
+          if (showFeedback && typeof showToast === "function") {
+            showToast("Network Resources Monitor added to Main Dashboard");
+          }
+        } else {
+          stopNetResPolling();
+          if (showFeedback && typeof showToast === "function") {
+            showToast("Network Resources Monitor removed from Main Dashboard");
+          }
+        }
+      }
+
+      btnAddNetResWidget?.addEventListener("click", () => setNetResEnabled(!netResActive, true));
+      selNetResWidgetSize?.addEventListener("change", () => setNetResSize(selNetResWidgetSize.value));
+      btnToggleNetResSize?.addEventListener("click", () => setNetResSize(netResSize === "half" ? "full" : "half"));
+      btnRefreshNetResWidget?.addEventListener("click", fetchAndRenderNetRes);
+      btnRemoveNetResWidget?.addEventListener("click", () => setNetResEnabled(false, true));
+      btnToggleNetResBreakdown?.addEventListener("click", () => {
+        if (netResAlwaysShowTable) return;
+        netResBreakdownOpen = !netResBreakdownOpen;
+        syncNetResBreakdownUi();
+      });
+      chkNetResAlwaysShowTable?.addEventListener("change", () => {
+        netResAlwaysShowTable = Boolean(chkNetResAlwaysShowTable.checked);
+        netResBreakdownOpen = netResAlwaysShowTable;
+        try { localStorage.setItem(NETRES_ALWAYS_TABLE_KEY, netResAlwaysShowTable ? "1" : "0"); } catch (_) {}
+        syncNetResBreakdownUi();
+      });
+      netResBreakdownBody?.addEventListener("click", async (ev) => {
+        const btn = ev.target.closest("[data-svc-toggle]");
+        if (!btn) return;
+        const service = btn.getAttribute("data-svc-toggle");
+        const nextActive = btn.getAttribute("data-next-active") === "1";
+        btn.disabled = true;
+        try {
+          const res = await fetch("/api/system/resources/service-state", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ service, active: nextActive }),
+          });
+          const data = await res.json();
+          if (res.ok && data.ok) {
+            if (window.__fnDeactivatedServices) {
+              window.__fnDeactivatedServices[service] = !nextActive;
+            }
+            if (typeof showToast === "function") {
+              showToast(`${service.replace("_", " ").toUpperCase()} ${nextActive ? "activated" : "deactivated (0 network traffic)"}`);
+            }
+            fetchAndRenderNetRes();
+          }
+        } catch (_) {} finally {
+          btn.disabled = false;
+        }
+      });
+      window.addEventListener("pageshow", () => {
+        if (netResActive) fetchAndRenderNetRes();
+      });
+      setNetResEnabled(netResActive, false);
 
       // --- 2D Visualization Widgets on Main Dashboard ---
       function esc2d(s) {

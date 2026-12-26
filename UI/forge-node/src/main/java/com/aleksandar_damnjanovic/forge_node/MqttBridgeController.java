@@ -82,6 +82,9 @@ public class MqttBridgeController {
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private MonitorService monitorService;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private NetworkTrafficTracker networkTrafficTracker;
+
 	public MqttBridgeController(
 			@Value("${expose-mqtt:true}") String exposeMqttValue,
 			@org.springframework.beans.factory.annotation.Autowired(required = false) @org.springframework.context.annotation.Lazy AauConfigController aauConfigController,
@@ -2830,6 +2833,9 @@ public class MqttBridgeController {
 				try (BufferedReader reader = new BufferedReader(new InputStreamReader(resp.body(), StandardCharsets.UTF_8))) {
 					String line;
 					while ((line = reader.readLine()) != null) {
+						if (networkTrafficTracker != null && isMonitorBrokerExternal()) {
+							networkTrafficTracker.recordRx(NetworkTrafficTracker.PART_MQTT_EXTERNAL, line.length() + 1L, false);
+						}
 						if (line.startsWith("data:")) {
 							String payload = line.substring(5).trim();
 							emitter.send(SseEmitter.event().data(payload));
@@ -2854,6 +2860,10 @@ public class MqttBridgeController {
 					.GET()
 					.build();
 			HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+			if (networkTrafficTracker != null && isMonitorBrokerExternal()) {
+				long rx = resp.body() != null ? resp.body().getBytes(StandardCharsets.UTF_8).length + 64L : 64L;
+				networkTrafficTracker.recordComponentExchange(NetworkTrafficTracker.PART_MQTT_EXTERNAL, 64L, rx, false, false);
+			}
 			return ResponseEntity.status(resp.statusCode())
 					.contentType(MediaType.APPLICATION_JSON)
 					.body(resp.body());
@@ -2874,6 +2884,11 @@ public class MqttBridgeController {
 					.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
 					.build();
 			HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+			if (networkTrafficTracker != null && isMonitorBrokerExternal()) {
+				long tx = body.getBytes(StandardCharsets.UTF_8).length + 96L;
+				long rx = resp.body() != null ? resp.body().getBytes(StandardCharsets.UTF_8).length + 64L : 64L;
+				networkTrafficTracker.recordComponentExchange(NetworkTrafficTracker.PART_MQTT_EXTERNAL, tx, rx, false, false);
+			}
 			return ResponseEntity.status(resp.statusCode())
 					.contentType(MediaType.APPLICATION_JSON)
 					.body(resp.body());
@@ -2881,6 +2896,17 @@ public class MqttBridgeController {
 			return ResponseEntity.status(502)
 					.contentType(MediaType.APPLICATION_JSON)
 					.body("{\"ok\":false,\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+		}
+	}
+
+	private boolean isMonitorBrokerExternal() {
+		try {
+			Map<String, Object> cfg = loadMqttConfFile(resolveMonitorDir().resolve("mqtt.conf"));
+			boolean configured = !Boolean.FALSE.equals(cfg.get("configured"));
+			String ip = String.valueOf(cfg.getOrDefault("ip", "")).trim();
+			return configured && !ip.isEmpty() && !NetworkTrafficTracker.isInternalHost(ip);
+		} catch (Exception e) {
+			return false;
 		}
 	}
 

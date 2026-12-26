@@ -88,6 +88,7 @@ public class UserDashboardController {
 	private final DelegateController delegateController;
 	private final DelegateVisualController delegateVisualController;
 	private final Visualization2dController visualization2dController;
+	private final SystemResourcesSampler systemResourcesSampler;
 
 	@Autowired(required = false)
 	private MonitorService monitorService;
@@ -116,6 +117,9 @@ public class UserDashboardController {
 	@Lazy
 	private AiAssistantController aiAssistantController;
 
+	@Autowired(required = false)
+	private NetworkTrafficTracker networkTrafficTracker;
+
 	public UserDashboardController(
 			DelegateController delegateController,
 			DelegateVisualController delegateVisualController,
@@ -123,6 +127,7 @@ public class UserDashboardController {
 		this.delegateController = delegateController;
 		this.delegateVisualController = delegateVisualController;
 		this.visualization2dController = visualization2dController;
+		this.systemResourcesSampler = new SystemResourcesSampler(resolveProjectRoot());
 	}
 
 	@PreDestroy
@@ -177,6 +182,7 @@ public class UserDashboardController {
 		Thread readerThread;
 		ScheduledFuture<?> pollTask;
 		volatile boolean connected = false;
+		volatile boolean brokerExternal = false;
 		volatile Integer lastAdminQueryNodeIndex = null;
 
 		DashboardMqttBridge(String dashboardId) {
@@ -225,6 +231,11 @@ public class UserDashboardController {
 							if (vw != null) {
 								vizNodeRefs.addAll(DelegateVisualController.collectReferencedNodeIndices(vw));
 							}
+						}
+					} else if ("single_element".equals(wType)) {
+						int nIdx = parseInt(cfg.get("nodeIndex"), -1);
+						if (nIdx > 0) {
+							vizNodeRefs.add(nIdx);
 						}
 					}
 				}
@@ -297,6 +308,7 @@ public class UserDashboardController {
 		private void startProcess() {
 			try {
 				DelegateVisualController.VisualMqttParams params = delegateVisualController.resolveVisualMqttParams();
+				this.brokerExternal = !NetworkTrafficTracker.isInternalHost(params.host);
 				Path script = delegateVisualController.resolveWorkerScript();
 				List<String> topics = subscribedTopics.isEmpty() ? List.of("admin") : subscribedTopics;
 
@@ -389,6 +401,9 @@ public class UserDashboardController {
 					stdinWriter.write(objectMapper.writeValueAsString(msg));
 					stdinWriter.newLine();
 					stdinWriter.flush();
+					if (brokerExternal && networkTrafficTracker != null && payload != null) {
+						networkTrafficTracker.recordTx(NetworkTrafficTracker.PART_MQTT_EXTERNAL, payload.getBytes(StandardCharsets.UTF_8).length + 16L, false);
+					}
 					return true;
 				} catch (Exception e) {
 					return false;
@@ -541,6 +556,9 @@ public class UserDashboardController {
 
 		private void handleIncomingMqtt(String topic, String payload) {
 			if (payload.isEmpty()) return;
+			if (brokerExternal && networkTrafficTracker != null) {
+				networkTrafficTracker.recordRx(NetworkTrafficTracker.PART_MQTT_EXTERNAL, payload.getBytes(StandardCharsets.UTF_8).length + 16L, false);
+			}
 
 			if (payload.contains("RD_")) {
 				List<String> reqRefs = requestedRefsByTopic.get(topic);
@@ -851,6 +869,34 @@ public class UserDashboardController {
 		String singleElem = elementFilters.size() == 1 ? elementFilters.get(0) : "";
 		Map<String, String> elementLabels = sanitizeElementLabels(rawCfg.get("elementLabels"));
 
+		String plotGroupBy = stringVal(rawCfg.get("plotGroupBy"));
+		if (!List.of("auto", "element", "state", "time", "category", "typeName", "source", "severity", "subject").contains(plotGroupBy)) {
+			plotGroupBy = "auto";
+		}
+		String plotMetric = stringVal(rawCfg.get("plotMetric")).toLowerCase(Locale.ROOT);
+		if (!List.of("count", "on_off_split", "on_duration_min", "avg_value", "min_value", "max_value").contains(plotMetric)) {
+			plotMetric = "count";
+		}
+		boolean showPoints = rawCfg.get("showPoints") == null || Boolean.parseBoolean(String.valueOf(rawCfg.get("showPoints")));
+		String curveStyle = stringVal(rawCfg.get("curveStyle")).toLowerCase(Locale.ROOT);
+		if (!List.of("auto", "linear", "monotone", "step-after").contains(curveStyle)) {
+			curveStyle = "auto";
+		}
+		double strokeWidth = clampDouble(rawCfg.get("strokeWidth"), 1.0, 6.0, 2.2);
+		String barOrientation = stringVal(rawCfg.get("barOrientation")).toLowerCase(Locale.ROOT);
+		if (!List.of("auto", "vertical", "horizontal").contains(barOrientation)) {
+			barOrientation = "auto";
+		}
+		String barMode = stringVal(rawCfg.get("barMode")).toLowerCase(Locale.ROOT);
+		if (!List.of("stacked", "grouped").contains(barMode)) {
+			barMode = "stacked";
+		}
+		boolean showValues = rawCfg.get("showValues") != null && Boolean.parseBoolean(String.valueOf(rawCfg.get("showValues")));
+		String legendPosition = stringVal(rawCfg.get("legendPosition")).toLowerCase(Locale.ROOT);
+		if (!List.of("auto", "right", "bottom", "top", "none").contains(legendPosition)) {
+			legendPosition = "auto";
+		}
+
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("title", plotTitle);
 		out.put("xAxisTitle", xAxisTitle);
@@ -860,9 +906,18 @@ public class UserDashboardController {
 		out.put("chartRole", role);
 		out.put("chartType", chartType);
 		out.put("groupBy", groupBy);
+		out.put("plotGroupBy", plotGroupBy);
+		out.put("plotMetric", plotMetric);
 		out.put("window", window);
 		out.put("bucket", bucket);
 		out.put("theme", plotTheme);
+		out.put("showPoints", showPoints);
+		out.put("curveStyle", curveStyle);
+		out.put("strokeWidth", strokeWidth);
+		out.put("barOrientation", barOrientation);
+		out.put("barMode", barMode);
+		out.put("showValues", showValues);
+		out.put("legendPosition", legendPosition);
 		out.put("category", stringVal(rawCfg.get("category")));
 		out.put("subject", subjectVal);
 		out.put("ipAddress", ipVal);
@@ -918,13 +973,13 @@ public class UserDashboardController {
 			String id = sanitizeId(src.get("id") == null ? null : String.valueOf(src.get("id")));
 			if (id == null) id = "w_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
 			String type = stringVal(src.get("type")).toLowerCase(Locale.ROOT);
-			if (!List.of("delegate", "viz2d", "nodemap", "analytics", "analytics_table", "clock", "image").contains(type)) {
+			if (!List.of("delegate", "viz2d", "nodemap", "analytics", "analytics_table", "system_resources", "single_element", "clock", "image").contains(type)) {
 				continue;
 			}
 			String title = stringVal(src.get("title"));
 			if (title.length() > 80) title = title.substring(0, 80);
 
-			int colSpan = clampInt(src.get("colSpan"), 1, 12, 6);
+			int colSpan = clampInt(src.get("colSpan"), 1, 12, "single_element".equals(type) ? 2 : 6);
 			boolean newRow = Boolean.parseBoolean(String.valueOf(src.get("newRow")));
 			int heightPx = clampInt(src.get("heightPx"), 0, 1200, 0);
 			if (heightPx > 0 && heightPx < 140) heightPx = 140;
@@ -1007,6 +1062,45 @@ public class UserDashboardController {
 					cfgOut.put("showIpColumn", Boolean.parseBoolean(String.valueOf(rawCfg.get("showIpColumn"))));
 					cfgOut.put("showSearch", rawCfg.get("showSearch") == null || Boolean.parseBoolean(String.valueOf(rawCfg.get("showSearch"))));
 					cfgOut.put("compactRows", Boolean.parseBoolean(String.valueOf(rawCfg.get("compactRows"))));
+				}
+				case "system_resources" -> {
+					String layout = stringVal(rawCfg.get("layout")).toLowerCase(Locale.ROOT);
+					if (!List.of("cards", "bars").contains(layout)) layout = "cards";
+					cfgOut.put("showCpu", rawCfg.get("showCpu") == null || Boolean.parseBoolean(String.valueOf(rawCfg.get("showCpu"))));
+					cfgOut.put("showRam", rawCfg.get("showRam") == null || Boolean.parseBoolean(String.valueOf(rawCfg.get("showRam"))));
+					cfgOut.put("showDisk", rawCfg.get("showDisk") == null || Boolean.parseBoolean(String.valueOf(rawCfg.get("showDisk"))));
+					cfgOut.put("showNetwork", rawCfg.get("showNetwork") == null || Boolean.parseBoolean(String.valueOf(rawCfg.get("showNetwork"))));
+					cfgOut.put("showNetworkBreakdown", rawCfg.get("showNetworkBreakdown") == null || Boolean.parseBoolean(String.valueOf(rawCfg.get("showNetworkBreakdown"))));
+					cfgOut.put("alwaysShowNetworkTable", Boolean.parseBoolean(String.valueOf(rawCfg.get("alwaysShowNetworkTable"))));
+					cfgOut.put("showSparkDetails", rawCfg.get("showSparkDetails") == null || Boolean.parseBoolean(String.valueOf(rawCfg.get("showSparkDetails"))));
+					cfgOut.put("autoRefresh", rawCfg.get("autoRefresh") == null || Boolean.parseBoolean(String.valueOf(rawCfg.get("autoRefresh"))));
+					cfgOut.put("refreshIntervalSec", clampInt(rawCfg.get("refreshIntervalSec"), 2, 60, 3));
+					cfgOut.put("layout", layout);
+				}
+				case "single_element" -> {
+					String kind = stringVal(rawCfg.get("elementKind")).toLowerCase(Locale.ROOT);
+					if (!List.of("switch", "sensor", "signal", "trigger", "list").contains(kind)) {
+						kind = "switch";
+					}
+					String rVar = DelegateVisualController.normalizeVarKey(stringVal(rawCfg.get("readingVar")));
+					String fVar = DelegateVisualController.normalizeVarKey(stringVal(rawCfg.get("forceVar")));
+					if ("sensor".equals(kind) || "signal".equals(kind)) {
+						fVar = "";
+					}
+					String onVal = stringVal(rawCfg.get("onValue"));
+					String offVal = stringVal(rawCfg.get("offValue"));
+					String label = stringVal(rawCfg.get("label"));
+					if (label.length() > 80) label = label.substring(0, 80);
+					String unit = stringVal(rawCfg.get("unit"));
+					if (unit.length() > 24) unit = unit.substring(0, 24);
+					cfgOut.put("nodeIndex", Math.max(0, parseInt(rawCfg.get("nodeIndex"), 0)));
+					cfgOut.put("elementKind", kind);
+					cfgOut.put("readingVar", rVar);
+					cfgOut.put("forceVar", fVar);
+					cfgOut.put("label", label);
+					cfgOut.put("unit", unit);
+					cfgOut.put("onValue", onVal.isEmpty() ? "1" : onVal);
+					cfgOut.put("offValue", offVal.isEmpty() ? "0" : offVal);
 				}
 				case "clock" -> {
 					String style = stringVal(rawCfg.get("clockStyle")).toLowerCase(Locale.ROOT);
@@ -1208,6 +1302,11 @@ public class UserDashboardController {
 					} else {
 						wCopy.put("viz2d", null);
 					}
+				} else if ("single_element".equals(wType)) {
+					if (workingNodes == null) {
+						workingNodes = delegateVisualController.parseWorkingNodes();
+					}
+					wCopy.put("singleElement", buildSingleElementPayload(cfg, workingNodes));
 				}
 				widgetsOut.add(wCopy);
 			}
@@ -1283,11 +1382,13 @@ public class UserDashboardController {
 		String actor = (actorSubject == null || actorSubject.isBlank()) ? "numpad" : actorSubject;
 		String token = generateToken();
 		sessions.put(token, new DashboardSession(token, dashId, slug, actor, true));
+		Map<String, Object> dashCfg = buildScopedDashboardConfig(found, true);
+		dashCfg.put("hash", ContentHashUtils.canonicalJsonSha256(dashCfg));
 		Map<String, Object> resp = new LinkedHashMap<>();
 		resp.put("token", token);
 		resp.put("slug", slug);
 		resp.put("username", actor);
-		resp.put("dashboard", buildScopedDashboardConfig(found, true));
+		resp.put("dashboard", dashCfg);
 		return resp;
 	}
 
@@ -1343,6 +1444,7 @@ public class UserDashboardController {
 			resp.put("viz2dWidgets", vizOptions);
 			resp.put("images", imagesOut);
 			resp.put("viz2dImages", viz2dImagesOut);
+			resp.put("scriptElements", listScriptElementsForStudio());
 			if (monitorService != null) {
 				resp.put("analyticsCatalog", monitorService.getAnalyticsCatalog());
 			}
@@ -1613,8 +1715,11 @@ public class UserDashboardController {
 	}
 
 	@GetMapping("/api/user-dashboards/images/{filename}")
-	public ResponseEntity<byte[]> serveStudioImage(@PathVariable("filename") String filename) {
-		return serveImageFromDir(resolveImagesDir(), filename);
+	public ResponseEntity<byte[]> serveStudioImage(
+			@PathVariable("filename") String filename,
+			HttpServletRequest request,
+			@RequestParam(value = "ignoreCache", defaultValue = "false") boolean ignoreCache) {
+		return serveImageFromDir(resolveImagesDir(), filename, request, ignoreCache);
 	}
 
 	@DeleteMapping(value = "/api/user-dashboards/images/{filename}", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -1640,7 +1745,10 @@ public class UserDashboardController {
 	 * ====================================================================== */
 
 	@GetMapping(value = {"/u/{slug}", "/u/{slug}/"}, produces = MediaType.TEXT_HTML_VALUE)
-	public ResponseEntity<byte[]> serveUserDashboardPage(@PathVariable("slug") String rawSlug) {
+	public ResponseEntity<byte[]> serveUserDashboardPage(
+			@PathVariable("slug") String rawSlug,
+			HttpServletRequest request,
+			@RequestParam(value = "reload", defaultValue = "0") String reload) {
 		String slug = sanitizeSlug(rawSlug);
 		if (slug == null) {
 			return ResponseEntity.notFound().build();
@@ -1648,10 +1756,14 @@ public class UserDashboardController {
 		try {
 			ClassPathResource res = new ClassPathResource("static/user-dashboard-view.html");
 			byte[] bytes = res.getInputStream().readAllBytes();
-			return ResponseEntity.ok()
-					.contentType(new MediaType(MediaType.TEXT_HTML, StandardCharsets.UTF_8))
-					.cacheControl(CacheControl.noCache())
-					.body(bytes);
+			boolean ignoreCache = "1".equals(reload) || "true".equalsIgnoreCase(reload);
+			return ContentHashUtils.buildCachedBinaryResponse(
+					request,
+					new MediaType(MediaType.TEXT_HTML, StandardCharsets.UTF_8),
+					bytes,
+					"user-dashboard-view.html",
+					ignoreCache
+			);
 		} catch (Exception e) {
 			return ResponseEntity.status(500).build();
 		}
@@ -1661,14 +1773,30 @@ public class UserDashboardController {
 	public ResponseEntity<Map<String, Object>> getScopedConfig(
 			@PathVariable("slug") String rawSlug,
 			HttpServletRequest request,
-			@RequestParam(value = "token", required = false) String queryToken) {
+			@RequestParam(value = "token", required = false) String queryToken,
+			@RequestParam(value = "knownHash", required = false) String knownHash,
+			@RequestParam(value = "ignoreCache", defaultValue = "false") boolean ignoreCache) {
 		try {
 			Map<String, Object> dash = findDashboardBySlugLocked(rawSlug);
 			if (dash == null) {
 				return ResponseEntity.status(404).body(Map.of("ok", false, "error", "User dashboard not found"));
 			}
 			boolean authed = isAuthorized(dash, request, queryToken);
-			return ResponseEntity.ok(buildScopedDashboardConfig(dash, authed));
+			Map<String, Object> cfg = buildScopedDashboardConfig(dash, authed);
+			String hash = ContentHashUtils.canonicalJsonSha256(cfg);
+			if (!ignoreCache && ContentHashUtils.hashMatches(hash, knownHash)) {
+				Map<String, Object> light = new LinkedHashMap<>();
+				light.put("ok", true);
+				light.put("unchanged", true);
+				light.put("hash", hash);
+				light.put("requiresAuth", cfg.get("requiresAuth"));
+				light.put("authenticated", cfg.get("authenticated"));
+				light.put("authMode", cfg.get("authMode"));
+				return ResponseEntity.ok(light);
+			}
+			cfg.put("unchanged", false);
+			cfg.put("hash", hash);
+			return ResponseEntity.ok(cfg);
 		} catch (Exception e) {
 			return ResponseEntity.status(500).body(Map.of("ok", false, "error", "Failed to load dashboard: " + e.getMessage()));
 		}
@@ -1691,7 +1819,9 @@ public class UserDashboardController {
 				));
 			}
 			if (!requiresAuth(dash)) {
-				return ResponseEntity.ok(Map.of("ok", true, "requiresAuth", false, "dashboard", buildScopedDashboardConfig(dash, true)));
+				Map<String, Object> dashCfg = buildScopedDashboardConfig(dash, true);
+				dashCfg.put("hash", ContentHashUtils.canonicalJsonSha256(dashCfg));
+				return ResponseEntity.ok(Map.of("ok", true, "requiresAuth", false, "dashboard", dashCfg));
 			}
 			String username = body == null ? "" : stringVal(body.get("username"));
 			String password = body == null ? "" : stringVal(body.get("password"));
@@ -1719,11 +1849,13 @@ public class UserDashboardController {
 						MonitorService.detectDelegateSource(request, "USER_DASHBOARD"), request);
 			}
 
+			Map<String, Object> dashCfg = buildScopedDashboardConfig(dash, true);
+			dashCfg.put("hash", ContentHashUtils.canonicalJsonSha256(dashCfg));
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
 					"token", token,
 					"username", authenticatedUser,
-					"dashboard", buildScopedDashboardConfig(dash, true)
+					"dashboard", dashCfg
 			));
 		} catch (Exception e) {
 			return ResponseEntity.status(500).body(Map.of("ok", false, "error", "Login failed: " + e.getMessage()));
@@ -1812,6 +1944,12 @@ public class UserDashboardController {
 				return performViz2dWrite(dash, targetWidget, actor, nodeIndex, rawVar, body.get("value"), request);
 			}
 
+			if ("single_element".equals(wType)) {
+				int nodeIndex = parseInt(body.get("nodeIndex"), -1);
+				String rawVar = stringVal(body.get("varName"));
+				return performSingleElementWrite(dash, targetWidget, actor, nodeIndex, rawVar, body.get("value"), request);
+			}
+
 			return ResponseEntity.status(403).body(Map.of("ok", false, "error", "Widget is read-only"));
 		} catch (Exception e) {
 			return ResponseEntity.status(500).body(Map.of("ok", false, "error", "Write failed: " + e.getMessage()));
@@ -1892,6 +2030,66 @@ public class UserDashboardController {
 			));
 		}
 		String rawVal = rawValObj == null ? "null" : String.valueOf(rawValObj).trim();
+		return executeScopedNodeVarWrite(dash, dashId, actor, nodeIndex, normVar, rawVal, request);
+	}
+
+	@SuppressWarnings("unchecked")
+	private ResponseEntity<Map<String, Object>> performSingleElementWrite(
+			Map<String, Object> dash,
+			Map<String, Object> targetWidget,
+			String actor,
+			int nodeIndex,
+			String rawVar,
+			Object rawValObj,
+			HttpServletRequest request) {
+		String dashId = stringVal(dash.get("id"));
+		Map<String, Object> cfg = targetWidget.get("config") instanceof Map<?, ?> cm
+				? (Map<String, Object>) cm : Collections.emptyMap();
+		int cfgNodeIdx = parseInt(cfg.get("nodeIndex"), 0);
+		String kind = stringVal(cfg.get("elementKind")).toLowerCase(Locale.ROOT);
+		if ("sensor".equals(kind) || "signal".equals(kind)) {
+			if (monitorService != null && monitorService.isDelegateMonitored("dashboard:" + dashId)) {
+				monitorService.recordEvent("Delegate Unauthorized Action", actor,
+						"dashboard=/u/" + stringVal(dash.get("slug")) + ", blocked read-only " + kind + " write",
+						MonitorService.detectDelegateSource(request, "USER_DASHBOARD"), request);
+			}
+			return ResponseEntity.status(403).body(Map.of("ok", false, "error", "Sensors and signals are read-only"));
+		}
+
+		Map<Integer, DelegateVisualController.WorkingNode> nodes = delegateVisualController.parseWorkingNodes();
+		Map<String, Object> resolved = buildSingleElementPayload(cfg, nodes);
+		String effForce = stringVal(resolved.get("forceVar"));
+		String normVar = DelegateVisualController.normalizeVarKey(rawVar);
+		if (cfgNodeIdx <= 0 || nodeIndex != cfgNodeIdx) {
+			return ResponseEntity.status(403).body(Map.of("ok", false, "error", "Target node does not match Single Element widget"));
+		}
+		if (effForce.isEmpty()) {
+			return ResponseEntity.status(403).body(Map.of("ok", false, "error", "This element does not expose a writable force variable"));
+		}
+		if (!normVar.equals(effForce)) {
+			if (monitorService != null && monitorService.isDelegateMonitored("dashboard:" + dashId)) {
+				monitorService.recordEvent("Delegate Unauthorized Action", actor,
+						"dashboard=/u/" + stringVal(dash.get("slug")) + ", blocked=node:" + nodeIndex + ":" + normVar,
+						MonitorService.detectDelegateSource(request, "USER_DASHBOARD"), request);
+			}
+			return ResponseEntity.status(403).body(Map.of("ok", false, "error", "Write rejected: variable does not match element force variable"));
+		}
+
+		String rawVal = rawValObj == null ? "null" : String.valueOf(rawValObj).trim();
+		if ("trigger".equals(kind) && !rawVal.isEmpty() && !"null".equalsIgnoreCase(rawVal)) {
+			rawVal = rawVal.replaceAll("\\s+", "_");
+		}
+		return executeScopedNodeVarWrite(dash, dashId, actor, nodeIndex, normVar, rawVal, request);
+	}
+
+	private ResponseEntity<Map<String, Object>> executeScopedNodeVarWrite(
+			Map<String, Object> dash,
+			String dashId,
+			String actor,
+			int nodeIndex,
+			String normVar,
+			String rawVal,
+			HttpServletRequest request) {
 		if (rawVal.contains("\n") || rawVal.contains("\r") || rawVal.contains(")")) {
 			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Illegal characters in value"));
 		}
@@ -1912,7 +2110,141 @@ public class UserDashboardController {
 		if (rawVal.isEmpty() || "null".equalsIgnoreCase(rawVal)) {
 			scheduler.schedule(bridge::requestAllReads, 260, TimeUnit.MILLISECONDS);
 		}
-		return ResponseEntity.ok(Map.of("ok", true, "nodeIndex", nodeIndex, "varName", normVar));
+		return ResponseEntity.ok(Map.of("ok", true, "nodeIndex", nodeIndex, "varName", normVar, "value", rawVal));
+	}
+
+	private List<Map<String, Object>> listScriptElementsForStudio() {
+		Map<Integer, DelegateVisualController.WorkingNode> nodes = delegateVisualController.parseWorkingNodes();
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (DelegateVisualController.WorkingNode n : nodes.values()) {
+			if ("DELEGATE".equals(n.type) || "STREAM".equals(n.type)) continue;
+			for (DelegateVisualController.WorkingSensor ws : n.sensors) {
+				String rVar = DelegateVisualController.normalizeVarKey(ws.readings);
+				if (rVar.isEmpty()) continue;
+				String sKind = "signal".equalsIgnoreCase(ws.senType) ? "signal" : "sensor";
+				String elName = stringVal(ws.name);
+				Map<String, Object> item = new LinkedHashMap<>();
+				item.put("nodeIndex", n.index);
+				item.put("nodeName", stringVal(n.name));
+				item.put("nodeType", stringVal(n.type));
+				item.put("elementKind", sKind);
+				item.put("readingVar", rVar);
+				item.put("forceVar", "");
+				item.put("elementName", elName);
+				item.put("label", !elName.isEmpty() ? elName : (sKind + " " + rVar));
+				out.add(item);
+			}
+			for (DelegateVisualController.WorkingElement we : n.elements) {
+				String eKind = stringVal(we.elType).toLowerCase(Locale.ROOT);
+				if (!List.of("switch", "trigger", "list").contains(eKind)) continue;
+				String rVar = DelegateVisualController.normalizeVarKey("list".equals(eKind) ? we.state : we.value);
+				String fVar = DelegateVisualController.normalizeVarKey(we.force);
+				if (rVar.isEmpty() && fVar.isEmpty()) continue;
+				String elName = stringVal(we.name);
+				Map<String, Object> item = new LinkedHashMap<>();
+				item.put("nodeIndex", n.index);
+				item.put("nodeName", stringVal(n.name));
+				item.put("nodeType", stringVal(n.type));
+				item.put("elementKind", eKind);
+				item.put("readingVar", rVar);
+				item.put("forceVar", fVar);
+				item.put("elementName", elName);
+				item.put("label", !elName.isEmpty() ? elName : (eKind + " " + (!rVar.isEmpty() ? rVar : fVar)));
+				if ("list".equals(eKind)) {
+					Map<String, Object> lm = DelegateVisualController.buildListMetaEntry(
+							we.state,
+							we.force,
+							n.variables.get(DelegateVisualController.normalizeVarKey(we.listValues)),
+							n.variables.get(DelegateVisualController.normalizeVarKey(we.listNames))
+					);
+					item.put("isRangeList", Boolean.TRUE.equals(lm.get("isRangeList")));
+				}
+				out.add(item);
+			}
+		}
+		return out;
+	}
+
+	private Map<String, Object> buildSingleElementPayload(
+			Map<String, Object> cfg,
+			Map<Integer, DelegateVisualController.WorkingNode> workingNodes) {
+		int nodeIndex = Math.max(0, parseInt(cfg.get("nodeIndex"), 0));
+		String kind = stringVal(cfg.get("elementKind")).toLowerCase(Locale.ROOT);
+		if (!List.of("switch", "sensor", "signal", "trigger", "list").contains(kind)) {
+			kind = "switch";
+		}
+		String rVar = DelegateVisualController.normalizeVarKey(stringVal(cfg.get("readingVar")));
+		String fVar = ("sensor".equals(kind) || "signal".equals(kind))
+				? "" : DelegateVisualController.normalizeVarKey(stringVal(cfg.get("forceVar")));
+		String cfgLabel = stringVal(cfg.get("label"));
+		String unit = stringVal(cfg.get("unit"));
+		String onVal = stringVal(cfg.get("onValue"));
+		String offVal = stringVal(cfg.get("offValue"));
+		if (onVal.isEmpty()) onVal = "1";
+		if (offVal.isEmpty()) offVal = "0";
+
+		DelegateVisualController.WorkingNode wn = workingNodes.get(nodeIndex);
+		String matchedName = "";
+		Map<String, Object> listMeta = null;
+		Map<String, String> initialVars = new LinkedHashMap<>();
+
+		if (wn != null) {
+			if ("sensor".equals(kind) || "signal".equals(kind)) {
+				for (DelegateVisualController.WorkingSensor ws : wn.sensors) {
+					if (DelegateVisualController.normalizeVarKey(ws.readings).equals(rVar)) {
+						matchedName = stringVal(ws.name);
+						break;
+					}
+				}
+			} else {
+				for (DelegateVisualController.WorkingElement we : wn.elements) {
+					if (!kind.equalsIgnoreCase(we.elType)) continue;
+					String elRead = DelegateVisualController.normalizeVarKey("list".equals(kind) ? we.state : we.value);
+					String elForce = DelegateVisualController.normalizeVarKey(we.force);
+					boolean match = (!rVar.isEmpty() && rVar.equals(elRead))
+							|| (!fVar.isEmpty() && fVar.equals(elForce));
+					if (!match) continue;
+					matchedName = stringVal(we.name);
+					if (rVar.isEmpty()) rVar = elRead;
+					if (fVar.isEmpty()) fVar = elForce;
+					if ("list".equals(kind)) {
+						listMeta = DelegateVisualController.buildListMetaEntry(
+								we.state,
+								we.force,
+								wn.variables.get(DelegateVisualController.normalizeVarKey(we.listValues)),
+								wn.variables.get(DelegateVisualController.normalizeVarKey(we.listNames))
+						);
+					}
+					break;
+				}
+			}
+			if (!rVar.isEmpty() && wn.variables.containsKey(rVar)) {
+				initialVars.put(rVar, wn.variables.get(rVar));
+			}
+			if (!fVar.isEmpty() && wn.variables.containsKey(fVar)) {
+				initialVars.put(fVar, wn.variables.get(fVar));
+			}
+		}
+
+		String effLabel = !cfgLabel.isEmpty()
+				? cfgLabel
+				: (!matchedName.isEmpty() ? matchedName : (!rVar.isEmpty() ? rVar : kind));
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("nodeIndex", nodeIndex);
+		out.put("nodeName", wn != null ? stringVal(wn.name) : "");
+		out.put("elementKind", kind);
+		out.put("readingVar", rVar);
+		out.put("forceVar", fVar);
+		out.put("label", effLabel);
+		out.put("unit", unit);
+		out.put("onValue", onVal);
+		out.put("offValue", offVal);
+		out.put("initialVars", initialVars);
+		if (listMeta != null) {
+			out.put("listMeta", listMeta);
+		}
+		return out;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -1979,7 +2311,9 @@ public class UserDashboardController {
 	public ResponseEntity<Map<String, Object>> getScopedNodeMap(
 			@PathVariable("slug") String rawSlug,
 			HttpServletRequest request,
-			@RequestParam(value = "token", required = false) String queryToken) {
+			@RequestParam(value = "token", required = false) String queryToken,
+			@RequestParam(value = "knownNodesHash", required = false) String knownNodesHash,
+			@RequestParam(value = "ignoreCache", defaultValue = "false") boolean ignoreCache) {
 		try {
 			Map<String, Object> dash = findDashboardBySlugLocked(rawSlug);
 			if (dash == null) {
@@ -1993,8 +2327,23 @@ public class UserDashboardController {
 			}
 
 			List<Map<String, Object>> nodes = parseSanitizedNodeMapNodes();
+			String nodesHash = ContentHashUtils.canonicalJsonSha256(nodes);
 			Map<String, Object> sys = buildSafeSystemFlags();
-			return ResponseEntity.ok(Map.of("ok", true, "nodes", nodes, "sys", sys));
+			if (!ignoreCache && ContentHashUtils.hashMatches(nodesHash, knownNodesHash)) {
+				return ResponseEntity.ok(Map.of(
+						"ok", true,
+						"unchanged", true,
+						"nodesHash", nodesHash,
+						"sys", sys
+				));
+			}
+			return ResponseEntity.ok(Map.of(
+					"ok", true,
+					"unchanged", false,
+					"nodesHash", nodesHash,
+					"nodes", nodes,
+					"sys", sys
+			));
 		} catch (Exception e) {
 			return ResponseEntity.status(500).body(Map.of("ok", false, "error", "Failed to load node map: " + e.getMessage()));
 		}
@@ -2096,6 +2445,28 @@ public class UserDashboardController {
 			return ResponseEntity.ok(monitorService.getAnalyticsTable(filters));
 		} catch (Exception e) {
 			return ResponseEntity.status(500).body(Map.of("ok", false, "error", "Failed to load analytics table: " + e.getMessage()));
+		}
+	}
+
+	@GetMapping(value = "/api/u/{slug}/system-resources", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<Map<String, Object>> getScopedSystemResources(
+			@PathVariable("slug") String rawSlug,
+			HttpServletRequest request,
+			@RequestParam(value = "token", required = false) String queryToken) {
+		try {
+			Map<String, Object> dash = findDashboardBySlugLocked(rawSlug);
+			if (dash == null) {
+				return ResponseEntity.status(404).body(Map.of("ok", false, "error", "User dashboard not found"));
+			}
+			if (!isAuthorized(dash, request, queryToken)) {
+				return ResponseEntity.status(401).body(Map.of("ok", false, "error", "Unauthorized"));
+			}
+			if (!dashboardHasWidgetType(dash, "system_resources")) {
+				return ResponseEntity.status(403).body(Map.of("ok", false, "error", "System Resources widget is not enabled on this dashboard"));
+			}
+			return ResponseEntity.ok(systemResourcesSampler.sample(networkTrafficTracker));
+		} catch (Exception e) {
+			return ResponseEntity.status(500).body(Map.of("ok", false, "error", "Failed to sample system resources: " + e.getMessage()));
 		}
 	}
 
@@ -2232,6 +2603,8 @@ public class UserDashboardController {
 		boolean hasNodemap = dashboardHasWidgetType(dash, "nodemap");
 		boolean hasAnalytics = dashboardHasWidgetType(dash, "analytics");
 		boolean hasTable = dashboardHasWidgetType(dash, "analytics_table");
+		boolean hasResources = dashboardHasWidgetType(dash, "system_resources");
+		boolean hasSingleElement = dashboardHasWidgetType(dash, "single_element");
 
 		return new AiAssistantController.ScopedAiRuntime() {
 			private Map<String, Object> spec(String name, String description, Map<String, Object> props, List<String> req) {
@@ -2331,15 +2704,31 @@ public class UserDashboardController {
 							List.of()
 					));
 				}
-				if (effectiveMode == AiAssistantController.AccessMode.FULL_ADMIN && (hasDelegate || hasViz2d)) {
+				if (hasResources) {
+					specs.add(spec(
+							"ud_read_system_resources",
+							"Read live Spark CPU, RAM memory, and Hard Drive utilization metrics exposed by the System Resources widget on this dashboard.",
+							Map.of(),
+							List.of()
+					));
+				}
+				if (hasSingleElement) {
+					specs.add(spec(
+							"ud_read_single_elements",
+							"Read live values and metadata for the Single Element widgets configured on this dashboard.",
+							Map.of(),
+							List.of()
+					));
+				}
+				if (effectiveMode == AiAssistantController.AccessMode.FULL_ADMIN && (hasDelegate || hasViz2d || hasSingleElement)) {
 					specs.add(spec(
 							"ud_control_widget_item",
-							"Control a writable force switch/variable inside a Delegate or 2D Visual widget on this dashboard. Always requires user approval.",
+							"Control a writable force switch/variable inside a Delegate, 2D Visual, or Single Element widget on this dashboard. Always requires user approval.",
 							Map.of(
-									"widgetId", Map.of("type", "string", "description", "Target delegate or viz2d widgetId on this dashboard."),
+									"widgetId", Map.of("type", "string", "description", "Target delegate, viz2d, or single_element widgetId on this dashboard."),
 									"ref", Map.of("type", "string", "description", "Delegate variable reference (e.g. #4.$sw1 or @sync) when widgetId is a delegate."),
-									"nodeIndex", Map.of("type", "integer", "description", "Node index when widgetId is a viz2d widget."),
-									"varName", Map.of("type", "string", "description", "Force variable name (e.g. $f1) when widgetId is a viz2d widget."),
+									"nodeIndex", Map.of("type", "integer", "description", "Node index when widgetId is a viz2d or single_element widget."),
+									"varName", Map.of("type", "string", "description", "Force variable name (e.g. $f1) when widgetId is a viz2d or single_element widget."),
 									"value", Map.of("type", "string", "description", "New value to set (e.g. '1', '0', '22.5') or '' / 'null' to release force.")
 							),
 							List.of("widgetId", "value")
@@ -2362,6 +2751,8 @@ public class UserDashboardController {
 					case "ud_read_nodemap" -> "Read Node Map widget";
 					case "ud_read_analytics" -> "Read Analytics Plot (" + stringVal(args.get("widgetId")) + ")";
 					case "ud_read_analytics_table" -> "Read Analytic Table (" + stringVal(args.get("widgetId")) + ")";
+					case "ud_read_system_resources" -> "Read Spark System & Network Resources (CPU, RAM, Disk, Network)";
+					case "ud_read_single_elements" -> "Read Single Element widget values on /u/" + slug;
 					case "ud_control_widget_item" -> {
 						String wId = stringVal(args.get("widgetId"));
 						String target = !stringVal(args.get("ref")).isEmpty()
@@ -2420,6 +2811,14 @@ public class UserDashboardController {
 							if (!hasTable) yield Map.of("ok", false, "error", "No Analytic Table widget exists on this dashboard.");
 							yield readScopedAnalyticsTableForAi(dash, args);
 						}
+						case "ud_read_system_resources" -> {
+							if (!hasResources) yield Map.of("ok", false, "error", "No System Resources widget exists on this dashboard.");
+							yield systemResourcesSampler.sample(networkTrafficTracker);
+						}
+						case "ud_read_single_elements" -> {
+							if (!hasSingleElement) yield Map.of("ok", false, "error", "No Single Element widget exists on this dashboard.");
+							yield readSingleElementsSnapshotForAi(dash);
+						}
 						case "ud_control_widget_item" -> {
 							String wId = stringVal(args.get("widgetId"));
 							Map<String, Object> targetW = findWidgetInDashboard(dash, wId);
@@ -2437,6 +2836,12 @@ public class UserDashboardController {
 								int nIdx = parseInt(args.get("nodeIndex"), -1);
 								String rawVar = stringVal(args.get("varName"));
 								ResponseEntity<Map<String, Object>> resp = performViz2dWrite(
+										dash, targetW, actor + " (AI)", nIdx, rawVar, args.get("value"), request);
+								yield resp.getBody();
+							} else if ("single_element".equals(wType)) {
+								int nIdx = parseInt(args.get("nodeIndex"), -1);
+								String rawVar = stringVal(args.get("varName"));
+								ResponseEntity<Map<String, Object>> resp = performSingleElementWrite(
 										dash, targetW, actor + " (AI)", nIdx, rawVar, args.get("value"), request);
 								yield resp.getBody();
 							} else {
@@ -2469,6 +2874,8 @@ public class UserDashboardController {
 				case "viz2d" -> "vizWidgetId=" + stringVal(cfg.get("vizWidgetId"));
 				case "analytics" -> "window=" + stringVal(cfg.get("window"));
 				case "analytics_table" -> "tableMode=" + stringVal(cfg.get("tableMode")) + ", window=" + stringVal(cfg.get("window"));
+				case "system_resources" -> "cpu/ram/disk/network, refresh=" + clampInt(cfg.get("refreshIntervalSec"), 2, 60, 3) + "s";
+				case "single_element" -> stringVal(cfg.get("elementKind")) + " node:" + parseInt(cfg.get("nodeIndex"), 0) + " " + stringVal(cfg.get("readingVar"));
 				default -> "";
 			};
 			out.add(Map.of("widgetId", wId, "type", wType, "title", title, "summary", summary));
@@ -2526,6 +2933,29 @@ public class UserDashboardController {
 			}
 		}
 		return Map.of("ok", true, "visuals", visuals, "liveVarValues", liveVars);
+	}
+
+	@SuppressWarnings("unchecked")
+	private Map<String, Object> readSingleElementsSnapshotForAi(Map<String, Object> dash) {
+		String dashId = stringVal(dash.get("id"));
+		DashboardMqttBridge bridge = bridgesByDashId.get(dashId);
+		Map<String, String> liveVars = bridge != null ? new LinkedHashMap<>(bridge.liveVarValues) : Collections.emptyMap();
+		Map<Integer, DelegateVisualController.WorkingNode> nodes = delegateVisualController.parseWorkingNodes();
+		List<Map<String, Object>> items = new ArrayList<>();
+		if (dash.get("widgets") instanceof List<?> list) {
+			for (Object wObj : list) {
+				if (!(wObj instanceof Map<?, ?> wm)) continue;
+				if (!"single_element".equalsIgnoreCase(stringVal(wm.get("type")))) continue;
+				Map<String, Object> cfg = wm.get("config") instanceof Map<?, ?> cm
+						? (Map<String, Object>) cm : Collections.emptyMap();
+				items.add(Map.of(
+						"widgetId", stringVal(wm.get("id")),
+						"title", stringVal(wm.get("title")),
+						"singleElement", buildSingleElementPayload(cfg, nodes)
+				));
+			}
+		}
+		return Map.of("ok", true, "elements", items, "liveVarValues", liveVars);
 	}
 
 	@SuppressWarnings("unchecked")
@@ -2623,7 +3053,8 @@ public class UserDashboardController {
 			@PathVariable("source") String rawSource,
 			@PathVariable("filename") String filename,
 			HttpServletRequest request,
-			@RequestParam(value = "token", required = false) String queryToken) {
+			@RequestParam(value = "token", required = false) String queryToken,
+			@RequestParam(value = "ignoreCache", defaultValue = "false") boolean ignoreCache) {
 		String source = stringVal(rawSource).toLowerCase(Locale.ROOT);
 		String safeFile = sanitizeSafeImageFile(filename);
 		if (safeFile.isEmpty() || (!"ud".equals(source) && !"viz2d".equals(source))) {
@@ -2643,13 +3074,17 @@ public class UserDashboardController {
 				return ResponseEntity.status(401).build();
 			}
 			Path dir = "viz2d".equals(source) ? visualization2dController.resolveImagesDir() : resolveImagesDir();
-			return serveImageFromDir(dir, safeFile);
+			return serveImageFromDir(dir, safeFile, request, ignoreCache);
 		} catch (Exception e) {
 			return ResponseEntity.status(500).build();
 		}
 	}
 
-	private ResponseEntity<byte[]> serveImageFromDir(Path dir, String filename) {
+	private ResponseEntity<byte[]> serveImageFromDir(
+			Path dir,
+			String filename,
+			HttpServletRequest request,
+			boolean ignoreCache) {
 		String safe = sanitizeSafeImageFile(filename);
 		if (safe.isEmpty()) {
 			return ResponseEntity.badRequest().build();
@@ -2662,14 +3097,7 @@ public class UserDashboardController {
 			}
 			byte[] bytes = Files.readAllBytes(target);
 			MediaType mt = visualization2dController.resolveImageMediaType(safe);
-			HttpHeaders headers = new HttpHeaders();
-			headers.setContentType(mt);
-			headers.setCacheControl(CacheControl.noCache());
-			headers.set("X-Content-Type-Options", "nosniff");
-			if (safe.toLowerCase(Locale.ROOT).endsWith(".svg")) {
-				headers.set("Content-Security-Policy", "sandbox");
-			}
-			return new ResponseEntity<>(bytes, headers, HttpStatus.OK);
+			return ContentHashUtils.buildCachedBinaryResponse(request, mt, bytes, safe, ignoreCache);
 		} catch (Exception e) {
 			return ResponseEntity.status(500).build();
 		}

@@ -15,12 +15,35 @@
     const key = String(themeName || "ggplot2").trim();
     const dashStyle = String(options.dashboardStyle || "").toLowerCase();
     const isDarkDash = ["cyber_dark", "obsidian", "cobalt", "slate", "dark", "midnight"].includes(dashStyle);
+    const isCompact = Boolean(options.compact);
+    const isCompactStacked = Boolean(options.compactStacked);
+    const compactAxisExtra = isCompact
+      ? {
+          labelFontSize: isCompactStacked ? 8 : 9,
+          titleFontSize: isCompactStacked ? 8.5 : 10,
+          labelPadding: 3,
+          tickSize: 3,
+          tickCount: isCompactStacked ? 3 : 4,
+          labelLimit: 64,
+        }
+      : {};
+    const compactLegendExtra = isCompact
+      ? {
+          labelFontSize: 8.5,
+          titleFontSize: 9,
+          symbolSize: 32,
+          labelLimit: 72,
+          title: null,
+          orient: "right",
+        }
+      : {};
     if (key === "cyber_glass" || isDarkDash || key === "dark") {
       return {
         background: "transparent",
+        padding: isCompact ? { top: 4, right: 6, bottom: 4, left: 6 } : undefined,
         view: { fill: "rgba(6, 12, 26, 0.56)", stroke: "rgba(56, 189, 248, 0.28)", strokeWidth: 1 },
-        title: { color: "#f1f5f9", fontSize: 13, fontWeight: 700 },
-        axis: {
+        title: { color: "#f1f5f9", fontSize: isCompact ? 10 : 13, fontWeight: 700 },
+        axis: Object.assign({
           domain: false,
           grid: true,
           gridColor: "rgba(148, 163, 184, 0.16)",
@@ -32,13 +55,13 @@
           titleColor: "#e2e8f0",
           titleFontSize: 12,
           titleFontWeight: 600,
-        },
-        legend: {
+        }, compactAxisExtra),
+        legend: Object.assign({
           labelColor: "#cbd5e1",
           titleColor: "#f1f5f9",
           labelFontSize: 11,
           symbolSize: 64,
-        },
+        }, compactLegendExtra),
         bar: { cornerRadiusEnd: 3 },
         range: {
           category: [
@@ -61,9 +84,10 @@
       const base = (global.vegaThemes && global.vegaThemes.ggplot2) ? global.vegaThemes.ggplot2 : {};
       return Object.assign({}, base, {
         background: "transparent",
+        padding: isCompact ? { top: 4, right: 6, bottom: 4, left: 6 } : undefined,
         view: { fill: "#f2f6fc", stroke: "#d9e3f0", strokeWidth: 1 },
-        title: { color: "#151b26", fontSize: 13, fontWeight: 700 },
-        axis: {
+        title: { color: "#151b26", fontSize: isCompact ? 10 : 13, fontWeight: 700 },
+        axis: Object.assign({
           domain: false,
           grid: true,
           gridColor: "#ffffff",
@@ -75,13 +99,13 @@
           titleColor: "#151b26",
           titleFontSize: 12,
           titleFontWeight: 600,
-        },
-        legend: {
+        }, compactAxisExtra),
+        legend: Object.assign({
           labelColor: "#334155",
           titleColor: "#151b26",
           labelFontSize: 11,
           symbolSize: 60,
-        },
+        }, compactLegendExtra),
         range: {
           category: [
             "#2f81f7",
@@ -107,17 +131,186 @@
 
   function buildAnalyticsSpec(analyticsData, cfg = {}) {
     const res = _buildRawAnalyticsSpec(analyticsData, cfg);
-    const xLbl = String(cfg.xAxisTitle || "").trim();
-    const yLbl = String(cfg.yAxisTitle || "").trim();
-    if (res && res.spec && res.spec.encoding) {
-      if (xLbl && res.spec.encoding.x) {
-        res.spec.encoding.x = Object.assign({}, res.spec.encoding.x, { title: xLbl });
-      }
-      if (yLbl && res.spec.encoding.y) {
-        res.spec.encoding.y = Object.assign({}, res.spec.encoding.y, { title: yLbl });
-      }
+    if (res && res.spec) {
+      res.spec = applyPlotPresentationOptions(res.spec, cfg);
     }
     return res;
+  }
+
+  function applyPlotPresentationOptions(rawSpec, cfg = {}) {
+    if (!rawSpec || !rawSpec.encoding) return rawSpec;
+    let spec = Object.assign({}, rawSpec);
+    let mark = typeof spec.mark === "string" ? { type: spec.mark } : Object.assign({}, spec.mark || {});
+    let enc = Object.assign({}, spec.encoding);
+
+    const markType = String(mark.type || "").toLowerCase();
+    const showPoints = cfg.showPoints !== false;
+    const curveStyle = String(cfg.curveStyle || "auto").toLowerCase();
+    const strokeW = Math.max(1, Math.min(6, Number(cfg.strokeWidth) || 2.2));
+    const barOrient = String(cfg.barOrientation || "auto").toLowerCase();
+    const barMode = String(cfg.barMode || "stacked").toLowerCase();
+    const legendPos = String(cfg.legendPosition || "auto").toLowerCase();
+    const showValues = Boolean(cfg.showValues);
+
+    if (markType === "line") {
+      mark.point = showPoints;
+      mark.strokeWidth = strokeW;
+      if (["linear", "monotone", "step-after"].includes(curveStyle)) {
+        mark.interpolate = curveStyle;
+      }
+    } else if (markType === "area") {
+      mark.point = showPoints ? { size: 36 } : false;
+      mark.line = { strokeWidth: strokeW };
+      if (["linear", "monotone", "step-after"].includes(curveStyle)) {
+        mark.interpolate = curveStyle;
+      }
+    }
+
+    if (markType === "bar" && enc.x && enc.y) {
+      const xIsQuant = enc.x.type === "quantitative";
+      const yIsQuant = enc.y.type === "quantitative";
+      const wantSwap = (barOrient === "vertical" && xIsQuant && !yIsQuant)
+        || (barOrient === "horizontal" && yIsQuant && !xIsQuant);
+      if (wantSwap) {
+        const oldX = Object.assign({}, enc.x);
+        const oldY = Object.assign({}, enc.y);
+        if (oldY.sort === "-x") oldY.sort = "-y";
+        else if (oldX.sort === "-y") oldX.sort = "-x";
+        if (oldY.axis && oldY.axis.labelAngle === undefined && oldY.type !== "quantitative") {
+          oldY.axis = Object.assign({}, oldY.axis, { labelAngle: -25 });
+        }
+        enc.x = oldY;
+        enc.y = oldX;
+      }
+    }
+
+    if (markType === "bar" && barMode === "grouped" && enc.color && enc.color.field) {
+      const xIsQuant = enc.x && enc.x.type === "quantitative";
+      const offsetChannel = xIsQuant ? "yOffset" : "xOffset";
+      enc[offsetChannel] = { field: enc.color.field, type: "nominal" };
+    }
+
+    if (enc.color && legendPos !== "auto") {
+      if (legendPos === "none") {
+        enc.color = Object.assign({}, enc.color, { legend: null });
+      } else if (["right", "bottom", "top", "left"].includes(legendPos)) {
+        const prevLeg = (enc.color.legend && typeof enc.color.legend === "object") ? enc.color.legend : {};
+        enc.color = Object.assign({}, enc.color, {
+          legend: Object.assign({}, prevLeg, { orient: legendPos }),
+        });
+      }
+    }
+
+    const xLbl = String(cfg.xAxisTitle || "").trim();
+    const yLbl = String(cfg.yAxisTitle || "").trim();
+    if (xLbl && enc.x) {
+      enc.x = Object.assign({}, enc.x, { title: xLbl });
+    }
+    if (yLbl && enc.y) {
+      enc.y = Object.assign({}, enc.y, { title: yLbl });
+    }
+
+    spec.mark = mark;
+    spec.encoding = enc;
+
+    if (showValues && (markType === "bar" || markType === "line" || markType === "area" || markType === "point") && enc.x && enc.y) {
+      const xQuant = enc.x.type === "quantitative";
+      const valField = xQuant ? enc.x.field : (enc.y.type === "quantitative" ? enc.y.field : null);
+      if (valField) {
+        const textMark = (markType === "bar")
+          ? (xQuant
+              ? { type: "text", align: "left", baseline: "middle", dx: 4, fontSize: 10, fontWeight: "bold" }
+              : { type: "text", align: "center", baseline: "bottom", dy: -4, fontSize: 10, fontWeight: "bold" })
+          : { type: "text", align: "center", baseline: "bottom", dy: -7, fontSize: 10, fontWeight: "bold" };
+        const textEnc = {
+          x: enc.x,
+          y: enc.y,
+          text: { field: valField, type: "quantitative", format: ".3~g" },
+        };
+        if (enc.xOffset) textEnc.xOffset = enc.xOffset;
+        if (enc.yOffset) textEnc.yOffset = enc.yOffset;
+        return {
+          data: spec.data,
+          layer: [
+            { mark, encoding: enc },
+            { mark: textMark, encoding: textEnc },
+          ],
+        };
+      }
+    }
+
+    return spec;
+  }
+
+  function classifySwitchOnOff(rawVal) {
+    const s = String(rawVal ?? "").trim().toLowerCase();
+    if (s === "1" || s === "true" || s === "on" || s === "active" || s === "high" || s === "open") return "ON";
+    if (s === "0" || s === "false" || s === "off" || s === "inactive" || s === "low" || s === "closed") return "OFF";
+    return rawVal ? String(rawVal).trim() : "(empty)";
+  }
+
+  function bucketTimeIso(rawIso, bucketMode) {
+    const s = String(rawIso || "").trim();
+    if (!s) return "";
+    if (bucketMode === "day") return s.slice(0, 10);
+    if (bucketMode === "minute") return s.slice(0, 16);
+    return s.slice(0, 13) + ":00";
+  }
+
+  function computeOnDurationMinutes(transitions) {
+    const byElem = new Map();
+    transitions.forEach((t) => {
+      if (!byElem.has(t.element)) byElem.set(t.element, []);
+      byElem.get(t.element).push(t);
+    });
+    const out = [];
+    const nowMs = Date.now();
+    byElem.forEach((list, elem) => {
+      const sorted = list.slice().sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+      let activeStartMs = null;
+      let totalMs = 0;
+      for (const t of sorted) {
+        const ts = Date.parse(t.time);
+        if (isNaN(ts)) continue;
+        const state = classifySwitchOnOff(t.newValue);
+        if (state === "ON") {
+          if (activeStartMs === null) activeStartMs = ts;
+        } else {
+          if (activeStartMs !== null && ts >= activeStartMs) {
+            totalMs += (ts - activeStartMs);
+          }
+          activeStartMs = null;
+        }
+      }
+      if (activeStartMs !== null && nowMs >= activeStartMs) {
+        totalMs += Math.min(nowMs - activeStartMs, 30 * 86400 * 1000);
+      }
+      out.push({ element: elem, value: Math.round((totalMs / 60000) * 100) / 100 });
+    });
+    return out.sort((a, b) => b.value - a.value);
+  }
+
+  function aggregateNumericByKey(transitions, keyFn, metric) {
+    const map = new Map();
+    transitions.forEach((t) => {
+      if (t.numericValue === null || t.numericValue === undefined || isNaN(Number(t.numericValue))) return;
+      const k = keyFn(t);
+      const v = Number(t.numericValue);
+      const acc = map.get(k) || { sum: 0, count: 0, min: v, max: v };
+      acc.sum += v;
+      acc.count += 1;
+      if (v < acc.min) acc.min = v;
+      if (v > acc.max) acc.max = v;
+      map.set(k, acc);
+    });
+    const out = [];
+    map.forEach((acc, key) => {
+      let val = acc.sum / acc.count;
+      if (metric === "min_value") val = acc.min;
+      else if (metric === "max_value") val = acc.max;
+      out.push({ key, value: Math.round(val * 100) / 100 });
+    });
+    return out;
   }
 
   function _buildRawAnalyticsSpec(analyticsData, cfg = {}) {
@@ -126,6 +319,9 @@
 
     if (trackMode) {
       const mark = String(cfg.chartType || (trackMode === "element" ? "step" : "bar"));
+      const plotGroupBy = String(cfg.plotGroupBy || "auto");
+      const plotMetric = String(cfg.plotMetric || "count");
+      const bucketMode = String(cfg.bucket || "auto");
 
       if (trackMode === "element") {
         const elemList = Array.isArray(cfg.elementFilters)
@@ -144,10 +340,223 @@
           .map((t) => Object.assign({}, t, { element: resolveAlias(t.element) }));
         const isSingleElem = elemList.length === 1;
 
+        if (plotMetric === "on_duration_min") {
+          const durRows = computeOnDurationMinutes(filtered).slice(0, 15);
+          if (mark === "donut" || mark === "pie") {
+            return {
+              spec: {
+                data: { values: durRows },
+                mark: { type: "arc", innerRadius: mark === "donut" ? 60 : 0 },
+                encoding: {
+                  theta: { field: "value", type: "quantitative", stack: true },
+                  color: { field: "element", type: "nominal", title: "Element" },
+                  tooltip: [
+                    { field: "element", type: "nominal", title: "Element" },
+                    { field: "value", type: "quantitative", title: "Active ON (min)" },
+                  ],
+                },
+              },
+              emptyMessage: "No switch ON duration intervals recorded in this window yet.",
+            };
+          }
+          return {
+            spec: {
+              data: { values: durRows },
+              mark: { type: "bar" },
+              encoding: {
+                y: { field: "element", type: "nominal", sort: "-x", title: "Element" },
+                x: { field: "value", type: "quantitative", title: "Active ON Duration (min)" },
+                color: { field: "element", type: "nominal", legend: null },
+                tooltip: [
+                  { field: "element", type: "nominal", title: "Element" },
+                  { field: "value", type: "quantitative", title: "ON Duration (min)" },
+                ],
+              },
+            },
+            emptyMessage: "No switch ON duration intervals recorded in this window yet.",
+          };
+        }
+
+        if (plotMetric === "avg_value" || plotMetric === "min_value" || plotMetric === "max_value") {
+          const aggLbl = plotMetric === "min_value" ? "Min Value" : (plotMetric === "max_value" ? "Max Value" : "Avg Value");
+          if (plotGroupBy === "time" || mark === "line" || mark === "area" || mark === "step") {
+            const rows = aggregateNumericByKey(
+              filtered,
+              (t) => `${bucketTimeIso(t.time, bucketMode)}|${t.element}`,
+              plotMetric
+            ).map((r) => {
+              const sep = r.key.indexOf("|");
+              return { time: r.key.slice(0, sep), element: r.key.slice(sep + 1), value: r.value };
+            });
+            return {
+              spec: {
+                data: { values: rows },
+                mark: mark === "area"
+                  ? { type: "area", line: true, opacity: 0.65 }
+                  : mark === "bar"
+                  ? { type: "bar" }
+                  : { type: "line", interpolate: mark === "step" ? "step-after" : "linear", point: true, strokeWidth: 2.2 },
+                encoding: {
+                  x: { field: "time", type: mark === "bar" ? "ordinal" : "temporal", title: "Time", axis: mark === "bar" ? { labelAngle: -30 } : undefined },
+                  y: { field: "value", type: "quantitative", title: aggLbl },
+                  color: { field: "element", type: "nominal", title: "Element" },
+                  tooltip: [
+                    { field: "time", type: mark === "bar" ? "ordinal" : "temporal", title: "Time" },
+                    { field: "element", type: "nominal", title: "Element" },
+                    { field: "value", type: "quantitative", title: aggLbl },
+                  ],
+                },
+              },
+              emptyMessage: "No numeric element values recorded in this window yet.",
+            };
+          }
+          const rows = aggregateNumericByKey(filtered, (t) => t.element, plotMetric)
+            .sort((a, b) => b.value - a.value)
+            .slice(0, 15);
+          if (mark === "donut" || mark === "pie") {
+            return {
+              spec: {
+                data: { values: rows },
+                mark: { type: "arc", innerRadius: mark === "donut" ? 60 : 0 },
+                encoding: {
+                  theta: { field: "value", type: "quantitative", stack: true },
+                  color: { field: "key", type: "nominal", title: "Element" },
+                  tooltip: [
+                    { field: "key", type: "nominal", title: "Element" },
+                    { field: "value", type: "quantitative", title: aggLbl },
+                  ],
+                },
+              },
+              emptyMessage: "No numeric element values recorded in this window yet.",
+            };
+          }
+          return {
+            spec: {
+              data: { values: rows },
+              mark: { type: "bar" },
+              encoding: {
+                y: { field: "key", type: "nominal", sort: "-x", title: "Element" },
+                x: { field: "value", type: "quantitative", title: aggLbl },
+                color: { field: "key", type: "nominal", legend: null },
+                tooltip: [
+                  { field: "key", type: "nominal", title: "Element" },
+                  { field: "value", type: "quantitative", title: aggLbl },
+                ],
+              },
+            },
+            emptyMessage: "No numeric element values recorded in this window yet.",
+          };
+        }
+
+        if (plotMetric === "on_off_split") {
+          if (plotGroupBy === "time" || mark === "line" || mark === "area" || mark === "step") {
+            const tMap = new Map();
+            filtered.forEach((t) => {
+              const st = classifySwitchOnOff(t.newValue);
+              const ser = isSingleElem ? st : `${t.element} (${st})`;
+              const k = `${bucketTimeIso(t.time, bucketMode)}|${ser}`;
+              tMap.set(k, (tMap.get(k) || 0) + 1);
+            });
+            const values = Array.from(tMap.entries()).map(([k, count]) => {
+              const sep = k.indexOf("|");
+              return { time: k.slice(0, sep), series: k.slice(sep + 1), count };
+            });
+            return {
+              spec: {
+                data: { values },
+                mark: mark === "area"
+                  ? { type: "area", line: true, opacity: 0.65 }
+                  : (mark === "line" || mark === "step")
+                  ? { type: "line", interpolate: mark === "step" ? "step-after" : "linear", point: true, strokeWidth: 2.2 }
+                  : { type: "bar" },
+                encoding: {
+                  x: { field: "time", type: mark === "bar" ? "ordinal" : "temporal", title: "Time", axis: mark === "bar" ? { labelAngle: -30 } : undefined },
+                  y: { field: "count", type: "quantitative", title: "Transitions" },
+                  color: { field: "series", type: "nominal", title: "Switch State" },
+                  tooltip: [
+                    { field: "time", type: mark === "bar" ? "ordinal" : "temporal", title: "Time" },
+                    { field: "series", type: "nominal", title: "State" },
+                    { field: "count", type: "quantitative", title: "Count" },
+                  ],
+                },
+              },
+              emptyMessage: "No ON/OFF switch transitions recorded in this window yet.",
+            };
+          }
+          const sMap = new Map();
+          filtered.forEach((t) => {
+            const st = classifySwitchOnOff(t.newValue);
+            const k = `${t.element}|${st}`;
+            sMap.set(k, (sMap.get(k) || 0) + 1);
+          });
+          const values = Array.from(sMap.entries()).map(([k, count]) => {
+            const sep = k.indexOf("|");
+            return { element: k.slice(0, sep), state: k.slice(sep + 1), count };
+          });
+          if (mark === "donut" || mark === "pie") {
+            const pieRows = values.map((v) => ({ label: isSingleElem ? v.state : `${v.element}: ${v.state}`, count: v.count }));
+            return {
+              spec: {
+                data: { values: pieRows },
+                mark: { type: "arc", innerRadius: mark === "donut" ? 60 : 0 },
+                encoding: {
+                  theta: { field: "count", type: "quantitative", stack: true },
+                  color: { field: "label", type: "nominal", title: "Switch State" },
+                  tooltip: [
+                    { field: "label", type: "nominal", title: "State" },
+                    { field: "count", type: "quantitative", title: "Transitions" },
+                  ],
+                },
+              },
+              emptyMessage: "No ON/OFF switch transitions recorded in this window yet.",
+            };
+          }
+          if (mark === "heatmap") {
+            return {
+              spec: {
+                data: { values },
+                mark: "rect",
+                encoding: {
+                  x: { field: "state", type: "nominal", title: "New State" },
+                  y: { field: "element", type: "nominal", title: "Element" },
+                  color: { field: "count", type: "quantitative", title: "Transitions" },
+                  tooltip: [
+                    { field: "element", type: "nominal", title: "Element" },
+                    { field: "state", type: "nominal", title: "State" },
+                    { field: "count", type: "quantitative", title: "Count" },
+                  ],
+                },
+              },
+              emptyMessage: "No ON/OFF switch transitions recorded in this window yet.",
+            };
+          }
+          return {
+            spec: {
+              data: { values },
+              mark: { type: "bar" },
+              encoding: {
+                y: { field: "element", type: "nominal", sort: "-x", title: "Element" },
+                x: { field: "count", type: "quantitative", title: "Transitions (ON vs OFF)" },
+                color: { field: "state", type: "nominal", title: "New State" },
+                tooltip: [
+                  { field: "element", type: "nominal", title: "Element" },
+                  { field: "state", type: "nominal", title: "New State" },
+                  { field: "count", type: "quantitative", title: "Count" },
+                ],
+              },
+            },
+            emptyMessage: "No ON/OFF switch transitions recorded in this window yet.",
+          };
+        }
+
         if (mark === "donut" || mark === "pie") {
           const valMap = new Map();
           filtered.forEach((t) => {
-            const label = isSingleElem ? (t.newValue || "(empty)") : `${t.element}: ${t.newValue || "(empty)"}`;
+            const label = plotGroupBy === "element"
+              ? t.element
+              : (plotGroupBy === "state" || isSingleElem)
+              ? (t.newValue || "(empty)")
+              : `${t.element}: ${t.newValue || "(empty)"}`;
             valMap.set(label, (valMap.get(label) || 0) + 1);
           });
           const values = Array.from(valMap.entries())
@@ -172,6 +581,60 @@
         }
 
         if (mark === "bar") {
+          if (plotGroupBy === "state") {
+            const stMap = new Map();
+            filtered.forEach((t) => {
+              const st = classifySwitchOnOff(t.newValue);
+              stMap.set(st, (stMap.get(st) || 0) + 1);
+            });
+            const values = Array.from(stMap.entries())
+              .sort((a, b) => b[1] - a[1])
+              .map(([state, count]) => ({ state, count }));
+            return {
+              spec: {
+                data: { values },
+                mark: { type: "bar" },
+                encoding: {
+                  y: { field: "state", type: "nominal", sort: "-x", title: "State / Value" },
+                  x: { field: "count", type: "quantitative", title: "Transitions" },
+                  color: { field: "state", type: "nominal", legend: null },
+                  tooltip: [
+                    { field: "state", type: "nominal", title: "State" },
+                    { field: "count", type: "quantitative", title: "Transitions" },
+                  ],
+                },
+              },
+              emptyMessage: "No element state changes recorded for this selection yet.",
+            };
+          }
+          if (plotGroupBy === "time") {
+            const tMap = new Map();
+            filtered.forEach((t) => {
+              const k = `${bucketTimeIso(t.time, bucketMode)}|${t.element}`;
+              tMap.set(k, (tMap.get(k) || 0) + 1);
+            });
+            const values = Array.from(tMap.entries()).map(([k, count]) => {
+              const sep = k.indexOf("|");
+              return { time: k.slice(0, sep), element: k.slice(sep + 1), count };
+            });
+            return {
+              spec: {
+                data: { values },
+                mark: { type: "bar" },
+                encoding: {
+                  x: { field: "time", type: "ordinal", title: "Time Bucket", axis: { labelAngle: -30 } },
+                  y: { field: "count", type: "quantitative", title: "Changes" },
+                  color: { field: "element", type: "nominal", title: "Element" },
+                  tooltip: [
+                    { field: "time", type: "ordinal", title: "Bucket" },
+                    { field: "element", type: "nominal", title: "Element" },
+                    { field: "count", type: "quantitative", title: "Changes" },
+                  ],
+                },
+              },
+              emptyMessage: "No element state changes recorded for this selection yet.",
+            };
+          }
           const cntMap = new Map();
           filtered.forEach((t) => {
             cntMap.set(t.element, (cntMap.get(t.element) || 0) + 1);
@@ -245,6 +708,66 @@
             },
           },
           emptyMessage: "No element state changes recorded for this selection yet.",
+        };
+      }
+
+      // Explicit category/source/severity/typeName/subject grouping for bar/donut/pie when plotGroupBy is set
+      if (["category", "typeName", "severity", "source", "subject"].includes(plotGroupBy)
+          && (mark === "bar" || mark === "donut" || mark === "pie")) {
+        const gMap = new Map();
+        let dimTitle = "Category";
+        if (plotGroupBy === "category") {
+          dimTitle = "Event Category";
+          (d.byCategory || []).forEach((r) => gMap.set(r.category || "OTHER", (gMap.get(r.category || "OTHER") || 0) + (Number(r.count) || 0)));
+        } else if (plotGroupBy === "severity") {
+          dimTitle = "Severity";
+          (d.bySeverity || []).forEach((r) => gMap.set(r.severity || "INFO", (gMap.get(r.severity || "INFO") || 0) + (Number(r.count) || 0)));
+        } else if (plotGroupBy === "source") {
+          dimTitle = "Source / Channel";
+          (d.byActorIp || []).forEach((r) => gMap.set(r.source || "SYSTEM", (gMap.get(r.source || "SYSTEM") || 0) + (Number(r.count) || 0)));
+        } else if (plotGroupBy === "subject") {
+          dimTitle = "User / Subject";
+          (d.byActorIp || []).forEach((r) => gMap.set(r.subject || "(none)", (gMap.get(r.subject || "(none)") || 0) + (Number(r.count) || 0)));
+        } else {
+          dimTitle = "Event Type";
+          (d.byEventType || []).forEach((r) => gMap.set(r.typeName || "Event", (gMap.get(r.typeName || "Event") || 0) + (Number(r.count) || 0)));
+        }
+        const values = Array.from(gMap.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 15)
+          .map(([label, count]) => ({ label, count }));
+        if (mark === "donut" || mark === "pie") {
+          return {
+            spec: {
+              data: { values },
+              mark: { type: "arc", innerRadius: mark === "donut" ? 60 : 0 },
+              encoding: {
+                theta: { field: "count", type: "quantitative", stack: true },
+                color: { field: "label", type: "nominal", title: dimTitle },
+                tooltip: [
+                  { field: "label", type: "nominal", title: dimTitle },
+                  { field: "count", type: "quantitative", title: "Events" },
+                ],
+              },
+            },
+            emptyMessage: "No matching events recorded in this window yet.",
+          };
+        }
+        return {
+          spec: {
+            data: { values },
+            mark: { type: "bar" },
+            encoding: {
+              y: { field: "label", type: "nominal", sort: "-x", title: dimTitle },
+              x: { field: "count", type: "quantitative", title: "Events" },
+              color: { field: "label", type: "nominal", legend: null },
+              tooltip: [
+                { field: "label", type: "nominal", title: dimTitle },
+                { field: "count", type: "quantitative", title: "Events" },
+              ],
+            },
+          },
+          emptyMessage: "No matching events recorded in this window yet.",
         };
       }
 
@@ -430,9 +953,11 @@
           emptyMessage: "No activity recorded in this window yet.",
         };
       }
+      const tlField = plotGroupBy === "category" ? "category" : "typeName";
+      const tlTitle = tlField === "category" ? "Event Category" : "Event Type";
       const aggMap = new Map();
       (d.timeline || []).forEach((row) => {
-        const gVal = row.typeName || row.category || "Event";
+        const gVal = row[tlField] || row.typeName || row.category || "Event";
         const k = row.time + "|" + gVal;
         aggMap.set(k, (aggMap.get(k) || 0) + (Number(row.count) || 0));
       });
@@ -453,10 +978,10 @@
           encoding: {
             x: { field: "time", type: mark === "bar" ? "ordinal" : "temporal", title: "Time", axis: mark === "bar" ? { labelAngle: -30 } : undefined },
             y: { field: "count", type: "quantitative", title: "Events" },
-            color: { field: "group", type: "nominal", title: "Event Type" },
+            color: { field: "group", type: "nominal", title: tlTitle },
             tooltip: [
               { field: "time", type: mark === "bar" ? "ordinal" : "temporal", title: "Time" },
-              { field: "group", type: "nominal", title: "Event Type" },
+              { field: "group", type: "nominal", title: tlTitle },
               { field: "count", type: "quantitative", title: "Events" },
             ],
           },
@@ -712,27 +1237,60 @@
     const host = typeof hostOrId === "string" ? document.getElementById(hostOrId) : hostOrId;
     if (!host) return;
     const vals = spec && spec.data && Array.isArray(spec.data.values) ? spec.data.values : [];
+    const targetHeight = Math.max(40, Number(options.height) || 260);
     if (vals.length === 0) {
-      host.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;min-height:${Number(options.height) || 240}px;color:var(--text-muted,#8b949e);font-size:12px;text-align:center;padding:16px;">${escHtml(options.emptyMessage || "No data available.")}</div>`;
+      host.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;min-height:${options.compact ? Math.min(targetHeight, 64) : targetHeight}px;color:var(--text-muted,#8b949e);font-size:12px;text-align:center;padding:${options.compact ? 6 : 16}px;">${escHtml(options.emptyMessage || "No data available.")}</div>`;
       return;
     }
     if (typeof global.vegaEmbed !== "function") {
       host.innerHTML = `<div style="padding:16px;color:var(--danger,#f85149);font-size:12px;">Vega-Lite library failed to load.</div>`;
       return;
     }
+    const resolvedWidth = (typeof options.width === "number" && options.width > 0)
+      ? Math.floor(options.width)
+      : "container";
     const fullSpec = Object.assign({
       $schema: "https://vega.github.io/schema/vega-lite/v5.json",
-      width: "container",
-      height: Number(options.height) || 260,
+      width: resolvedWidth,
+      height: targetHeight,
       autosize: { type: "fit", contains: "padding" },
       config: resolveThemeConfig(options.theme || "ggplot2", options),
     }, spec);
+
+    if (options.compactStacked && fullSpec.encoding) {
+      const enc = Object.assign({}, fullSpec.encoding);
+      if (enc.x && Object.prototype.hasOwnProperty.call(enc.x, "title")) {
+        enc.x = Object.assign({}, enc.x, { title: null });
+      }
+      if (enc.y && Object.prototype.hasOwnProperty.call(enc.y, "title")) {
+        enc.y = Object.assign({}, enc.y, { title: null });
+      }
+      if (targetHeight < 70 && enc.color) {
+        enc.color = Object.assign({}, enc.color, { legend: null });
+      }
+      fullSpec.encoding = enc;
+    }
 
     try {
       await global.vegaEmbed(host, fullSpec, {
         actions: options.actions !== undefined ? options.actions : { export: true, source: false, compiled: false, editor: false },
         renderer: "svg",
       });
+      const svgEl = host.querySelector("svg");
+      if (svgEl) {
+        const rawW = parseFloat(svgEl.getAttribute("width"));
+        const rawH = parseFloat(svgEl.getAttribute("height"));
+        if (!svgEl.getAttribute("viewBox") && rawW > 0 && rawH > 0) {
+          svgEl.setAttribute("viewBox", `0 0 ${rawW} ${rawH}`);
+          svgEl.setAttribute("preserveAspectRatio", "xMidYMid meet");
+        }
+        if (options.compact) {
+          svgEl.style.maxWidth = "100%";
+          svgEl.style.maxHeight = "100%";
+          svgEl.style.width = "auto";
+          svgEl.style.height = "auto";
+        }
+      }
     } catch (err) {
       host.innerHTML = `<div style="padding:16px;color:var(--danger,#f85149);font-size:12px;">Chart error: ${escHtml(err.message)}</div>`;
     }

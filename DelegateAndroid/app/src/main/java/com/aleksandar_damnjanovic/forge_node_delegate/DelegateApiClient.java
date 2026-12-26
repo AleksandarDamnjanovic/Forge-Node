@@ -335,8 +335,26 @@ public class DelegateApiClient {
         return postJson(normalizeBaseUrl(baseUrl) + "/api/delegate/login", null, body);
     }
 
+    public static final class ImageFetchResult {
+        public final boolean notModified;
+        public final byte[] bytes;
+        public final String contentHash;
+
+        public ImageFetchResult(boolean notModified, byte[] bytes, String contentHash) {
+            this.notModified = notModified;
+            this.bytes = bytes;
+            this.contentHash = contentHash == null ? "" : contentHash;
+        }
+    }
+
     public JSONObject getConfig(String baseUrl, String token) throws Exception {
-        return getJson(normalizeBaseUrl(baseUrl) + "/api/delegate/config", token);
+        return getConfig(baseUrl, token, null, false);
+    }
+
+    public JSONObject getConfig(String baseUrl, String token, String knownHash, boolean ignoreCache) throws Exception {
+        StringBuilder url = new StringBuilder(normalizeBaseUrl(baseUrl)).append("/api/delegate/config");
+        appendCacheParams(url, knownHash, ignoreCache);
+        return getJson(url.toString(), token);
     }
 
     public JSONObject writeValue(String baseUrl, String token, String ref, String value) throws Exception {
@@ -802,10 +820,10 @@ public class DelegateApiClient {
     private volatile HttpURLConnection visualStreamConn = null;
     private Thread visualStreamThread = null;
 
-    public static String sha256Hex(String raw) {
+    public static String sha256Hex(byte[] bytes) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] digest = md.digest((raw == null ? "" : raw).getBytes(StandardCharsets.UTF_8));
+            byte[] digest = md.digest(bytes == null ? new byte[0] : bytes);
             StringBuilder sb = new StringBuilder(digest.length * 2);
             for (byte b : digest) {
                 sb.append(String.format(Locale.US, "%02x", b & 0xff));
@@ -814,6 +832,10 @@ public class DelegateApiClient {
         } catch (Exception e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
         }
+    }
+
+    public static String sha256Hex(String raw) {
+        return sha256Hex((raw == null ? "" : raw).getBytes(StandardCharsets.UTF_8));
     }
 
     public JSONObject loginVisual(String baseUrl, String setName, String username, String passwordHash) throws Exception {
@@ -826,8 +848,13 @@ public class DelegateApiClient {
     }
 
     public JSONObject getVisualConfig(String baseUrl, String token) throws Exception {
-        String url = normalizeBaseUrl(baseUrl) + "/api/delegate/visual/config";
-        return getJson(url, token);
+        return getVisualConfig(baseUrl, token, null, false);
+    }
+
+    public JSONObject getVisualConfig(String baseUrl, String token, String knownHash, boolean ignoreCache) throws Exception {
+        StringBuilder url = new StringBuilder(normalizeBaseUrl(baseUrl)).append("/api/delegate/visual/config");
+        appendCacheParams(url, knownHash, ignoreCache);
+        return getJson(url.toString(), token);
     }
 
     public JSONObject requestVisualRead(String baseUrl, String token) throws Exception {
@@ -856,12 +883,20 @@ public class DelegateApiClient {
     }
 
     public JSONObject getUserDashboardConfig(String baseUrl, String slug, String token) throws Exception {
+        return getUserDashboardConfig(baseUrl, slug, token, null, false);
+    }
+
+    public JSONObject getUserDashboardConfig(String baseUrl, String slug, String token, String knownHash, boolean ignoreCache) throws Exception {
         String cleanSlug = normalizeDashboardSlug(slug);
         if (cleanSlug.isEmpty()) {
             throw new IllegalArgumentException("Dashboard slug is required");
         }
-        String url = normalizeBaseUrl(baseUrl) + "/api/u/" + URLEncoder.encode(cleanSlug, StandardCharsets.UTF_8.name()) + "/config";
-        return getJson(url, token);
+        StringBuilder url = new StringBuilder(normalizeBaseUrl(baseUrl))
+                .append("/api/u/")
+                .append(URLEncoder.encode(cleanSlug, StandardCharsets.UTF_8.name()))
+                .append("/config");
+        appendCacheParams(url, knownHash, ignoreCache);
+        return getJson(url.toString(), token);
     }
 
     public JSONObject loginUserDashboard(String baseUrl, String slug, String username, String password) throws Exception {
@@ -926,6 +961,16 @@ public class DelegateApiClient {
     }
 
     public byte[] fetchVisualImageBytes(String baseUrl, String token, String imageUrlOrFilename) throws Exception {
+        ImageFetchResult res = fetchVisualImageResult(baseUrl, token, imageUrlOrFilename, null, false);
+        return res.bytes != null ? res.bytes : new byte[0];
+    }
+
+    public ImageFetchResult fetchVisualImageResult(
+            String baseUrl,
+            String token,
+            String imageUrlOrFilename,
+            String knownEtagHash,
+            boolean ignoreCache) throws Exception {
         if (imageUrlOrFilename == null || imageUrlOrFilename.trim().isEmpty()) {
             throw new Exception("Empty image path");
         }
@@ -952,6 +997,10 @@ public class DelegateApiClient {
             targetUrl = normalizeBaseUrl(baseUrl) + "/" + raw;
         }
 
+        if (ignoreCache) {
+            targetUrl += (targetUrl.contains("?") ? "&" : "?") + "ignoreCache=true";
+        }
+
         HttpURLConnection conn = openConnection(targetUrl);
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(10000);
@@ -959,8 +1008,15 @@ public class DelegateApiClient {
         if (attachToken && token != null && !token.isEmpty()) {
             conn.setRequestProperty("Authorization", "Bearer " + token);
         }
+        if (!ignoreCache && knownEtagHash != null && !knownEtagHash.trim().isEmpty()) {
+            conn.setRequestProperty("If-None-Match", "\"" + knownEtagHash.trim() + "\"");
+        }
         try {
             int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                String serverHash = extractHashFromHeaders(conn, knownEtagHash);
+                return new ImageFetchResult(true, null, serverHash);
+            }
             if (code < 200 || code >= 300) {
                 throw new ApiHttpException(code, "Image load failed (HTTP " + code + ")");
             }
@@ -971,11 +1027,47 @@ public class DelegateApiClient {
                 while ((n = is.read(buf)) != -1) {
                     baos.write(buf, 0, n);
                 }
-                return baos.toByteArray();
+                byte[] data = baos.toByteArray();
+                String serverHash = extractHashFromHeaders(conn, "");
+                return new ImageFetchResult(false, data, serverHash);
             }
         } finally {
             conn.disconnect();
         }
+    }
+
+    private static void appendCacheParams(StringBuilder url, String knownHash, boolean ignoreCache) throws Exception {
+        boolean hasQuery = url.indexOf("?") >= 0;
+        if (ignoreCache) {
+            url.append(hasQuery ? '&' : '?').append("ignoreCache=true");
+            return;
+        }
+        if (knownHash != null && !knownHash.trim().isEmpty()) {
+            url.append(hasQuery ? '&' : '?')
+                    .append("knownHash=")
+                    .append(URLEncoder.encode(knownHash.trim(), StandardCharsets.UTF_8.name()));
+        }
+    }
+
+    private static String extractHashFromHeaders(HttpURLConnection conn, String fallback) {
+        String h = conn.getHeaderField("X-Content-Hash");
+        if (h != null && !h.trim().isEmpty()) {
+            return h.trim().toLowerCase(Locale.ROOT);
+        }
+        String etag = conn.getHeaderField("ETag");
+        if (etag != null && !etag.trim().isEmpty()) {
+            String clean = etag.trim();
+            if (clean.startsWith("W/") || clean.startsWith("w/")) {
+                clean = clean.substring(2).trim();
+            }
+            if (clean.length() >= 2 && clean.startsWith("\"") && clean.endsWith("\"")) {
+                clean = clean.substring(1, clean.length() - 1);
+            }
+            if (!clean.isEmpty()) {
+                return clean.toLowerCase(Locale.ROOT);
+            }
+        }
+        return fallback == null ? "" : fallback.trim().toLowerCase(Locale.ROOT);
     }
 
     public synchronized void startVisualStream(String baseUrl, String token, VisualStreamListener listener) {

@@ -405,7 +405,7 @@ public class DelegateNumpadActivity extends AppCompatActivity {
             target.username = resp.optString("username", "numpad");
             target.token = token;
             target.iconKey = profile.iconKey;
-            target.applyDelegateJson(delObj.toString());
+            target.applyDelegateJson(delObj.toString(), resp.optString("hash", ""));
 
             Intent intent = new Intent(this, DelegateDashboardActivity.class);
             intent.putExtra(DelegateDashboardActivity.EXTRA_INLINE_PROFILE_JSON, target.toJson().toString());
@@ -430,6 +430,7 @@ public class DelegateNumpadActivity extends AppCompatActivity {
             target.visualSetName = vizObj.optString("name", "2D Visual");
             target.delegateName = target.visualSetName;
             target.visualJson = vizObj.toString();
+            target.visualHash = resp.optString("hash", "");
 
             Intent intent = new Intent(this, DelegateVisualActivity.class);
             intent.putExtra(DelegateVisualActivity.EXTRA_INLINE_PROFILE_JSON, target.toJson().toString());
@@ -462,6 +463,10 @@ public class DelegateNumpadActivity extends AppCompatActivity {
             target.username = resp.optString("username", "numpad");
             target.token = token;
             target.iconKey = profile.iconKey;
+            if (dashObj != null) {
+                target.dashboardConfigJson = dashObj.toString();
+                target.dashboardConfigHash = dashObj.optString("hash", "");
+            }
 
             Intent intent = new Intent(this, DelegateUserDashboardActivity.class);
             intent.putExtra(DelegateUserDashboardActivity.EXTRA_INLINE_PROFILE_JSON, target.toJson().toString());

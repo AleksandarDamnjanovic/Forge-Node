@@ -370,14 +370,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Fallback used only when index.html is opened directly via file:// in browsers
   // (like Chromium) that block local file:// fetch/XHR/iframe inspection via CORS.
-  const FALLBACK_NEWS_MD = `- Since November 22: Forge Node is ready for testing.
-- Since November 29: Telemetry nodes have been introduced into the system as a major architectural improvement.
-- Since November 30:
-  - The Telemetry node has been replaced by the Delegate node, which can both read and write allowed system values.
-  - The counter program is now supported.
-  - The signal element is now supported.
-  - The Bridge node gained an additional feature called BRIDGE SUPERIOR for situations where the internet is accessible to a subnetwork.
-  - The Shunt node can now support multiple bridges.`;
+  const FALLBACK_NEWS_MD = `- December 26: Added User Dashboard Studio and /u/<slug> runtime with drag-and-drop layouts, themes, SHA-256 multi-user credentials, Numpad PIN overrides, dashboard-isolated AI Assistant, and compact Single Element widgets (switches, sensors, signals, transmitters, and range sliders or dropdown lists).
+- December 26: Added Telemetry and Analytics (SHARED/monitor.sql) with configurable event/IP/element tracking, interactive ggplot-style multi-plot Vega-Lite charts, real-time Analytic Tables, and local Spark-only CPU, RAM, Disk, and Internal (Docker) vs External network breakdown monitoring with always-visible table persistence and service deactivation controls.
+- December 26: Updated DelegateAndroid (FN Delegate) to mirror User Dashboards, Single Elements, Numpad gates, multi-plot analytics, and Spark network tables alongside SHA-256 / ETag static payload caching.`;
 
   function loadNewsViaIframe(url) {
     return new Promise((resolve) => {

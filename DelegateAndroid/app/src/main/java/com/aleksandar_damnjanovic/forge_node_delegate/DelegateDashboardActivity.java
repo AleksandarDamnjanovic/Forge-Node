@@ -314,11 +314,23 @@ public class DelegateDashboardActivity extends AppCompatActivity {
     private void refreshConfigAndStartStream() {
         new Thread(() -> {
             try {
-                JSONObject resp = apiClient.getConfig(profile.serverUrl, profile.token);
-                JSONObject delegate = resp.getJSONObject("delegate");
-                profile.applyDelegateJson(delegate.toString());
-                session.updateProfile(profile);
-                runOnUiThread(() -> renderDelegate(delegate));
+                String knownHash = (profile.delegateJson != null && !profile.delegateJson.isEmpty())
+                        ? profile.delegateHash : "";
+                JSONObject resp = apiClient.getConfig(profile.serverUrl, profile.token, knownHash, false);
+                String hash = resp.optString("hash", "").trim();
+                if (resp.optBoolean("unchanged", false) && profile.delegateJson != null && !profile.delegateJson.isEmpty()) {
+                    if (!hash.isEmpty() && !hash.equals(profile.delegateHash)) {
+                        profile.delegateHash = hash;
+                        session.updateProfile(profile);
+                    }
+                } else {
+                    JSONObject delegate = resp.getJSONObject("delegate");
+                    profile.applyDelegateJson(delegate.toString(), hash);
+                    session.updateProfile(profile);
+                    runOnUiThread(() -> {
+                        if (!activityDestroyed) renderDelegate(delegate);
+                    });
+                }
             } catch (Exception e) {
                 if (isUnauthorizedError(e)) {
                     handleSessionExpired(null, null);
@@ -332,11 +344,18 @@ public class DelegateDashboardActivity extends AppCompatActivity {
     private void refreshConfigAndRead() {
         new Thread(() -> {
             try {
-                JSONObject resp = apiClient.getConfig(profile.serverUrl, profile.token);
-                JSONObject delegate = resp.getJSONObject("delegate");
-                profile.applyDelegateJson(delegate.toString());
-                session.updateProfile(profile);
-                runOnUiThread(() -> renderDelegate(delegate));
+                String knownHash = (profile.delegateJson != null && !profile.delegateJson.isEmpty())
+                        ? profile.delegateHash : "";
+                JSONObject resp = apiClient.getConfig(profile.serverUrl, profile.token, knownHash, false);
+                String hash = resp.optString("hash", "").trim();
+                if (!resp.optBoolean("unchanged", false) || profile.delegateJson == null || profile.delegateJson.isEmpty()) {
+                    JSONObject delegate = resp.getJSONObject("delegate");
+                    profile.applyDelegateJson(delegate.toString(), hash);
+                    session.updateProfile(profile);
+                    runOnUiThread(() -> {
+                        if (!activityDestroyed) renderDelegate(delegate);
+                    });
+                }
                 apiClient.requestRead(profile.serverUrl, profile.token);
             } catch (Exception e) {
                 if (isUnauthorizedError(e)) {
@@ -3754,7 +3773,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                 String newToken = resp.getString("token");
                 JSONObject delegateObj = resp.getJSONObject("delegate");
                 profile.token = newToken;
-                profile.applyDelegateJson(delegateObj.toString());
+                profile.applyDelegateJson(delegateObj.toString(), resp.optString("hash", ""));
                 session.updateProfile(profile);
 
                 if (pendingRef != null) {
@@ -3964,7 +3983,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                         profile.username = user;
                         profile.password = pass;
                         profile.token = newToken;
-                        profile.applyDelegateJson(delegateObj.toString());
+                        profile.applyDelegateJson(delegateObj.toString(), resp.optString("hash", ""));
                         session.updateProfile(profile);
 
                         if (oldToken != null && !oldToken.isEmpty() && !oldToken.equals(newToken) && oldUrl != null && !oldUrl.isEmpty()) {

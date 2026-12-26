@@ -221,7 +221,7 @@ public class DelegateUserDashboardActivity extends AppCompatActivity {
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
-        ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        ws.setCacheMode(WebSettings.LOAD_DEFAULT);
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(true);
         ws.setSupportZoom(true);
@@ -229,7 +229,6 @@ public class DelegateUserDashboardActivity extends AppCompatActivity {
         ws.setDisplayZoomControls(false);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         ws.setMediaPlaybackRequiresUserGesture(false);
-        webView.clearCache(true);
 
         webView.addJavascriptInterface(new FnDelegateBridge(), "FnDelegateAndroid");
 
@@ -384,7 +383,8 @@ public class DelegateUserDashboardActivity extends AppCompatActivity {
         String styleParam = (profile.dashboardPreferredStyle != null && !profile.dashboardPreferredStyle.trim().isEmpty())
                 ? ("&style=" + android.net.Uri.encode(profile.dashboardPreferredStyle.trim()))
                 : "";
-        final String targetUrl = baseUrl + "/u/" + slug + "?android=1" + styleParam;
+        String reloadParam = forceReload ? "&reload=1" : "";
+        final String targetUrl = baseUrl + "/u/" + slug + "?android=1" + styleParam + reloadParam;
 
         if (progressBar != null) {
             progressBar.setVisibility(View.VISIBLE);
@@ -396,25 +396,43 @@ public class DelegateUserDashboardActivity extends AppCompatActivity {
             String gateNumpadId = profile.numpadId != null ? profile.numpadId : "";
             String gateNumpadName = profile.numpadName != null ? profile.numpadName : "";
             try {
-                JSONObject cfg = apiClient.getUserDashboardConfig(baseUrl, slug, profile.token);
-                boolean reqAuth = cfg.optBoolean("requiresAuth", false);
-                boolean authed = cfg.optBoolean("authenticated", !reqAuth);
-                String authMode = cfg.optString("authMode", reqAuth ? "credentials" : "none");
-                String title = cfg.optString("title", "").trim();
+                String knownHash = (!forceReload && profile.dashboardConfigJson != null && !profile.dashboardConfigJson.isEmpty())
+                        ? profile.dashboardConfigHash : "";
+                JSONObject respCfg = apiClient.getUserDashboardConfig(baseUrl, slug, profile.token, knownHash, forceReload);
+                JSONObject effectiveCfg = respCfg;
+                boolean reqAuth = respCfg.optBoolean("requiresAuth", false);
+                boolean authed = respCfg.optBoolean("authenticated", !reqAuth);
+                String authMode = respCfg.optString("authMode", reqAuth ? "credentials" : "none");
+                String cfgHash = respCfg.optString("hash", "").trim();
+
+                if (respCfg.optBoolean("unchanged", false)
+                        && profile.dashboardConfigJson != null && !profile.dashboardConfigJson.isEmpty()) {
+                    effectiveCfg = new JSONObject(profile.dashboardConfigJson);
+                    reqAuth = respCfg.optBoolean("requiresAuth", effectiveCfg.optBoolean("requiresAuth", false));
+                    authed = respCfg.optBoolean("authenticated", !reqAuth);
+                    authMode = respCfg.optString("authMode", effectiveCfg.optString("authMode", reqAuth ? "credentials" : "none"));
+                } else {
+                    profile.dashboardConfigJson = respCfg.toString();
+                    if (!cfgHash.isEmpty()) {
+                        profile.dashboardConfigHash = cfgHash;
+                    }
+                }
+
+                String title = effectiveCfg.optString("title", "").trim();
                 profile.dashboardRequiresAuth = reqAuth;
                 profile.dashboardAuthMode = authMode;
-                if (!cfg.optString("numpadId", "").trim().isEmpty()) {
-                    gateNumpadId = cfg.optString("numpadId", "").trim();
+                if (!effectiveCfg.optString("numpadId", "").trim().isEmpty()) {
+                    gateNumpadId = effectiveCfg.optString("numpadId", "").trim();
                     profile.numpadId = gateNumpadId;
                 }
-                if (!cfg.optString("numpadName", "").trim().isEmpty()) {
-                    gateNumpadName = cfg.optString("numpadName", "").trim();
+                if (!effectiveCfg.optString("numpadName", "").trim().isEmpty()) {
+                    gateNumpadName = effectiveCfg.optString("numpadName", "").trim();
                     profile.numpadName = gateNumpadName;
                 }
                 if (!title.isEmpty()) {
                     profile.dashboardTitle = title;
                 }
-                JSONObject themeObj = cfg.optJSONObject("theme");
+                JSONObject themeObj = effectiveCfg.optJSONObject("theme");
                 if (themeObj != null) {
                     serverThemeMode = DelegateTheme.resolveStyleKey(themeObj.optString("mode", DelegateTheme.STYLE_LIGHT));
                 }
@@ -433,6 +451,11 @@ public class DelegateUserDashboardActivity extends AppCompatActivity {
                     }
                     JSONObject dashObj = loginRes.optJSONObject("dashboard");
                     if (dashObj != null) {
+                        profile.dashboardConfigJson = dashObj.toString();
+                        String dh = dashObj.optString("hash", "").trim();
+                        if (!dh.isEmpty()) {
+                            profile.dashboardConfigHash = dh;
+                        }
                         String t2 = dashObj.optString("title", "").trim();
                         if (!t2.isEmpty()) {
                             profile.dashboardTitle = t2;
@@ -473,6 +496,9 @@ public class DelegateUserDashboardActivity extends AppCompatActivity {
                             ? (" · " + profile.username.trim())
                             : " · public");
                     txtSubtitle.setText("/u/" + slug + userNote + (host.isEmpty() ? "" : (" · " + host)));
+                }
+                if (forceReload) {
+                    webView.clearCache(true);
                 }
                 if (forceReload && targetUrl.equals(webView.getUrl())) {
                     webView.reload();
@@ -570,7 +596,7 @@ public class DelegateUserDashboardActivity extends AppCompatActivity {
                         target.username = resp.optString("username", profile.username);
                         target.token = token;
                         target.iconKey = profile.iconKey;
-                        target.applyDelegateJson(delObj.toString());
+                        target.applyDelegateJson(delObj.toString(), resp.optString("hash", ""));
                         runOnUiThread(() -> {
                             if (activityDestroyed) return;
                             Intent intent = new Intent(DelegateUserDashboardActivity.this, DelegateDashboardActivity.class);
@@ -590,6 +616,7 @@ public class DelegateUserDashboardActivity extends AppCompatActivity {
                         target.visualSetName = vizObj.optString("name", "2D Visual");
                         target.delegateName = target.visualSetName;
                         target.visualJson = vizObj.toString();
+                        target.visualHash = resp.optString("hash", "");
                         runOnUiThread(() -> {
                             if (activityDestroyed) return;
                             Intent intent = new Intent(DelegateUserDashboardActivity.this, DelegateVisualActivity.class);

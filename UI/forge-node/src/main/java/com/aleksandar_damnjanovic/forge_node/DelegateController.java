@@ -65,6 +65,9 @@ public class DelegateController {
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private MonitorService monitorService;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private NetworkTrafficTracker networkTrafficTracker;
+
 	public DelegateController(
 			@org.springframework.beans.factory.annotation.Autowired(required = false)
 			@org.springframework.context.annotation.Lazy
@@ -244,6 +247,7 @@ public class DelegateController {
 		ScheduledFuture<?> pollFuture;
 		volatile List<String> lastRequestedRefs = List.of();
 		volatile int activeEpoh = 3;
+		volatile boolean brokerExternal = false;
 
 		DelegateMqttBridge(int delegateIndex, String topic) {
 			this.delegateIndex = delegateIndex;
@@ -280,6 +284,7 @@ public class DelegateController {
 			try {
 				Path worker = resolveWorkerScript();
 				MqttConnectionParams mqtt = resolveMqttParams();
+				this.brokerExternal = !NetworkTrafficTracker.isInternalHost(mqtt.host);
 				List<String> cmd = new ArrayList<>();
 				cmd.add("python3");
 				cmd.add("-u");
@@ -409,6 +414,9 @@ public class DelegateController {
 					stdinWriter.write(payload);
 					stdinWriter.newLine();
 					stdinWriter.flush();
+					if (brokerExternal && networkTrafficTracker != null) {
+						networkTrafficTracker.recordTx(NetworkTrafficTracker.PART_MQTT_EXTERNAL, payload.getBytes(StandardCharsets.UTF_8).length + 16L, false);
+					}
 					return true;
 				} catch (Exception e) {
 					return false;
@@ -439,6 +447,9 @@ public class DelegateController {
 					String payload = String.valueOf(msg.getOrDefault("payload", "")).trim();
 					if (payload.isEmpty()) {
 						return;
+					}
+					if (brokerExternal && networkTrafficTracker != null) {
+						networkTrafficTracker.recordRx(NetworkTrafficTracker.PART_MQTT_EXTERNAL, payload.getBytes(StandardCharsets.UTF_8).length + 16L, false);
 					}
 					if (payload.contains("RD_")) {
 						Map<String, String> values = parseRdResponses(payload, lastRequestedRefs);
@@ -586,11 +597,14 @@ public class DelegateController {
 		}
 
 		String sUrl = streamerController != null ? streamerController.getConnectedStreamerUrl() : "";
+		Map<String, Object> delegateMap = matched.toPublicMap(sUrl);
+		String hash = ContentHashUtils.canonicalJsonSha256(delegateMap);
 		return ResponseEntity.ok(Map.of(
 				"ok", true,
 				"token", token,
 				"username", matchedAccount.username(),
-				"delegate", matched.toPublicMap(sUrl)
+				"hash", hash,
+				"delegate", delegateMap
 		));
 	}
 
@@ -613,7 +627,10 @@ public class DelegateController {
 	}
 
 	@GetMapping(value = "/config", produces = MediaType.APPLICATION_JSON_VALUE)
-	public ResponseEntity<Map<String, Object>> getConfig(HttpServletRequest request) {
+	public ResponseEntity<Map<String, Object>> getConfig(
+			HttpServletRequest request,
+			@RequestParam(value = "knownHash", required = false) String knownHash,
+			@RequestParam(value = "ignoreCache", defaultValue = "false") boolean ignoreCache) {
 		DelegateSession session = requireSession(request, null);
 		if (session == null) {
 			return ResponseEntity.status(401).body(Map.of("ok", false, "error", "Unauthorized"));
@@ -627,9 +644,20 @@ public class DelegateController {
 			return ResponseEntity.status(401).body(Map.of("ok", false, "error", "User access revoked"));
 		}
 		String sUrl = streamerController != null ? streamerController.getConnectedStreamerUrl() : "";
+		Map<String, Object> delegateMap = def.toPublicMap(sUrl);
+		String hash = ContentHashUtils.canonicalJsonSha256(delegateMap);
+		if (!ignoreCache && ContentHashUtils.hashMatches(hash, knownHash)) {
+			return ResponseEntity.ok(Map.of(
+					"ok", true,
+					"unchanged", true,
+					"hash", hash
+			));
+		}
 		return ResponseEntity.ok(Map.of(
 				"ok", true,
-				"delegate", def.toPublicMap(sUrl)
+				"unchanged", false,
+				"hash", hash,
+				"delegate", delegateMap
 		));
 	}
 
@@ -830,10 +858,12 @@ public class DelegateController {
 		String actor = (actorSubject == null || actorSubject.isBlank()) ? "numpad" : actorSubject;
 		sessions.put(token, new DelegateSession(token, d.index, d.topic, actor, true));
 		String sUrl = streamerController != null ? streamerController.getConnectedStreamerUrl() : "";
+		Map<String, Object> delegateMap = d.toPublicMap(sUrl);
 		Map<String, Object> res = new LinkedHashMap<>();
 		res.put("token", token);
 		res.put("username", actor);
-		res.put("delegate", d.toPublicMap(sUrl));
+		res.put("hash", ContentHashUtils.canonicalJsonSha256(delegateMap));
+		res.put("delegate", delegateMap);
 		return res;
 	}
 

@@ -125,6 +125,6 @@ public class WebConfig implements WebMvcConfigurer {
 		}
 		registry.addResourceHandler("/**")
 				.addResourceLocations(staticRootUri, "classpath:/static/")
-				.setCacheControl(CacheControl.noStore());
+				.setCacheControl(CacheControl.noCache());
 	}
 }

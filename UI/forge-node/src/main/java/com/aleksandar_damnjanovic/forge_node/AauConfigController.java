@@ -50,6 +50,9 @@ public class AauConfigController {
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private MonitorService monitorService;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private NetworkTrafficTracker networkTrafficTracker;
+
 	public AauConfigController() {
 	}
 
@@ -180,6 +183,9 @@ public class AauConfigController {
 	public void applyDefaultAauConfigOnStartup() {
 		applyDefaultAauPresetIfPresent();
 		this.remoteAau = resolveInitialRemoteAauFromConfig();
+		if (networkTrafficTracker != null) {
+			networkTrafficTracker.setRemoteAauMode(this.remoteAau);
+		}
 	}
 
 	private void applyDefaultAauPresetIfPresent() {
@@ -275,6 +281,9 @@ public class AauConfigController {
 		if (body != null && body.containsKey("remoteAau")) {
 			this.remoteAau = Boolean.parseBoolean(String.valueOf(body.get("remoteAau")));
 			persistRemoteAauToConfig(this.remoteAau);
+			if (networkTrafficTracker != null) {
+				networkTrafficTracker.setRemoteAauMode(this.remoteAau);
+			}
 		}
 		if (!this.remoteAau && !isAauConfigReadyInContainer(resolveConfigPath())) {
 			applyDefaultAauPresetIfPresent();
@@ -384,6 +393,9 @@ public class AauConfigController {
 				));
 			}
 			startupLog.toFile().deleteOnExit();
+			if (networkTrafficTracker != null) {
+				networkTrafficTracker.setServiceRuntimeActive(NetworkTrafficTracker.SERVICE_AAU, true);
+			}
 			if (monitorService != null) {
 				monitorService.recordAdminAction("AAU Started", "Local AAU started");
 			}
@@ -418,6 +430,9 @@ public class AauConfigController {
 
 	private synchronized ResponseEntity<Map<String, Object>> stopLocalAauInternal() {
 		this.lastAauError = "";
+		if (networkTrafficTracker != null) {
+			networkTrafficTracker.setServiceRuntimeActive(NetworkTrafficTracker.SERVICE_AAU, false);
+		}
 		if (localAauProcess != null && localAauProcess.isAlive()) {
 			localAauProcess.destroy();
 			try {
@@ -1153,6 +1168,9 @@ public class AauConfigController {
 	synchronized void setRemoteAauInMemory(boolean remoteAau) {
 		this.remoteAau = remoteAau;
 		persistRemoteAauToConfig(remoteAau);
+		if (networkTrafficTracker != null) {
+			networkTrafficTracker.setRemoteAauMode(remoteAau);
+		}
 	}
 
 	String getDefaultAauConfigName() {

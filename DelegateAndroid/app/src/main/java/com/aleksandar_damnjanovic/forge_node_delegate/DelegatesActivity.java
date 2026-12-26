@@ -777,7 +777,7 @@ public class DelegatesActivity extends AppCompatActivity {
                             target.password = pass;
                             target.token = newToken;
                             target.iconKey = selectedIcon[0];
-                            target.applyDelegateJson(delegateObj.toString());
+                            target.applyDelegateJson(delegateObj.toString(), resp.optString("hash", ""));
 
                             if (isEdit) {
                                 session.updateProfile(target);
@@ -1212,6 +1212,7 @@ public class DelegatesActivity extends AppCompatActivity {
                             target.token = newToken;
                             target.iconKey = selectedIcon[0];
                             target.visualJson = visualObj.toString();
+                            target.visualHash = resp.optString("hash", "");
 
                             if (isEdit) {
                                 session.updateProfile(target);

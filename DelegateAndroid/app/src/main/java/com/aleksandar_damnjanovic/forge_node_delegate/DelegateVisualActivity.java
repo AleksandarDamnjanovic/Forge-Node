@@ -84,9 +84,12 @@ public class DelegateVisualActivity extends AppCompatActivity {
     private final ConcurrentHashMap<String, String> liveValues = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, JSONObject> topicActivity = new ConcurrentHashMap<>();
     private final Map<String, Bitmap> bitmapCache = new ConcurrentHashMap<>();
+    private final Map<String, String> bitmapHashCache = new ConcurrentHashMap<>();
     private final Map<String, Boolean> fetchingImages = new ConcurrentHashMap<>();
     private final List<Runnable> activeDialogRefreshes = new ArrayList<>();
 
+    private String cacheScopeKey = "default";
+    private volatile boolean bypassDiskCacheOnce = false;
     private int activePageIndex = 0;
     private Bitmap activeBitmap = null;
     private volatile boolean mqttConnected = false;
@@ -112,6 +115,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
             finish();
             return;
         }
+        cacheScopeKey = VisualDiskCache.resolveScopeKey(profile);
         visualTitle = profile.getDisplayTitle();
 
         buildUi();
@@ -565,7 +569,10 @@ public class DelegateVisualActivity extends AppCompatActivity {
                 })
                 .setNeutralButton("Reload Images", (d, w) -> {
                     bitmapCache.clear();
-                    refreshConfigAndPoll();
+                    bitmapHashCache.clear();
+                    bypassDiskCacheOnce = true;
+                    VisualDiskCache.deleteScope(this, cacheScopeKey);
+                    refreshConfigAndPoll(true);
                 })
                 .setNegativeButton("Close", null)
                 .create();
@@ -574,14 +581,20 @@ public class DelegateVisualActivity extends AppCompatActivity {
     }
 
     private void startConnectionAndLoad() {
-        refreshConfigAndPoll();
+        refreshConfigAndPoll(false);
         startStream();
     }
 
     private void refreshConfigAndPoll() {
+        refreshConfigAndPoll(false);
+    }
+
+    private void refreshConfigAndPoll(boolean ignoreCache) {
         new Thread(() -> {
             try {
-                JSONObject resp = apiClient.getVisualConfig(profile.serverUrl, profile.token);
+                String knownHash = (!ignoreCache && profile.visualJson != null && !profile.visualJson.isEmpty())
+                        ? profile.visualHash : "";
+                JSONObject resp = apiClient.getVisualConfig(profile.serverUrl, profile.token, knownHash, ignoreCache);
                 handleConfigPayload(resp);
                 apiClient.requestVisualRead(profile.serverUrl, profile.token);
             } catch (DelegateApiClient.ApiHttpException httpEx) {
@@ -601,6 +614,8 @@ public class DelegateVisualActivity extends AppCompatActivity {
         JSONObject visual = resp.optJSONObject("visual");
         JSONObject values = resp.optJSONObject("values");
         JSONObject topics = resp.optJSONObject("topics");
+        String hash = resp.optString("hash", "").trim();
+        boolean unchanged = resp.optBoolean("unchanged", false);
         boolean conn = resp.optBoolean("mqttConnected", mqttConnected);
 
         if (values != null) {
@@ -613,17 +628,24 @@ public class DelegateVisualActivity extends AppCompatActivity {
 
         if (visual != null) {
             profile.visualJson = visual.toString();
+            if (!hash.isEmpty()) {
+                profile.visualHash = hash;
+            }
             String resolvedName = visual.optString("name", "").trim();
             if (!resolvedName.isEmpty()) {
                 profile.visualSetName = resolvedName;
                 profile.delegateName = resolvedName;
             }
             session.updateProfile(profile);
+        } else if (unchanged && !hash.isEmpty() && !hash.equals(profile.visualHash)) {
+            profile.visualHash = hash;
+            session.updateProfile(profile);
         }
 
+        final boolean shouldApplyVisual = (visual != null);
         runOnUiThread(() -> {
             if (activityDestroyed) return;
-            if (visual != null) {
+            if (shouldApplyVisual) {
                 parseAndApplyVisualJson(visual.toString(), false);
             } else {
                 renderPinsOverlay();
@@ -798,6 +820,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
             if (resetPageIndex || activePageIndex >= pagesList.size() || activePageIndex < 0) {
                 activePageIndex = 0;
             }
+            pruneCachedImagesForCurrentPages();
             if (resetPageIndex && pagesList.size() > 1) {
                 showSetIndicatorBriefly("Swipe ⇄");
             }
@@ -842,6 +865,7 @@ public class DelegateVisualActivity extends AppCompatActivity {
         }
         JSONObject page = pagesList.get(activePageIndex);
         String imageUrl = page.optString("imageUrl", "").trim();
+        String expectedImageHash = page.optString("imageHash", "").trim().toLowerCase(Locale.ROOT);
         if (imageUrl.isEmpty()) {
             activeBitmap = null;
             imageBox.setVisibility(View.GONE);
@@ -852,7 +876,10 @@ public class DelegateVisualActivity extends AppCompatActivity {
         }
 
         Bitmap cached = bitmapCache.get(imageUrl);
-        if (cached != null) {
+        String cachedBmpHash = bitmapHashCache.get(imageUrl);
+        boolean memoryHitValid = cached != null && !bypassDiskCacheOnce
+                && (expectedImageHash.isEmpty() || expectedImageHash.equalsIgnoreCase(cachedBmpHash));
+        if (memoryHitValid) {
             activeBitmap = cached;
             bgImageView.setImageBitmap(cached);
             placeholderOverlay.setVisibility(View.GONE);
@@ -860,6 +887,9 @@ public class DelegateVisualActivity extends AppCompatActivity {
             layoutImageBoxToStage();
             renderPinsOverlay();
             return;
+        } else if (cached != null && !expectedImageHash.isEmpty() && !expectedImageHash.equalsIgnoreCase(cachedBmpHash)) {
+            bitmapCache.remove(imageUrl);
+            bitmapHashCache.remove(imageUrl);
         }
 
         imageBox.setVisibility(View.GONE);
@@ -871,14 +901,57 @@ public class DelegateVisualActivity extends AppCompatActivity {
             return;
         }
 
+        final boolean forceNetwork = bypassDiskCacheOnce;
         new Thread(() -> {
             try {
-                byte[] bytes = apiClient.fetchVisualImageBytes(profile.serverUrl, profile.token, imageUrl);
+                byte[] bytes = null;
+                String resolvedHash = expectedImageHash;
+                if (!forceNetwork) {
+                    bytes = VisualDiskCache.readValidImageBytes(
+                            DelegateVisualActivity.this, cacheScopeKey, imageUrl, expectedImageHash);
+                    if (bytes != null && resolvedHash.isEmpty()) {
+                        resolvedHash = VisualDiskCache.getStoredImageHash(
+                                DelegateVisualActivity.this, cacheScopeKey, imageUrl);
+                    }
+                }
+                if (bytes == null) {
+                    String knownEtag = forceNetwork ? "" : VisualDiskCache.getStoredImageHash(
+                            DelegateVisualActivity.this, cacheScopeKey, imageUrl);
+                    DelegateApiClient.ImageFetchResult res = apiClient.fetchVisualImageResult(
+                            profile.serverUrl, profile.token, imageUrl, knownEtag, forceNetwork);
+                    if (res.notModified) {
+                        bytes = VisualDiskCache.readValidImageBytes(
+                                DelegateVisualActivity.this, cacheScopeKey, imageUrl, "");
+                        if (bytes == null) {
+                            res = apiClient.fetchVisualImageResult(
+                                    profile.serverUrl, profile.token, imageUrl, "", true);
+                            bytes = res.bytes;
+                        }
+                    } else {
+                        bytes = res.bytes;
+                    }
+                    if (!res.contentHash.isEmpty()) {
+                        resolvedHash = res.contentHash;
+                    } else if (bytes != null && resolvedHash.isEmpty()) {
+                        resolvedHash = DelegateApiClient.sha256Hex(bytes);
+                    }
+                    if (bytes != null && bytes.length > 0) {
+                        VisualDiskCache.storeImageBytes(
+                                DelegateVisualActivity.this, cacheScopeKey, imageUrl, resolvedHash, bytes);
+                    }
+                }
+                if (bytes == null || bytes.length == 0) {
+                    throw new Exception("Empty image payload");
+                }
                 Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
                 if (bmp == null) {
                     throw new Exception("Unsupported or corrupted image");
                 }
+                bypassDiskCacheOnce = false;
                 bitmapCache.put(imageUrl, bmp);
+                if (resolvedHash != null && !resolvedHash.isEmpty()) {
+                    bitmapHashCache.put(imageUrl, resolvedHash);
+                }
                 runOnUiThread(() -> {
                     if (activityDestroyed) return;
                     JSONObject curPage = (activePageIndex < pagesList.size()) ? pagesList.get(activePageIndex) : null;
@@ -903,6 +976,33 @@ public class DelegateVisualActivity extends AppCompatActivity {
                 fetchingImages.remove(imageUrl);
             }
         }).start();
+    }
+
+    private void pruneCachedImagesForCurrentPages() {
+        Map<String, String> activeImages = new LinkedHashMap<>();
+        if (currentVisualObj != null) {
+            String topUrl = currentVisualObj.optString("imageUrl", "").trim();
+            if (!topUrl.isEmpty()) {
+                activeImages.put(topUrl, currentVisualObj.optString("imageHash", "").trim().toLowerCase(Locale.ROOT));
+            }
+        }
+        for (JSONObject page : pagesList) {
+            if (page == null) continue;
+            String url = page.optString("imageUrl", "").trim();
+            if (!url.isEmpty()) {
+                activeImages.put(url, page.optString("imageHash", "").trim().toLowerCase(Locale.ROOT));
+            }
+        }
+        for (String cachedKey : new ArrayList<>(bitmapCache.keySet())) {
+            String expected = activeImages.get(cachedKey);
+            String curHash = bitmapHashCache.get(cachedKey);
+            if (!activeImages.containsKey(cachedKey)
+                    || (expected != null && !expected.isEmpty() && !expected.equalsIgnoreCase(curHash))) {
+                bitmapCache.remove(cachedKey);
+                bitmapHashCache.remove(cachedKey);
+            }
+        }
+        VisualDiskCache.pruneUnusedImages(this, cacheScopeKey, activeImages);
     }
 
     private void showImageLoadError(String msg) {

@@ -80,6 +80,9 @@ public class DelegateVisualController {
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private MonitorService monitorService;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private NetworkTrafficTracker networkTrafficTracker;
+
 	public DelegateVisualController(Visualization2dController visualization2dController) {
 		this.visualization2dController = visualization2dController;
 	}
@@ -136,14 +139,16 @@ public class DelegateVisualController {
 		final List<WorkingElement> elements = new ArrayList<>();
 	}
 
-	private static final class WorkingSensor {
+	static final class WorkingSensor {
 		String senType;
+		String name;
 		int index;
 		String readings;
 	}
 
-	private static final class WorkingElement {
+	static final class WorkingElement {
 		String elType;
+		String name;
 		int index;
 		String value;
 		String force;
@@ -169,6 +174,7 @@ public class DelegateVisualController {
 		BufferedWriter stdinWriter;
 		Thread readerThread;
 		volatile boolean connected = false;
+		volatile boolean brokerExternal = false;
 		volatile Integer lastAdminQueryNodeIndex = null;
 		ScheduledFuture<?> pollTask;
 
@@ -260,6 +266,7 @@ public class DelegateVisualController {
 		private void startProcess() {
 			try {
 				MqttConnectionParams params = resolveMqttParams();
+				this.brokerExternal = !NetworkTrafficTracker.isInternalHost(params.host);
 				Path script = resolveWorkerScript();
 				List<String> topics = subscribedTopics.isEmpty() ? List.of("admin") : subscribedTopics;
 
@@ -352,6 +359,9 @@ public class DelegateVisualController {
 					stdinWriter.write(objectMapper.writeValueAsString(msg));
 					stdinWriter.newLine();
 					stdinWriter.flush();
+					if (brokerExternal && networkTrafficTracker != null && payload != null) {
+						networkTrafficTracker.recordTx(NetworkTrafficTracker.PART_MQTT_EXTERNAL, payload.getBytes(StandardCharsets.UTF_8).length + 16L, false);
+					}
 					return true;
 				} catch (Exception e) {
 					return false;
@@ -429,6 +439,9 @@ public class DelegateVisualController {
 		private void handleIncomingMqtt(String topic, String payload) {
 			if (payload.isEmpty()) {
 				return;
+			}
+			if (brokerExternal && networkTrafficTracker != null) {
+				networkTrafficTracker.recordRx(NetworkTrafficTracker.PART_MQTT_EXTERNAL, payload.getBytes(StandardCharsets.UTF_8).length + 16L, false);
 			}
 			String nowStr = LocalTime.now().format(TIME_FMT);
 			Map<String, Object> act = topicActivity.compute(topic, (k, existing) -> {
@@ -663,10 +676,14 @@ public class DelegateVisualController {
 		VisualMqttBridge bridge = bridgesByWidgetId.computeIfAbsent(widgetId, VisualMqttBridge::new);
 		bridge.updateContext(widget, nodes);
 
+		Map<String, Object> enrichedVisual = buildEnrichedVisual(widget, nodes);
+		String hash = ContentHashUtils.canonicalJsonSha256(enrichedVisual);
+
 		Map<String, Object> resp = new LinkedHashMap<>();
 		resp.put("ok", true);
 		resp.put("token", token);
-		resp.put("visual", buildEnrichedVisual(widget, nodes));
+		resp.put("hash", hash);
+		resp.put("visual", enrichedVisual);
 		resp.put("values", bridge.getValuesSnapshot());
 		resp.put("topics", bridge.getTopicsSnapshot());
 		resp.put("mqttConnected", bridge.isConnected());
@@ -687,10 +704,14 @@ public class DelegateVisualController {
 		VisualMqttBridge bridge = bridgesByWidgetId.computeIfAbsent(widgetId, VisualMqttBridge::new);
 		bridge.updateContext(widget, nodes);
 
+		Map<String, Object> enrichedVisual = buildEnrichedVisual(widget, nodes);
+		String hash = ContentHashUtils.canonicalJsonSha256(enrichedVisual);
+
 		Map<String, Object> resp = new LinkedHashMap<>();
 		resp.put("token", token);
 		resp.put("username", actor);
-		resp.put("visual", buildEnrichedVisual(widget, nodes));
+		resp.put("hash", hash);
+		resp.put("visual", enrichedVisual);
 		resp.put("values", bridge.getValuesSnapshot());
 		resp.put("topics", bridge.getTopicsSnapshot());
 		resp.put("mqttConnected", bridge.isConnected());
@@ -718,7 +739,9 @@ public class DelegateVisualController {
 	@GetMapping(value = "/config", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<Map<String, Object>> config(
 			HttpServletRequest request,
-			@RequestParam(value = "token", required = false) String queryToken) {
+			@RequestParam(value = "token", required = false) String queryToken,
+			@RequestParam(value = "knownHash", required = false) String knownHash,
+			@RequestParam(value = "ignoreCache", defaultValue = "false") boolean ignoreCache) {
 		VisualSession session = requireSession(request, queryToken);
 		if (session == null) {
 			return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("ok", false, "error", "Unauthorized"));
@@ -732,9 +755,17 @@ public class DelegateVisualController {
 		VisualMqttBridge bridge = bridgesByWidgetId.computeIfAbsent(session.widgetId, VisualMqttBridge::new);
 		bridge.updateContext(widget, nodes);
 
+		Map<String, Object> enrichedVisual = buildEnrichedVisual(widget, nodes);
+		String hash = ContentHashUtils.canonicalJsonSha256(enrichedVisual);
+		boolean unchanged = !ignoreCache && ContentHashUtils.hashMatches(hash, knownHash);
+
 		Map<String, Object> resp = new LinkedHashMap<>();
 		resp.put("ok", true);
-		resp.put("visual", buildEnrichedVisual(widget, nodes));
+		resp.put("unchanged", unchanged);
+		resp.put("hash", hash);
+		if (!unchanged) {
+			resp.put("visual", enrichedVisual);
+		}
 		resp.put("values", bridge.getValuesSnapshot());
 		resp.put("topics", bridge.getTopicsSnapshot());
 		resp.put("mqttConnected", bridge.isConnected());
@@ -745,7 +776,8 @@ public class DelegateVisualController {
 	public ResponseEntity<byte[]> serveImage(
 			HttpServletRequest request,
 			@PathVariable("filename") String filename,
-			@RequestParam(value = "token", required = false) String queryToken) {
+			@RequestParam(value = "token", required = false) String queryToken,
+			@RequestParam(value = "ignoreCache", defaultValue = "false") boolean ignoreCache) {
 		VisualSession session = requireSession(request, queryToken);
 		if (session == null) {
 			return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
@@ -763,11 +795,7 @@ public class DelegateVisualController {
 				return ResponseEntity.notFound().build();
 			}
 			MediaType mediaType = visualization2dController.resolveImageMediaType(filename);
-			HttpHeaders headers = new HttpHeaders();
-			headers.setContentType(mediaType);
-			headers.setCacheControl(CacheControl.noCache());
-			headers.set("X-Content-Type-Options", "nosniff");
-			return new ResponseEntity<>(bytes, headers, HttpStatus.OK);
+			return ContentHashUtils.buildCachedBinaryResponse(request, mediaType, bytes, filename, ignoreCache);
 		} catch (IOException e) {
 			return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
 		}
@@ -1136,6 +1164,33 @@ public class DelegateVisualController {
 		visual.remove("passwordHash");
 		visual.remove("hasPassword");
 
+		String topImgUrl = stringVal(visual.get("imageUrl"));
+		if (!topImgUrl.isEmpty()) {
+			String topHash = visualization2dController.getImageSha256Hex(topImgUrl);
+			if (!topHash.isEmpty()) {
+				visual.put("imageHash", topHash);
+			}
+		}
+
+		if (visual.get("pages") instanceof List<?> rawPages) {
+			List<Map<String, Object>> pagesWithHashes = new ArrayList<>(rawPages.size());
+			for (Object pObj : rawPages) {
+				if (pObj instanceof Map<?, ?> pm) {
+					@SuppressWarnings("unchecked")
+					Map<String, Object> pageCopy = new LinkedHashMap<>((Map<String, Object>) pm);
+					String pImgUrl = stringVal(pageCopy.get("imageUrl"));
+					if (!pImgUrl.isEmpty()) {
+						String pHash = visualization2dController.getImageSha256Hex(pImgUrl);
+						if (!pHash.isEmpty()) {
+							pageCopy.put("imageHash", pHash);
+						}
+					}
+					pagesWithHashes.add(pageCopy);
+				}
+			}
+			visual.put("pages", pagesWithHashes);
+		}
+
 		Set<Integer> refIndices = collectReferencedNodeIndices(widget);
 		List<Map<String, Object>> nodesMeta = new ArrayList<>();
 		for (WorkingNode n : workingNodes.values()) {
@@ -1260,21 +1315,23 @@ public class DelegateVisualController {
 				for (String rawLine : sensors.split("\\R")) {
 					String clean = rawLine.trim().replaceFirst(";$", "").trim();
 					if (clean.startsWith("signal")) {
-						Matcher sm = Pattern.compile("^signal\\s*\\(\\s*\"[^\"]*\"\\s*,\\s*([^,]+)\\s*,\\s*([^)]+)\\s*\\)").matcher(clean);
+						Matcher sm = Pattern.compile("^signal\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*([^,]+)\\s*,\\s*([^)]+)\\s*\\)").matcher(clean);
 						if (sm.find()) {
 							WorkingSensor ws = new WorkingSensor();
 							ws.senType = "signal";
-							ws.index = parseInt(sm.group(1), 0);
-							ws.readings = sm.group(2).trim();
+							ws.name = sm.group(1).trim();
+							ws.index = parseInt(sm.group(2), 0);
+							ws.readings = sm.group(3).trim();
 							node.sensors.add(ws);
 						}
 					} else if (clean.startsWith("sensor")) {
-						Matcher sm = Pattern.compile("^sensor\\s*\\(\\s*\"[^\"]*\"\\s*,\\s*([^,]+)\\s*,\\s*[^,]+\\s*,\\s*([^)]+)\\s*\\)").matcher(clean);
+						Matcher sm = Pattern.compile("^sensor\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*([^,]+)\\s*,\\s*[^,]+\\s*,\\s*([^)]+)\\s*\\)").matcher(clean);
 						if (sm.find()) {
 							WorkingSensor ws = new WorkingSensor();
 							ws.senType = "sensor";
-							ws.index = parseInt(sm.group(1), 0);
-							ws.readings = sm.group(2).trim();
+							ws.name = sm.group(1).trim();
+							ws.index = parseInt(sm.group(2), 0);
+							ws.readings = sm.group(3).trim();
 							node.sensors.add(ws);
 						}
 					}
@@ -1286,25 +1343,27 @@ public class DelegateVisualController {
 				for (String rawLine : elements.split("\\R")) {
 					String clean = rawLine.trim().replaceFirst(";$", "").trim();
 					if (clean.startsWith("switch") || clean.startsWith("trigger")) {
-						Matcher em = Pattern.compile("^(switch|trigger)\\s*\\(\\s*\"[^\"]*\"\\s*,\\s*([^,]+)\\s*,\\s*([^,]+)\\s*,\\s*([^)]+)\\s*\\)").matcher(clean);
+						Matcher em = Pattern.compile("^(switch|trigger)\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*([^,]+)\\s*,\\s*([^,]+)\\s*,\\s*([^)]+)\\s*\\)").matcher(clean);
 						if (em.find()) {
 							WorkingElement we = new WorkingElement();
 							we.elType = em.group(1);
-							we.index = parseInt(em.group(2), 0);
-							we.value = em.group(3).trim();
-							we.force = em.group(4).trim();
+							we.name = em.group(2).trim();
+							we.index = parseInt(em.group(3), 0);
+							we.value = em.group(4).trim();
+							we.force = em.group(5).trim();
 							node.elements.add(we);
 						}
 					} else if (clean.startsWith("list")) {
-						Matcher em = Pattern.compile("^list\\s*\\(\\s*\"[^\"]*\"\\s*,\\s*([^,]+)\\s*,\\s*([^,]+)\\s*,\\s*([^,]+)\\s*,\\s*([^,]+)\\s*,\\s*([^)]+)\\s*\\)").matcher(clean);
+						Matcher em = Pattern.compile("^list\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*([^,]+)\\s*,\\s*([^,]+)\\s*,\\s*([^,]+)\\s*,\\s*([^,]+)\\s*,\\s*([^)]+)\\s*\\)").matcher(clean);
 						if (em.find()) {
 							WorkingElement we = new WorkingElement();
 							we.elType = "list";
-							we.index = parseInt(em.group(1), 0);
-							we.listValues = em.group(2).trim();
-							we.listNames = em.group(3).trim();
-							we.state = em.group(4).trim();
-							we.force = em.group(5).trim();
+							we.name = em.group(1).trim();
+							we.index = parseInt(em.group(2), 0);
+							we.listValues = em.group(3).trim();
+							we.listNames = em.group(4).trim();
+							we.state = em.group(5).trim();
+							we.force = em.group(6).trim();
 							node.elements.add(we);
 						}
 					}
@@ -1504,7 +1563,7 @@ public class DelegateVisualController {
 		return Paths.get("").toAbsolutePath().normalize();
 	}
 
-	private static String normalizeVarKey(String raw) {
+	static String normalizeVarKey(String raw) {
 		String s = stringVal(raw);
 		if (s.isEmpty() || "NULL".equalsIgnoreCase(s)) return "";
 		return s.startsWith("$") ? s : "$" + s;

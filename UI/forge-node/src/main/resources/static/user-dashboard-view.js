@@ -25,7 +25,12 @@
 
   const slug = extractSlugFromPath();
   const TOKEN_KEY = `forge_ud_token_${slug}`;
+  const CONFIG_CACHE_KEY = `forge_ud_cfg_${slug}`;
+  const NODEMAP_CACHE_KEY = `forge_ud_nodemap_${slug}`;
   const urlParams = new URLSearchParams(window.location.search);
+  const reloadRequested = urlParams.get("reload") === "1" || urlParams.get("ignoreCache") === "1";
+  let consumeReloadForConfig = reloadRequested;
+  let consumeReloadForNodemap = reloadRequested;
   const isAndroidMode = urlParams.get("android") === "1" || Boolean(window.FnDelegateAndroid);
   if (isAndroidMode) {
     document.body.classList.add("ud-android");
@@ -70,9 +75,26 @@
     nodemap: "Node Map",
     analytics: "Analytics Plot",
     analytics_table: "Analytic Table",
+    system_resources: "System Resources",
+    single_element: "Single Element",
     clock: "Clock",
     image: "Image",
   };
+
+  function readLocalJsonCache(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeLocalJsonCache(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch (_) {}
+  }
 
   function authHeaders(extra = {}) {
     const h = Object.assign({}, extra);
@@ -84,8 +106,11 @@
 
   function scopedImgUrl(source, filename) {
     if (!filename) return "";
-    const tok = runtime.token ? `?token=${encodeURIComponent(runtime.token)}` : "";
-    return `/api/u/${encodeURIComponent(runtime.slug)}/images/${encodeURIComponent(source)}/${encodeURIComponent(filename)}${tok}`;
+    const params = [];
+    if (runtime.token) params.push(`token=${encodeURIComponent(runtime.token)}`);
+    if (reloadRequested) params.push("ignoreCache=1");
+    const qs = params.length ? `?${params.join("&")}` : "";
+    return `/api/u/${encodeURIComponent(runtime.slug)}/images/${encodeURIComponent(source)}/${encodeURIComponent(filename)}${qs}`;
   }
 
   function rewriteVizUrlsForScope(vizObj) {
@@ -293,7 +318,7 @@
   }
 
   function openLiveStream() {
-    const hasLive = (runtime.config?.widgets || []).some((w) => w.type === "delegate" || w.type === "viz2d");
+    const hasLive = (runtime.config?.widgets || []).some((w) => w.type === "delegate" || w.type === "viz2d" || w.type === "single_element");
     const dot = document.getElementById("udStatusDot");
     const lbl = document.getElementById("udStatusLabel");
     if (!hasLive) {
@@ -863,9 +888,26 @@
       idPrefix: `ud-map-${opts.isFocus ? "focus-" : ""}${widget.id}-`,
       pollMs: 5000,
       stateFetcher: async () => {
-        const res = await fetch(`/api/u/${encodeURIComponent(runtime.slug)}/nodemap`, { headers: authHeaders(), cache: "no-store" });
+        const cachedMap = readLocalJsonCache(NODEMAP_CACHE_KEY);
+        const bypass = consumeReloadForNodemap;
+        consumeReloadForNodemap = false;
+        const qs = [];
+        if (bypass) {
+          qs.push("ignoreCache=1");
+        } else if (cachedMap?.nodesHash && Array.isArray(cachedMap.nodes)) {
+          qs.push(`knownNodesHash=${encodeURIComponent(cachedMap.nodesHash)}`);
+        }
+        const url = `/api/u/${encodeURIComponent(runtime.slug)}/nodemap${qs.length ? `?${qs.join("&")}` : ""}`;
+        const res = await fetch(url, { headers: authHeaders(), cache: bypass ? "reload" : "no-store" });
         if (!res.ok) return null;
-        return await res.json();
+        const json = await res.json();
+        if (json?.unchanged && cachedMap && Array.isArray(cachedMap.nodes)) {
+          return { ok: true, nodes: cachedMap.nodes, sys: json.sys };
+        }
+        if (json?.nodesHash && Array.isArray(json.nodes)) {
+          writeLocalJsonCache(NODEMAP_CACHE_KEY, { nodesHash: json.nodesHash, nodes: json.nodes });
+        }
+        return json;
       },
     });
     ctrl.start();
@@ -929,26 +971,41 @@
           }
           const { spec, emptyMessage } = window.ForgeAnalyticsCharts.buildAnalyticsSpec(data, pCfg);
           const compactMobile = window.innerWidth <= 820;
+          const isStackedMulti = layoutMode === "stack" && plots.length > 1;
           let h;
+          let explicitW;
           if (opts.isCompactPreview) {
-            h = (layoutMode === "stack" && plots.length > 1) ? 102 : 136;
+            const boxW = Math.max(150, Math.floor((plotDiv.clientWidth || bodyEl.clientWidth || 300) - 4));
+            explicitW = boxW;
+            const bodyH = Math.max(100, bodyEl.clientHeight || Math.round((bodyEl.clientWidth || 320) * 9 / 16) - 34);
+            const titleReserve = isStackedMulti
+              ? plots.reduce((acc, pl) => acc + (pl.title ? 14 : 0), 0)
+              : (pCfg.title ? 14 : 0);
+            const slots = layoutMode === "stack" ? plots.length : Math.max(1, Math.ceil(plots.length / 2));
+            const perSlotH = Math.floor((bodyH - Math.max(0, slots - 1) * 4 - titleReserve) / Math.max(1, slots));
+            h = isStackedMulti
+              ? Math.max(44, Math.min(perSlotH - 4, 86))
+              : Math.max(76, Math.min(perSlotH - 6, 138));
           } else if (opts.isFocus) {
             const availH = Math.max(220, window.innerHeight - 135);
-            h = (layoutMode === "stack" && plots.length > 1)
-              ? Math.max(175, Math.floor((availH - (plots.length - 1) * 28) / plots.length))
+            h = isStackedMulti
+              ? Math.max(135, Math.min(220, Math.floor((availH - (plots.length - 1) * 24) / plots.length)))
               : availH;
           } else if (Number(widget.heightPx) > 180) {
             const avail = Math.min(Number(widget.heightPx) - 70, compactMobile ? 250 : 900);
-            h = (layoutMode === "stack" && plots.length > 1)
-              ? Math.max(165, Math.floor((avail - (plots.length - 1) * 28) / plots.length))
+            h = isStackedMulti
+              ? Math.max(155, Math.floor((avail - (plots.length - 1) * 28) / plots.length))
               : avail;
           } else {
-            h = (layoutMode === "stack" && plots.length > 1) ? 185 : (compactMobile ? 210 : 250);
+            h = isStackedMulti ? 175 : (compactMobile ? 210 : 250);
           }
           await window.ForgeAnalyticsCharts.renderVegaPlot(plotDiv, spec, {
             theme: pCfg.theme || "ggplot2",
             dashboardStyle: runtime.activeStyle || "light",
+            width: explicitW,
             height: h,
+            compact: Boolean(opts.isCompactPreview),
+            compactStacked: Boolean(opts.isCompactPreview && isStackedMulti),
             actions: isAndroidMode ? false : undefined,
             emptyMessage,
           });
@@ -1219,6 +1276,352 @@
   }
 
   /* ----------------------------------------------------------------------
+   * 4b. System Resources Widget Renderer (Spark CPU, RAM & Disk Usage)
+   * ---------------------------------------------------------------------- */
+  function formatBytesHuman(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return "0 B";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let idx = 0;
+    let val = n;
+    while (val >= 1024 && idx < units.length - 1) {
+      val /= 1024;
+      idx++;
+    }
+    const decimals = idx === 0 ? 0 : (val >= 100 ? 0 : (val >= 10 ? 1 : 2));
+    return `${val.toFixed(decimals)} ${units[idx]}`;
+  }
+
+  function formatUptimeHuman(ms) {
+    const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const d = Math.floor(sec / 86400);
+    const h = Math.floor((sec % 86400) / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h ${m}m`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m ${sec % 60}s`;
+  }
+
+  function usageLevelClass(pct) {
+    if (pct >= 85) return "lvl-crit";
+    if (pct >= 65) return "lvl-warn";
+    return "lvl-ok";
+  }
+
+  function mountSystemResourcesWidget(bodyEl, widget, opts = {}) {
+    const cfg = widget.config || {};
+    const showCpu = cfg.showCpu !== false;
+    const showRam = cfg.showRam !== false;
+    const showDisk = cfg.showDisk !== false;
+    const showNetwork = cfg.showNetwork !== false;
+    const showNetworkBreakdown = cfg.showNetworkBreakdown !== false;
+    const showSparkDetails = cfg.showSparkDetails !== false;
+    const layoutMode = cfg.layout === "bars" ? "bars" : "cards";
+    const refreshSec = Math.max(2, Math.min(60, Number(cfg.refreshIntervalSec) || 3));
+    const pool = activeMountTarget;
+    const alwaysStorageKey = `forge_ud_res_always_table_${runtime.slug}_${widget.id || "res"}`;
+    let storedAlways = null;
+    try {
+      const rawPref = localStorage.getItem(alwaysStorageKey);
+      if (rawPref === "1" || rawPref === "0") storedAlways = rawPref === "1";
+    } catch (_) {}
+    let alwaysShowTable = storedAlways !== null ? storedAlways : Boolean(cfg.alwaysShowNetworkTable);
+    let breakdownOpen = alwaysShowTable;
+
+    const wrap = document.createElement("div");
+    wrap.className = "ud-res-wrap";
+
+    const head = document.createElement("div");
+    head.className = "ud-res-head";
+
+    const metaGroup = document.createElement("div");
+    metaGroup.className = "ud-res-meta-group";
+    const sparkPill = document.createElement("span");
+    sparkPill.className = "ud-res-pill";
+    sparkPill.textContent = "⚡ Spark Server";
+    const uptimeSpan = document.createElement("span");
+    uptimeSpan.textContent = "Uptime: —";
+    metaGroup.appendChild(sparkPill);
+    metaGroup.appendChild(uptimeSpan);
+    head.appendChild(metaGroup);
+
+    if (!opts.isCompactPreview) {
+      const btnRefresh = document.createElement("button");
+      btnRefresh.type = "button";
+      btnRefresh.className = "btn btn-xs btn-secondary";
+      btnRefresh.textContent = "↻ Refresh";
+      btnRefresh.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        loadResources();
+      });
+      head.appendChild(btnRefresh);
+    }
+
+    const grid = document.createElement("div");
+    grid.className = `ud-res-grid layout-${layoutMode}`;
+    grid.innerHTML = `<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:12.5px;">Sampling Spark system resources...</div>`;
+
+    wrap.appendChild(head);
+    wrap.appendChild(grid);
+
+    let expandRow = null;
+    let expandBtn = null;
+    let alwaysChk = null;
+    let ifacesSpan = null;
+    let breakdownBox = null;
+
+    const syncUdBreakdownUi = () => {
+      const isOpen = alwaysShowTable || breakdownOpen;
+      if (alwaysChk) alwaysChk.checked = alwaysShowTable;
+      if (breakdownBox) {
+        breakdownBox.classList.toggle("hidden", !isOpen);
+        breakdownBox.classList.toggle("is-always-shown", alwaysShowTable);
+      }
+      if (expandBtn) {
+        expandBtn.textContent = isOpen
+          ? "▾ Hide Network Breakdown by Spark Component"
+          : "▸ Show Network Breakdown by Spark Component";
+        expandBtn.disabled = alwaysShowTable;
+        expandBtn.style.opacity = alwaysShowTable ? "0.65" : "";
+      }
+    };
+
+    if (showNetwork && showNetworkBreakdown) {
+      if (!opts.isCompactPreview) {
+        expandRow = document.createElement("div");
+        expandRow.className = "ud-net-expand-row";
+        const controlsLeft = document.createElement("div");
+        controlsLeft.style.cssText = "display:flex;align-items:center;gap:10px;flex-wrap:wrap;";
+        expandBtn = document.createElement("button");
+        expandBtn.type = "button";
+        expandBtn.className = "ud-net-expand-btn";
+        const alwaysLbl = document.createElement("label");
+        alwaysLbl.className = "ud-net-always-lbl";
+        alwaysChk = document.createElement("input");
+        alwaysChk.type = "checkbox";
+        alwaysChk.checked = alwaysShowTable;
+        const alwaysTxt = document.createElement("span");
+        alwaysTxt.textContent = "Always show table";
+        alwaysLbl.appendChild(alwaysChk);
+        alwaysLbl.appendChild(alwaysTxt);
+        controlsLeft.appendChild(expandBtn);
+        controlsLeft.appendChild(alwaysLbl);
+
+        ifacesSpan = document.createElement("span");
+        ifacesSpan.style.cssText = "font-size:calc(var(--ud-font-size) * 0.78);color:var(--text-muted);font-family:var(--font-mono);";
+        expandRow.appendChild(controlsLeft);
+        expandRow.appendChild(ifacesSpan);
+
+        expandBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (alwaysShowTable) return;
+          breakdownOpen = !breakdownOpen;
+          syncUdBreakdownUi();
+        });
+        alwaysChk.addEventListener("change", (ev) => {
+          ev.stopPropagation();
+          alwaysShowTable = Boolean(alwaysChk.checked);
+          breakdownOpen = alwaysShowTable;
+          try { localStorage.setItem(alwaysStorageKey, alwaysShowTable ? "1" : "0"); } catch (_) {}
+          syncUdBreakdownUi();
+        });
+        wrap.appendChild(expandRow);
+      }
+
+      if (!opts.isCompactPreview || alwaysShowTable) {
+        breakdownBox = document.createElement("div");
+        breakdownBox.className = "ud-net-breakdown";
+        wrap.appendChild(breakdownBox);
+        syncUdBreakdownUi();
+      }
+    }
+
+    bodyEl.appendChild(wrap);
+
+    const buildTileHtml = (icon, label, pct, primaryLine, secondaryLine) => {
+      const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+      const lvl = usageLevelClass(clamped);
+      return `
+        <div class="ud-res-tile">
+          <div class="ud-res-tile-top">
+            <span class="ud-res-label">${icon} ${esc(label)}</span>
+            <span class="ud-res-pct">${clamped.toFixed(1)}%</span>
+          </div>
+          <div class="ud-res-bar-track">
+            <div class="ud-res-bar-fill ${lvl}" style="width:${clamped.toFixed(1)}%"></div>
+          </div>
+          <div class="ud-res-sub">
+            <span>${esc(primaryLine)}</span>
+            ${secondaryLine ? `<span>${esc(secondaryLine)}</span>` : ""}
+          </div>
+        </div>
+      `;
+    };
+
+    const loadResources = async () => {
+      try {
+        const res = await fetch(`/api/u/${encodeURIComponent(runtime.slug)}/system-resources`, {
+          headers: authHeaders(),
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || !data.ok) return;
+
+        uptimeSpan.textContent = `Uptime: ${formatUptimeHuman(data.uptimeMillis)}`;
+        const cpu = data.cpu || {};
+        const mem = data.memory || {};
+        const disk = data.disk || {};
+        const net = data.network || {};
+
+        const tiles = [];
+        if (showCpu) {
+          const sparkCpu = Number(cpu.sparkPercent) || 0;
+          const cores = Number(cpu.cores) || 1;
+          const subLeft = "Local Spark process";
+          const subRight = showSparkDetails && cpu.sparkThreads
+            ? `${cores} core(s) · ${cpu.sparkThreads} threads`
+            : `${cores} core(s)`;
+          tiles.push(buildTileHtml("⚙️", "Spark CPU Utilization", sparkCpu, subLeft, subRight));
+        }
+        if (showRam) {
+          const ramPct = Number(mem.sparkHeapPercent ?? mem.usedPercent) || 0;
+          const usedStr = `Heap: ${formatBytesHuman(mem.sparkHeapUsedBytes)} / ${formatBytesHuman(mem.sparkHeapMaxBytes)}`;
+          const rssBytes = Number(mem.sparkRssBytes) || 0;
+          const sparkStr = showSparkDetails
+            ? (rssBytes > 0 ? `RSS: ${formatBytesHuman(rssBytes)}` : `Non-Heap: ${formatBytesHuman(mem.sparkNonHeapUsedBytes)}`)
+            : `Allocated: ${formatBytesHuman(mem.sparkProcessBytes)}`;
+          tiles.push(buildTileHtml("🧠", "Spark RAM Memory", ramPct, usedStr, sparkStr));
+        }
+        if (showDisk) {
+          const sparkDiskBytes = Math.max(0, Number(disk.sparkUsedBytes ?? disk.usedBytes) || 0);
+          const bd = disk.sparkBreakdown || {};
+          const sharedBytes = Math.max(0, Number(bd.sharedBytes) || 0);
+          const runtimeBytes = Math.max(0, (Number(bd.aauBytes) || 0) + (Number(bd.auBytes) || 0) + (Number(bd.helpersBytes) || 0));
+          const uiBytes = Math.max(0, Number(bd.uiBytes) || 0);
+          const ratioPct = sparkDiskBytes > 0 ? Math.min(100, ((sharedBytes + runtimeBytes) * 100) / sparkDiskBytes) : 0;
+          tiles.push(`
+            <div class="ud-res-tile">
+              <div class="ud-res-tile-top">
+                <span class="ud-res-label">💾 Spark Hard Drive</span>
+                <span class="ud-res-pct">${esc(formatBytesHuman(sparkDiskBytes))}</span>
+              </div>
+              <div class="ud-res-bar-track">
+                <div class="ud-res-bar-fill lvl-ok" style="width:${ratioPct.toFixed(1)}%"></div>
+              </div>
+              <div class="ud-res-sub">
+                <span>SHARED + AAU: ${esc(formatBytesHuman(sharedBytes + runtimeBytes))}</span>
+                <span>UI / App: ${esc(formatBytesHuman(uiBytes))}</span>
+              </div>
+            </div>
+          `);
+        }
+        if (showNetwork) {
+          tiles.push(`
+            <div class="ud-res-tile">
+              <div class="ud-res-tile-top">
+                <span class="ud-res-label">🌐 Spark Network</span>
+                <span class="ud-res-pct">${esc(formatBytesHuman(net.totalBytes))}</span>
+              </div>
+              <div class="ud-net-io-row">
+                <span class="ud-net-rx">↓ ${esc(formatBytesHuman(net.totalRxBytes))}</span>
+                <span class="ud-net-tx">↑ ${esc(formatBytesHuman(net.totalTxBytes))}</span>
+              </div>
+              <div class="ud-res-sub">
+                <span>RX: ${esc(formatBytesHuman(net.rxRateBps))}/s</span>
+                <span>TX: ${esc(formatBytesHuman(net.txRateBps))}/s</span>
+              </div>
+            </div>
+          `);
+        }
+
+        grid.innerHTML = tiles.length
+          ? tiles.join("")
+          : `<div style="padding:18px;text-align:center;color:var(--text-muted);">No resource metrics enabled in widget config.</div>`;
+
+        if (breakdownBox) {
+          if (ifacesSpan) {
+            const peers = Number(net.externalMqttPeers) || 0;
+            const peerTxt = peers > 0 ? ` · Ext MQTT Nodes: ${peers}` : "";
+            ifacesSpan.textContent = `Internal (Docker): ${formatBytesHuman(net.internalBytes)} · External: ${formatBytesHuman(net.externalBytes)}${peerTxt}`;
+          }
+          const netParts = Array.isArray(net.parts) ? net.parts : [];
+          breakdownBox.innerHTML = `
+            ${opts.isCompactPreview ? "" : `
+              <div class="ud-net-cum-bar">
+                <span><strong>Cumulative:</strong> ${esc(formatBytesHuman(net.totalBytes))} (<span class="ud-net-rx">↓ ${esc(formatBytesHuman(net.totalRxBytes))} RX</span> · <span class="ud-net-tx">↑ ${esc(formatBytesHuman(net.totalTxBytes))} TX</span>)</span>
+                <span>🐳 Int: ${esc(formatBytesHuman(net.internalBytes))} (↓${esc(formatBytesHuman(net.internalRxBytes))} ↑${esc(formatBytesHuman(net.internalTxBytes))})</span>
+                <span>🌍 Ext: ${esc(formatBytesHuman(net.externalBytes))} (↓${esc(formatBytesHuman(net.externalRxBytes))} ↑${esc(formatBytesHuman(net.externalTxBytes))})</span>
+              </div>
+            `}
+            <table class="ud-net-table">
+              <thead>
+                <tr>
+                  <th>Spark Component</th>
+                  <th>Live Rate (RX / TX)</th>
+                  <th>Internal / External (Docker)</th>
+                  <th>Received</th>
+                  <th>Sent</th>
+                  <th>Total</th>
+                  <th>Share</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${netParts.map((p) => {
+                  const share = Math.max(0, Math.min(100, Number(p.sharePercent) || 0));
+                  const scope = String(p.scope || "idle");
+                  const scopeText = p.scopeLabel || (scope === "internal" ? "Internal (Docker)" : scope === "external" ? "External" : scope === "mixed" ? "Internal + External" : scope === "deactivated" ? "Deactivated" : "Idle");
+                  const scopeIcon = scope === "internal" ? "🐳" : scope === "external" ? "🌍" : scope === "mixed" ? "🔄" : scope === "deactivated" ? "○" : "•";
+                  const intB = Number(p.internalBytes) || 0;
+                  const extB = Number(p.externalBytes) || 0;
+                  let splitHtml = "";
+                  if (p.internalOnly && !p.externalOnly) {
+                    splitHtml = intB > 0
+                      ? `<div class="ud-net-scope-split"><span>🐳 Int: ${esc(formatBytesHuman(intB))} (↓${esc(formatBytesHuman(p.internalRxBytes))} ↑${esc(formatBytesHuman(p.internalTxBytes))})</span></div>`
+                      : "";
+                  } else if (p.externalOnly) {
+                    splitHtml = extB > 0
+                      ? `<div class="ud-net-scope-split"><span>🌍 Ext: ${esc(formatBytesHuman(extB))} (↓${esc(formatBytesHuman(p.externalRxBytes))} ↑${esc(formatBytesHuman(p.externalTxBytes))})</span></div>`
+                      : "";
+                  } else if (intB > 0 || extB > 0) {
+                    splitHtml = `
+                      <div class="ud-net-scope-split">
+                        <span>🐳 Int: ${esc(formatBytesHuman(intB))} (↓${esc(formatBytesHuman(p.internalRxBytes))} ↑${esc(formatBytesHuman(p.internalTxBytes))})</span>
+                        <span>🌍 Ext: ${esc(formatBytesHuman(extB))} (↓${esc(formatBytesHuman(p.externalRxBytes))} ↑${esc(formatBytesHuman(p.externalTxBytes))})</span>
+                      </div>
+                    `;
+                  }
+                  return `
+                    <tr>
+                      <td>${esc(p.label)}</td>
+                      <td><span class="ud-net-rx">↓ ${esc(formatBytesHuman(p.rxRateBps))}/s</span> / <span class="ud-net-tx">↑ ${esc(formatBytesHuman(p.txRateBps))}/s</span></td>
+                      <td>
+                        <div class="ud-net-scope-cell">
+                          <span class="ud-net-scope-badge scope-${esc(scope)}">${scopeIcon} ${esc(scopeText)}</span>
+                          ${splitHtml}
+                        </div>
+                      </td>
+                      <td class="ud-net-rx">↓ ${esc(formatBytesHuman(p.rxBytes))}</td>
+                      <td class="ud-net-tx">↑ ${esc(formatBytesHuman(p.txBytes))}</td>
+                      <td><strong>${esc(formatBytesHuman(p.totalBytes))}</strong></td>
+                      <td><span class="ud-net-share-track"><span class="ud-net-share-fill" style="width:${share.toFixed(1)}%"></span></span>${share.toFixed(1)}%</td>
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          `;
+        }
+      } catch (_) {}
+    };
+
+    loadResources();
+    if (cfg.autoRefresh !== false) {
+      pool.analyticsTimers.push(setInterval(loadResources, refreshSec * 1000));
+    }
+  }
+
+  /* ----------------------------------------------------------------------
    * 5. Clock & 6. Custom Image Widgets
    * ---------------------------------------------------------------------- */
   function mountClockWidget(bodyEl, widget) {
@@ -1293,6 +1696,322 @@
       box.appendChild(cap);
     }
     bodyEl.appendChild(box);
+  }
+
+  /* ----------------------------------------------------------------------
+   * 8. Single Element Widget Renderer (Switch, Sensor, Signal, Trigger, List)
+   * ---------------------------------------------------------------------- */
+  function readSingleElementVar(se, varName) {
+    if (!se || !varName) return "";
+    const nIdx = Number(se.nodeIndex) || 0;
+    const nv = String(varName).startsWith("$") ? String(varName) : `$${varName}`;
+    const key = `${nIdx}:${nv}`;
+    if (runtime.varValues.has(key)) {
+      return String(runtime.varValues.get(key) ?? "");
+    }
+    if (se.initialVars && Object.prototype.hasOwnProperty.call(se.initialVars, nv)) {
+      return String(se.initialVars[nv] ?? "");
+    }
+    return "";
+  }
+
+  function mountSingleElementWidget(bodyEl, widget, opts = {}) {
+    const cfg = widget.config || {};
+    const se = widget.singleElement || {
+      nodeIndex: Number(cfg.nodeIndex) || 0,
+      elementKind: cfg.elementKind || "switch",
+      readingVar: cfg.readingVar || "",
+      forceVar: cfg.forceVar || "",
+      label: cfg.label || "",
+      unit: cfg.unit || "",
+      onValue: cfg.onValue || "1",
+      offValue: cfg.offValue || "0",
+      initialVars: {},
+      listMeta: null,
+    };
+
+    const kind = String(se.elementKind || "switch").toLowerCase();
+    const labelText = se.label || cfg.label || widget.title || se.readingVar || se.forceVar || "Element";
+    const effForce = String(se.forceVar || "").trim();
+    const readingVar = String(se.readingVar || "").trim();
+    const nodeIdx = Number(se.nodeIndex) || 0;
+
+    const wrap = document.createElement("div");
+    wrap.className = "ud-se-wrap";
+    const controlBox = document.createElement("div");
+    controlBox.className = "ud-se-control";
+    wrap.appendChild(controlBox);
+
+    const lblEl = document.createElement("div");
+    lblEl.className = "ud-se-label";
+    lblEl.textContent = labelText;
+    wrap.appendChild(lblEl);
+
+    bodyEl.appendChild(wrap);
+
+    const getState = () => {
+      const fRaw = effForce ? readSingleElementVar(se, effForce).trim() : "";
+      const isForced = Boolean(effForce) && fRaw !== "" && fRaw.toLowerCase() !== "null";
+      const rRaw = readingVar ? readSingleElementVar(se, readingVar).trim() : "";
+      const activeVal = isForced ? fRaw : rRaw;
+      return { activeVal, isForced, rRaw, fRaw };
+    };
+
+    const sendSingleWrite = async (rawVal) => {
+      if (!nodeIdx || !effForce) {
+        showToast("Element has no writable force variable", true);
+        return;
+      }
+      const nv = effForce.startsWith("$") ? effForce : `$${effForce}`;
+      const valStr = rawVal === null || rawVal === undefined ? "" : String(rawVal);
+      runtime.varValues.set(`${nodeIdx}:${nv}`, valStr);
+      runtime.refValues.set(`$${nodeIdx}${nv}`, valStr);
+      notifyValueListeners();
+      try {
+        await sendScopedWrite({ widgetId: widget.id, nodeIndex: nodeIdx, varName: nv, value: valStr });
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    };
+
+    const makeReleaseBtn = () => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-xs btn-secondary ud-se-rel-btn";
+      btn.textContent = "↺";
+      btn.title = "Release force";
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        sendSingleWrite("");
+      });
+      return btn;
+    };
+
+    if (kind === "switch") {
+      const swBtn = document.createElement("button");
+      swBtn.type = "button";
+      swBtn.className = "ud-toggle-switch";
+      swBtn.setAttribute("role", "switch");
+      swBtn.setAttribute("aria-label", labelText);
+      const thumb = document.createElement("span");
+      thumb.className = "ud-toggle-thumb";
+      swBtn.appendChild(thumb);
+      const relBtn = makeReleaseBtn();
+
+      controlBox.appendChild(swBtn);
+      if (!opts.isCompactPreview && effForce) {
+        controlBox.appendChild(relBtn);
+      }
+
+      const onVal = String(se.onValue ?? "1").trim() || "1";
+      const offVal = String(se.offValue ?? "0").trim() || "0";
+
+      const update = () => {
+        const st = getState();
+        const isOn =
+          st.activeVal === onVal ||
+          (onVal === "1" && (st.activeVal.toLowerCase() === "true" || st.activeVal.toLowerCase() === "on"));
+        swBtn.setAttribute("aria-checked", isOn ? "true" : "false");
+        swBtn.classList.toggle("is-on", isOn);
+        swBtn.classList.toggle("is-forced", st.isForced);
+        relBtn.classList.toggle("hidden", !st.isForced);
+      };
+
+      if (!opts.isCompactPreview) {
+        swBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const st = getState();
+          const curOn =
+            st.activeVal === onVal ||
+            (onVal === "1" && (st.activeVal.toLowerCase() === "true" || st.activeVal.toLowerCase() === "on"));
+          sendSingleWrite(curOn ? offVal : onVal);
+        });
+      }
+      update();
+      activeMountTarget.refListeners.push(update);
+      return;
+    }
+
+    if (kind === "sensor" || kind === "signal") {
+      const readout = document.createElement("div");
+      readout.className = kind === "signal" ? "ud-se-readout ud-se-signal-readout" : "ud-se-readout";
+      controlBox.appendChild(readout);
+
+      const update = () => {
+        const st = getState();
+        if (st.activeVal === "") {
+          readout.textContent = "—";
+        } else if (kind === "signal") {
+          readout.textContent = st.activeVal.replace(/_/g, " ");
+        } else {
+          readout.textContent = se.unit ? `${st.activeVal} ${se.unit}` : st.activeVal;
+        }
+      };
+      update();
+      activeMountTarget.refListeners.push(update);
+      return;
+    }
+
+    if (kind === "trigger") {
+      if (opts.isCompactPreview) {
+        const preview = document.createElement("div");
+        preview.className = "ud-se-readout ud-se-signal-readout";
+        controlBox.appendChild(preview);
+        const update = () => {
+          const st = getState();
+          preview.textContent = st.activeVal ? st.activeVal.replace(/_/g, " ") : "Transmitter";
+          preview.classList.toggle("is-forced", st.isForced);
+        };
+        update();
+        activeMountTarget.refListeners.push(update);
+        return;
+      }
+
+      const curBadge = document.createElement("div");
+      curBadge.className = "ud-se-trigger-current";
+
+      const form = document.createElement("form");
+      form.className = "ud-se-trigger-form";
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = "ud-se-trigger-input";
+      inp.placeholder = "Type message…";
+      const sendBtn = document.createElement("button");
+      sendBtn.type = "submit";
+      sendBtn.className = "btn btn-xs btn-primary";
+      sendBtn.textContent = "Send";
+      const relBtn = makeReleaseBtn();
+
+      form.appendChild(inp);
+      form.appendChild(sendBtn);
+      if (effForce) form.appendChild(relBtn);
+      controlBox.appendChild(form);
+      wrap.insertBefore(curBadge, lblEl);
+
+      form.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const encoded = inp.value.trim().replace(/\s+/g, "_");
+        sendSingleWrite(encoded);
+      });
+
+      const update = () => {
+        const st = getState();
+        const human = st.activeVal ? st.activeVal.replace(/_/g, " ") : "";
+        curBadge.textContent = human ? `Current: ${human}` : "";
+        curBadge.classList.toggle("hidden", !human);
+        relBtn.classList.toggle("hidden", !st.isForced);
+        if (document.activeElement !== inp && human && !inp.value) {
+          inp.value = human;
+        }
+      };
+      update();
+      activeMountTarget.refListeners.push(update);
+      return;
+    }
+
+    // List element: slider when numeric range, drop-down select otherwise
+    const meta = se.listMeta || null;
+    const options = Array.isArray(meta?.options) ? meta.options : [];
+    const resolveIndexStr = (raw) => {
+      const s = String(raw ?? "").trim();
+      if (!s) return "0";
+      const byVal = options.find((o) => String(o.value) === s);
+      if (byVal) return String(byVal.value);
+      const byLbl = options.find((o) => String(o.label) === s);
+      if (byLbl) return String(byLbl.value);
+      const asNum = Number(s);
+      if (Number.isFinite(asNum) && asNum >= 0 && asNum < options.length) {
+        return String(Math.floor(asNum));
+      }
+      return "0";
+    };
+
+    if (opts.isCompactPreview || options.length === 0) {
+      const readout = document.createElement("div");
+      readout.className = "ud-se-readout ud-se-signal-readout";
+      controlBox.appendChild(readout);
+      const update = () => {
+        const st = getState();
+        if (options.length === 0) {
+          readout.textContent = st.activeVal || "—";
+        } else {
+          const idxStr = resolveIndexStr(st.activeVal);
+          const matched = options.find((o) => String(o.value) === idxStr) || options[0];
+          readout.textContent = matched ? matched.label : (st.activeVal || "—");
+        }
+        readout.classList.toggle("is-forced", st.isForced);
+      };
+      update();
+      activeMountTarget.refListeners.push(update);
+      return;
+    }
+
+    const relBtn = makeReleaseBtn();
+    if (meta && meta.isRangeList) {
+      const sliderBox = document.createElement("div");
+      sliderBox.className = "ud-se-slider-box";
+      const topRow = document.createElement("div");
+      topRow.style.cssText = "display:flex;align-items:center;justify-content:center;gap:6px;";
+      const valBadge = document.createElement("span");
+      valBadge.className = "ud-val-pill";
+      topRow.appendChild(valBadge);
+      if (effForce) topRow.appendChild(relBtn);
+
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.className = "ud-se-slider";
+      slider.min = "0";
+      slider.max = String(Math.max(0, options.length - 1));
+      slider.step = "1";
+
+      sliderBox.appendChild(topRow);
+      sliderBox.appendChild(slider);
+      controlBox.appendChild(sliderBox);
+
+      let dragging = false;
+      slider.addEventListener("pointerdown", () => { dragging = true; });
+      slider.addEventListener("pointerup", () => { dragging = false; });
+      slider.addEventListener("input", () => {
+        const opt = options[Number(slider.value)];
+        if (opt) valBadge.textContent = opt.label;
+      });
+      slider.addEventListener("change", () => {
+        dragging = false;
+        sendSingleWrite(String(slider.value));
+      });
+
+      const update = () => {
+        const st = getState();
+        const idxStr = resolveIndexStr(st.activeVal);
+        const matched = options.find((o) => String(o.value) === idxStr) || options[0];
+        if (!dragging) slider.value = idxStr;
+        valBadge.textContent = matched ? matched.label : idxStr;
+        valBadge.classList.toggle("is-forced", st.isForced);
+        relBtn.classList.toggle("hidden", !st.isForced);
+      };
+      update();
+      activeMountTarget.refListeners.push(update);
+    } else {
+      const sel = document.createElement("select");
+      sel.className = "select ud-se-select";
+      sel.innerHTML = options.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("");
+      controlBox.appendChild(sel);
+      if (effForce) controlBox.appendChild(relBtn);
+
+      sel.addEventListener("change", () => {
+        sendSingleWrite(sel.value);
+      });
+
+      const update = () => {
+        const st = getState();
+        const idxStr = resolveIndexStr(st.activeVal);
+        sel.value = idxStr;
+        sel.classList.toggle("is-forced", st.isForced);
+        relBtn.classList.toggle("hidden", !st.isForced);
+      };
+      update();
+      activeMountTarget.refListeners.push(update);
+    }
   }
 
   function syncBannerAiAssistant(enabled) {
@@ -1531,6 +2250,8 @@
     else if (w.type === "nodemap") mountNodeMapWidget(bodyEl, w, opts);
     else if (w.type === "analytics") mountAnalyticsWidget(bodyEl, w, opts);
     else if (w.type === "analytics_table") mountAnalyticsTableWidget(bodyEl, w, opts);
+    else if (w.type === "system_resources") mountSystemResourcesWidget(bodyEl, w, opts);
+    else if (w.type === "single_element") mountSingleElementWidget(bodyEl, w, opts);
     else if (w.type === "clock") mountClockWidget(bodyEl, w, opts);
     else if (w.type === "image") mountImageWidget(bodyEl, w, opts);
   }
@@ -1544,7 +2265,7 @@
     closeAndroidCardFocus();
     focusState.open = true;
     if (titleEl) {
-      titleEl.textContent = widget.title || WIDGET_FALLBACK_TITLES[widget.type] || widget.type || "Widget";
+      titleEl.textContent = widget.title || widget.singleElement?.label || widget.config?.label || WIDGET_FALLBACK_TITLES[widget.type] || widget.type || "Widget";
     }
     host.innerHTML = "";
     overlay.classList.remove("hidden");
@@ -1584,6 +2305,9 @@
       const w = widgets[wi];
       const card = document.createElement("article");
       card.className = "ud-panel-card";
+      if (w.type === "single_element") {
+        card.classList.add("ud-card-single-elem");
+      }
       if (w.type === "viz2d") {
         card.classList.add("ud-card-viz2d");
       } else if (isAndroidMode) {
@@ -1593,7 +2317,7 @@
           card.classList.add("ud-row-has-viz2d");
         }
       }
-      const span = Math.max(1, Math.min(12, Number(w.colSpan) || 6));
+      const span = Math.max(1, Math.min(12, Number(w.colSpan) || (w.type === "single_element" ? 2 : 6)));
       card.style.gridColumn = w.newRow ? `1 / span ${span}` : `span ${span}`;
       if (Number(w.heightPx) > 0 && !isAndroidMode) {
         card.style.minHeight = `${Number(w.heightPx)}px`;
@@ -1604,7 +2328,9 @@
         card.classList.add("ud-android-compact-tile");
       }
 
-      const headerTitle = w.title || (isAndroidMode ? (WIDGET_FALLBACK_TITLES[w.type] || w.type) : "");
+      const headerTitle = w.type === "single_element"
+        ? (w.title || "")
+        : (w.title || (isAndroidMode ? (WIDGET_FALLBACK_TITLES[w.type] || w.type) : ""));
       if (headerTitle) {
         const head = document.createElement("div");
         head.className = "ud-card-head";
@@ -1620,6 +2346,11 @@
           head.appendChild(expandChip);
         }
         card.appendChild(head);
+      } else if (isAndroidMode && w.type === "single_element") {
+        const expandChip = document.createElement("span");
+        expandChip.className = "ud-expand-chip ud-se-expand-corner";
+        expandChip.textContent = "⤢";
+        card.appendChild(expandChip);
       }
 
       const body = document.createElement("div");
@@ -1724,6 +2455,9 @@
         try { window.FnDelegateAndroid?.onTokenUpdated?.(data.token); } catch (_) {}
       }
       const dashCfg = data.dashboard || runtime.config;
+      if (dashCfg?.hash) {
+        writeLocalJsonCache(CONFIG_CACHE_KEY, { hash: dashCfg.hash, data: dashCfg });
+      }
       try { window.FnDelegateAndroid?.onTitleChanged?.(String(dashCfg?.title || slug)); } catch (_) {}
       renderDashboardContent(dashCfg);
     } catch (err) {
@@ -1752,15 +2486,25 @@
       return;
     }
     try {
-      const res = await fetch(`/api/u/${encodeURIComponent(slug)}/config`, {
+      const cachedCfg = readLocalJsonCache(CONFIG_CACHE_KEY);
+      const bypass = consumeReloadForConfig;
+      consumeReloadForConfig = false;
+      const qs = [];
+      if (bypass) {
+        qs.push("ignoreCache=1");
+      } else if (cachedCfg?.hash && cachedCfg?.data) {
+        qs.push(`knownHash=${encodeURIComponent(cachedCfg.hash)}`);
+      }
+      const cfgUrl = `/api/u/${encodeURIComponent(slug)}/config${qs.length ? `?${qs.join("&")}` : ""}`;
+      const res = await fetch(cfgUrl, {
         headers: authHeaders(),
-        cache: "no-store",
+        cache: bypass ? "reload" : "no-store",
       });
       if (res.status === 404) {
         showNotFound(`Dashboard "/u/${slug}" was not found.`);
         return;
       }
-      const data = await res.json();
+      let data = await res.json();
       if (!res.ok || !data.ok) {
         showNotFound(data.error || "Could not load dashboard.");
         return;
@@ -1769,8 +2513,16 @@
         runtime.token = "";
         localStorage.removeItem(TOKEN_KEY);
         try { window.FnDelegateAndroid?.onAuthExpired?.(); } catch (_) {}
+        if (data.unchanged && cachedCfg?.data) {
+          data = cachedCfg.data;
+        }
         showLoginScreen(data);
         return;
+      }
+      if (data.unchanged && cachedCfg?.data) {
+        data = cachedCfg.data;
+      } else if (data.hash) {
+        writeLocalJsonCache(CONFIG_CACHE_KEY, { hash: data.hash, data });
       }
       try { window.FnDelegateAndroid?.onTitleChanged?.(String(data.title || slug)); } catch (_) {}
       renderDashboardContent(data);
@@ -1801,6 +2553,9 @@
         runtime.token = data.token;
         localStorage.setItem(TOKEN_KEY, data.token);
         try { window.FnDelegateAndroid?.onTokenUpdated?.(data.token); } catch (_) {}
+      }
+      if (data.dashboard?.hash) {
+        writeLocalJsonCache(CONFIG_CACHE_KEY, { hash: data.dashboard.hash, data: data.dashboard });
       }
       try { window.FnDelegateAndroid?.onTitleChanged?.(String(data.dashboard?.title || slug)); } catch (_) {}
       renderDashboardContent(data.dashboard);
