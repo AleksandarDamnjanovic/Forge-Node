@@ -130,6 +130,15 @@ public class StreamHttpController {
 			return ResponseEntity.status(401).body(Map.of("ok", false, "error", "Unauthorized delegate"));
 		}
 		StreamerStateService.ChannelState cs = state.getChannel(topic, varName);
+		String etag = (cs != null && cs.lastPayload.length > 0)
+				? ("W/\"" + cs.updatedAt + "-" + cs.lastPayload.length + "\"")
+				: "";
+		if (!etag.isEmpty() && matchesIfNoneMatch(req, etag)) {
+			return ResponseEntity.status(304)
+					.header(HttpHeaders.ETAG, etag)
+					.header(HttpHeaders.CACHE_CONTROL, "no-cache")
+					.build();
+		}
 		if (since != null) {
 			long currentUpdatedAt = cs == null ? 0L : cs.updatedAt;
 			if (cs == null || cs.lastPayload.length == 0 || currentUpdatedAt <= since) {
@@ -145,11 +154,36 @@ public class StreamHttpController {
 		MediaType ct = contentTypeForExtension(cs.extension);
 		return ResponseEntity.ok()
 				.header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + state.cleanVarName(varName) + cs.extension + "\"")
+				.header(HttpHeaders.CACHE_CONTROL, "no-cache")
+				.header(HttpHeaders.ETAG, etag)
 				.header("X-Stream-Updated-At", String.valueOf(cs.updatedAt))
 				.header("X-Stream-Mode", cs.mode)
 				.header("X-Stream-Extension", cs.extension)
 				.contentType(ct)
 				.body(cs.lastPayload);
+	}
+
+	private static boolean matchesIfNoneMatch(HttpServletRequest req, String etag) {
+		if (req == null || etag == null || etag.isEmpty()) return false;
+		String inm = req.getHeader("If-None-Match");
+		if (inm == null || inm.isBlank()) return false;
+		String target = normalizeEtag(etag);
+		for (String token : inm.split(",")) {
+			String clean = token.trim();
+			if ("*".equals(clean) || target.equals(normalizeEtag(clean))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static String normalizeEtag(String raw) {
+		String s = raw == null ? "" : raw.trim();
+		if (s.startsWith("W/")) s = s.substring(2).trim();
+		if (s.length() >= 2 && s.startsWith("\"") && s.endsWith("\"")) {
+			s = s.substring(1, s.length() - 1);
+		}
+		return s;
 	}
 
 	private String[] extractCredentials(HttpServletRequest req, String userHeader, String passHeader, String qUser, String qPass) {

@@ -105,9 +105,29 @@ async function initApp() {
   bindMqttSyncUsersModalEvents();
   bindRemoteAauRestartModalEvents();
   renderAll(true);
-  await refreshStudioStreamerStatus();
-  window.addEventListener("pageshow", refreshStudioStreamerStatus);
-  setInterval(refreshStudioStreamerStatus, 4000);
+  if (typeof EventSource === "function") {
+    connectStudioHubStream();
+    window.addEventListener("pageshow", () => {
+      if (!document.hidden) connectStudioHubStream();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        closeStudioHubStream();
+      } else {
+        connectStudioHubStream();
+      }
+    });
+    window.addEventListener("beforeunload", closeStudioHubStream);
+  } else {
+    await refreshStudioStreamerStatus();
+    window.addEventListener("pageshow", refreshStudioStreamerStatus);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) refreshStudioStreamerStatus();
+    });
+    setInterval(() => {
+      if (!document.hidden) refreshStudioStreamerStatus();
+    }, 4000);
+  }
 }
 
 function isStreamNodeConnected(node) {
@@ -163,27 +183,83 @@ function updateStudioStreamerPill() {
   }
 }
 
+let studioHubEventSource = null;
+let studioHubReconnectTimer = null;
+
+function applyStudioStreamerData(data) {
+  if (!data || typeof data !== "object") return;
+  const prevJson = JSON.stringify(appState.streamerStatus);
+  appState.streamerStatus = {
+    connected: Boolean(data.connected),
+    streamerUrl: data.streamerUrl || "",
+    attachedIndices: Array.isArray(data.attachedIndices) ? data.attachedIndices : [],
+    streamNodes: Array.isArray(data.streamNodes) ? data.streamNodes : [],
+  };
+  updateStudioStreamerPill();
+  if (prevJson !== JSON.stringify(appState.streamerStatus)) {
+    renderSidebarNodes();
+    const activeNode = appState.model?.nodes?.[appState.selectedNodeIdx];
+    const existingBanner = document.getElementById("streamWorkspaceBanner");
+    if (activeNode && activeNode.type === "STREAM" && existingBanner) {
+      existingBanner.outerHTML = renderStudioStreamerBannerHtml(activeNode);
+    }
+  }
+}
+
+function closeStudioHubStream() {
+  if (studioHubReconnectTimer) {
+    clearTimeout(studioHubReconnectTimer);
+    studioHubReconnectTimer = null;
+  }
+  if (studioHubEventSource) {
+    try {
+      studioHubEventSource.close();
+    } catch (_) {}
+    studioHubEventSource = null;
+  }
+}
+
+function connectStudioHubStream() {
+  if (studioHubEventSource || typeof EventSource !== "function" || document.hidden) return;
+  let es;
+  try {
+    es = new EventSource("/api/system/hub/stream?includeResources=0&includeConfig=0");
+  } catch (_) {
+    refreshStudioStreamerStatus();
+    return;
+  }
+  studioHubEventSource = es;
+  const onHub = (e) => {
+    if (studioHubEventSource !== es) return;
+    try {
+      const payload = JSON.parse(e.data || "{}");
+      if (payload && payload.streamer) {
+        applyStudioStreamerData(payload.streamer);
+      }
+    } catch (_) {}
+  };
+  es.addEventListener("snapshot", onHub);
+  es.addEventListener("status", onHub);
+  es.onerror = () => {
+    if (studioHubEventSource !== es) return;
+    if (es.readyState === EventSource.CLOSED) {
+      closeStudioHubStream();
+      if (!document.hidden && !studioHubReconnectTimer) {
+        studioHubReconnectTimer = setTimeout(() => {
+          studioHubReconnectTimer = null;
+          if (!document.hidden) connectStudioHubStream();
+        }, 5000);
+      }
+    }
+  };
+}
+
 async function refreshStudioStreamerStatus() {
   try {
     const res = await fetch("/api/streamer/status", { cache: "no-store" });
     if (!res.ok) return;
     const data = await res.json();
-    const prevJson = JSON.stringify(appState.streamerStatus);
-    appState.streamerStatus = {
-      connected: Boolean(data.connected),
-      streamerUrl: data.streamerUrl || "",
-      attachedIndices: Array.isArray(data.attachedIndices) ? data.attachedIndices : [],
-      streamNodes: Array.isArray(data.streamNodes) ? data.streamNodes : [],
-    };
-    updateStudioStreamerPill();
-    if (prevJson !== JSON.stringify(appState.streamerStatus)) {
-      renderSidebarNodes();
-      const activeNode = appState.model?.nodes?.[appState.selectedNodeIdx];
-      const existingBanner = document.getElementById("streamWorkspaceBanner");
-      if (activeNode && activeNode.type === "STREAM" && existingBanner) {
-        existingBanner.outerHTML = renderStudioStreamerBannerHtml(activeNode);
-      }
-    }
+    applyStudioStreamerData(data);
   } catch (_) {}
 }
 

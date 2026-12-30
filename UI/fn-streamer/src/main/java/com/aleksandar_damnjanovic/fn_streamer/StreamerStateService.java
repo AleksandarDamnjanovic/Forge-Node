@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Service
 public class StreamerStateService {
@@ -259,21 +260,94 @@ public class StreamerStateService {
 		return m;
 	}
 
+	public static final String ATTR_MIN_INTERVAL_MS = "fnMinIntervalMs";
+	public static final String ATTR_LAST_SENT_AT_MS = "fnLastSentAtMs";
+	public static final String ATTR_VIEWER_EVENTS = "fnViewerEvents";
+
 	public void broadcastBinary(String topic, String varName, byte[] payload) {
 		ChannelState cs = getChannel(topic, varName);
 		if (cs == null || !cs.open) {
 			return;
 		}
+		boolean throttleAllowed = isImageFrameExtension(cs.extension);
+		long now = System.currentTimeMillis();
 		BinaryMessage msg = new BinaryMessage(payload);
 		for (WebSocketSession s : cs.feedSessions) {
-			if (s.isOpen()) {
-				try {
-					synchronized (s) {
-						s.sendMessage(msg);
-					}
-				} catch (Exception ignored) {
-				}
+			if (!s.isOpen()) {
+				continue;
 			}
+			if (throttleAllowed && shouldThrottleSession(s, now)) {
+				continue;
+			}
+			try {
+				synchronized (s) {
+					s.sendMessage(msg);
+				}
+			} catch (Exception ignored) {
+			}
+		}
+	}
+
+	private static boolean isImageFrameExtension(String ext) {
+		if (ext == null) return false;
+		String lower = ext.trim().toLowerCase(Locale.ROOT);
+		return ".jpg".equals(lower)
+				|| ".jpeg".equals(lower)
+				|| ".png".equals(lower)
+				|| ".webp".equals(lower)
+				|| ".gif".equals(lower)
+				|| ".bmp".equals(lower);
+	}
+
+	private static boolean shouldThrottleSession(WebSocketSession s, long nowMs) {
+		Object minObj = s.getAttributes().get(ATTR_MIN_INTERVAL_MS);
+		if (!(minObj instanceof Number n) || n.longValue() <= 0L) {
+			return false;
+		}
+		long minInterval = n.longValue();
+		Object lastObj = s.getAttributes().get(ATTR_LAST_SENT_AT_MS);
+		AtomicLong lastAt;
+		if (lastObj instanceof AtomicLong existing) {
+			lastAt = existing;
+		} else {
+			lastAt = new AtomicLong(0L);
+			s.getAttributes().put(ATTR_LAST_SENT_AT_MS, lastAt);
+		}
+		long prev = lastAt.get();
+		if (prev > 0L && (nowMs - prev) < minInterval) {
+			return true;
+		}
+		lastAt.set(nowMs);
+		return false;
+	}
+
+	public void notifyIngestViewerState(ChannelState cs) {
+		if (cs == null) return;
+		int viewers = cs.feedSessions.size();
+		boolean active = viewers > 0;
+		String json = "{\"type\":\"viewer_state\",\"viewers\":" + viewers + ",\"active\":" + active + "}";
+		TextMessage msg = new TextMessage(json);
+		for (WebSocketSession ingest : cs.ingestSessions) {
+			sendViewerStateMessage(ingest, msg);
+		}
+	}
+
+	public void sendViewerStateToSession(ChannelState cs, WebSocketSession ingestSession) {
+		if (cs == null || ingestSession == null) return;
+		int viewers = cs.feedSessions.size();
+		boolean active = viewers > 0;
+		String json = "{\"type\":\"viewer_state\",\"viewers\":" + viewers + ",\"active\":" + active + "}";
+		sendViewerStateMessage(ingestSession, new TextMessage(json));
+	}
+
+	private static void sendViewerStateMessage(WebSocketSession session, TextMessage msg) {
+		if (session == null || !session.isOpen()) return;
+		if (!Boolean.TRUE.equals(session.getAttributes().get(ATTR_VIEWER_EVENTS))) return;
+		try {
+			synchronized (session) {
+				session.sendMessage(msg);
+			}
+		} catch (Exception ignored) {
 		}
 	}
 

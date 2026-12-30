@@ -212,6 +212,12 @@ class MqttBridgeState:
         else:
             broker_cert_path = resolve_cert_path(broker_cert_path, "broker.crt")
 
+        if not ca_cert_path or not os.path.isfile(ca_cert_path) or not broker_cert_path or not os.path.isfile(broker_cert_path):
+            raise RuntimeError(
+                "Certificates are not present (missing ca.crt or broker.crt). "
+                "Please create, restore, or upload certificates in SHARED/ before connecting."
+            )
+
         with self.lock:
             self.last_error = ""
             if hasattr(mqttClient, "CallbackAPIVersion"):

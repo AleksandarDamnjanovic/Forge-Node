@@ -230,6 +230,21 @@ class running(threading.Thread):
 
   # 📎 entry point
 if __name__ == "__main__":
+    missing_certs = [
+        f"{label} ({path})"
+        for label, path in (
+            ("ca.crt", support.certificate),
+            ("broker.key", support.serverKey),
+            ("broker.crt", support.serverCertificate),
+        )
+        if not path or not os.path.isfile(path)
+    ]
+    if missing_certs:
+        msg = "Certificates are not present (" + ", ".join(missing_certs) + "). AAU cannot run without certificates."
+        logit(msg, 2)
+        print(f"ERROR: {msg}", file=sys.stderr)
+        sys.exit(1)
+
     script.buildAll()
     script.refresh(emit_telemetry=False)
     monitor_tracker.seed_baseline(support.nodes)

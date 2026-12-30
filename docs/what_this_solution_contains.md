@@ -21,8 +21,7 @@ Forge-Node is a complete, self-contained system. It includes the following main 
   - **Telemetry, Analytics & Spark Resource Monitor** (`telemetry.html` & Main Dashboard): Configurable SQLite telemetry (`SHARED/monitor.sql`), interactive ggplot-style multi-plot Vega-Lite charts, Analytic Tables, and local Spark-only CPU, Heap/RSS RAM, Spark Disk, and **Internal (Docker) vs External** per-component network monitoring (with always-visible table persistence and service deactivation controls for AAU, API Bridge, Media Streamer, and AI/LLM).
   - **Numerical Numpads**: PIN-protected locks that trigger `[phase]` routines or gate Delegates, 2D Visuals, and User Dashboards (overriding underlying credentials).
 
-- **Android Applications**  
-  - **`AdminAndroid`**: Native Android administration app for managing scripts, monitoring MQTT, and configuring Forge Node from your phone.
+- **Android Application**  
   - **`DelegateAndroid` (`FN Delegate`)**: User-facing Android app supporting `[DELEGATE]` nodes, **2D Visuals**, **User Dashboards (`/u/{slug}`)**, and **Numpad** locks with SHA-256 / ETag payload and image caching. It mirrors User Dashboard layouts cleanly across compact portrait/landscape tiles and full-screen interactive Focus views (including Single Elements, multi-plot analytics, Analytic Tables, and Spark Network Resources Monitor tables).
 
 - **AI Skill**  

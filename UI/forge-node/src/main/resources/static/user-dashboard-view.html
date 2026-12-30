@@ -390,6 +390,9 @@
         align-self: start;
       }
       body.ud-android .ud-grid .ud-panel-card.ud-card-viz2d,
+      body.ud-android .ud-grid .ud-panel-card.ud-card-analytics,
+      body.ud-android .ud-grid .ud-panel-card.ud-card-analytics-table,
+      body.ud-android .ud-grid .ud-panel-card.ud-card-system-res,
       body.ud-android .ud-grid .ud-panel-card.ud-row-has-viz2d {
         aspect-ratio: auto !important;
         height: 100% !important;
@@ -426,11 +429,28 @@
       overflow: hidden;
       cursor: pointer;
     }
-    body.ud-android .ud-grid .ud-panel-card.ud-card-viz2d {
+    body.ud-android .ud-grid .ud-panel-card.ud-card-viz2d,
+    body.ud-android .ud-grid .ud-panel-card.ud-card-analytics,
+    body.ud-android .ud-grid .ud-panel-card.ud-card-analytics-table,
+    body.ud-android .ud-grid .ud-panel-card.ud-card-system-res {
       aspect-ratio: auto !important;
       height: auto !important;
       min-height: 0 !important;
       max-height: none !important;
+    }
+    body.ud-android .ud-grid .ud-panel-card.ud-card-analytics .ud-card-body,
+    body.ud-android .ud-grid .ud-panel-card.ud-card-analytics-table .ud-card-body,
+    body.ud-android .ud-grid .ud-panel-card.ud-card-system-res .ud-card-body {
+      overflow: visible;
+      justify-content: flex-start;
+      text-align: left;
+      align-items: stretch;
+    }
+    body.ud-android .ud-grid .ud-panel-card.ud-card-analytics .ud-card-body > *,
+    body.ud-android .ud-grid .ud-panel-card.ud-card-analytics-table .ud-card-body > *,
+    body.ud-android .ud-grid .ud-panel-card.ud-card-system-res .ud-card-body > * {
+      margin-top: 0;
+      margin-bottom: 0;
     }
     body.ud-android .ud-grid .ud-panel-card.ud-card-viz2d .ud-card-body {
       overflow: visible;
@@ -493,31 +513,29 @@
       pointer-events: none;
     }
     body.ud-android .ud-grid .ud-panel-card .ud-card-body:has(.ud-charts-wrap) {
-      overflow: hidden;
+      overflow: visible;
     }
     body.ud-android .ud-grid .ud-panel-card .ud-charts-wrap {
-      height: 100%;
-      max-height: 100%;
+      height: auto;
+      max-height: none;
       min-height: 0;
+      max-width: 100%;
+      min-width: 0;
+      gap: 8px;
+      justify-content: flex-start;
+    }
+    body.ud-android .ud-grid .ud-panel-card .ud-charts-wrap .ud-subplot-slot {
+      flex: 0 0 auto;
+      min-height: 0;
+      max-height: none;
       max-width: 100%;
       min-width: 0;
       gap: 4px;
-      justify-content: center;
-      overflow: hidden;
-    }
-    body.ud-android .ud-grid .ud-panel-card .ud-charts-wrap .ud-subplot-slot {
-      flex: 1 1 0;
-      min-height: 0;
-      max-height: 100%;
-      max-width: 100%;
-      min-width: 0;
-      gap: 2px;
-      overflow: hidden;
-      justify-content: center;
+      justify-content: flex-start;
     }
     body.ud-android .ud-grid .ud-panel-card .ud-charts-wrap .ud-subplot-title {
-      font-size: 9.5px;
-      line-height: 1.1;
+      font-size: 11px;
+      line-height: 1.25;
       flex-shrink: 0;
       white-space: nowrap;
       overflow: hidden;
@@ -525,32 +543,28 @@
       max-width: 100%;
     }
     body.ud-android .ud-grid .ud-panel-card .ud-chart-host {
-      min-height: 0 !important;
-      height: 100%;
-      max-height: 100%;
-      flex: 1 1 0;
+      min-height: 140px !important;
+      height: auto;
+      max-height: none;
+      flex: 0 0 auto;
       width: 100%;
       max-width: 100%;
       min-width: 0;
-      overflow: hidden;
+      overflow: visible;
     }
     body.ud-android .ud-grid .ud-panel-card .ud-chart-host > div,
     body.ud-android .ud-grid .ud-panel-card .ud-chart-host .vega-embed {
       width: 100%;
-      height: 100%;
+      height: auto;
       max-width: 100%;
-      max-height: 100%;
       display: flex !important;
       align-items: center !important;
       justify-content: center !important;
-      overflow: hidden;
     }
     body.ud-android .ud-grid .ud-panel-card .ud-chart-host .vega-embed svg,
     body.ud-android .ud-grid .ud-panel-card .ud-chart-host .vega-embed canvas {
       max-width: 100% !important;
-      max-height: 100% !important;
-      width: auto !important;
-      height: auto !important;
+      display: block !important;
     }
     body.ud-android .ud-grid .ud-panel-card .ud-map-svg {
       min-height: 110px;
@@ -617,7 +631,7 @@
     }
     .ud-focus-card {
       width: 100%;
-      flex: 1 1 auto;
+      flex: 1 0 auto;
       min-height: 0;
       display: flex;
       flex-direction: column;
@@ -665,10 +679,58 @@
       white-space: normal;
       word-break: break-word;
     }
+    .ud-focus-card > .ud-charts-wrap,
+    .ud-focus-card > .ud-tbl-widget,
+    .ud-focus-card > .ud-res-wrap {
+      margin-top: 0;
+      margin-bottom: 0;
+      flex: 0 0 auto;
+      min-height: auto;
+    }
+    body.ud-android .ud-focus-card .ud-res-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (orientation: landscape) {
+      body.ud-android .ud-focus-card .ud-res-grid {
+        grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+        gap: 10px;
+      }
+    }
+    body.ud-android .ud-focus-card .ud-res-tile {
+      padding: 10px 12px;
+      gap: 6px;
+    }
+    body.ud-android .ud-focus-card .ud-res-tile-top {
+      flex-wrap: wrap;
+      gap: 4px 6px;
+    }
+    body.ud-android .ud-focus-card .ud-res-label {
+      font-size: calc(var(--ud-font-size) * 0.84);
+    }
+    body.ud-android .ud-focus-card .ud-res-pct {
+      font-size: calc(var(--ud-font-size) * 1.04);
+    }
+    body.ud-android .ud-focus-card .ud-net-io-row {
+      flex-wrap: wrap;
+      gap: 4px 8px;
+    }
+    body.ud-android .ud-focus-card .ud-net-breakdown:not(.hidden) {
+      flex: 0 0 auto;
+      width: 100%;
+      min-height: 300px;
+      max-height: none;
+      overflow-x: auto;
+    }
+    body.ud-android .ud-focus-card .ud-net-breakdown .ud-net-table th,
+    body.ud-android .ud-focus-card .ud-net-breakdown .ud-net-table td {
+      padding: 8px 10px;
+      font-size: calc(var(--ud-font-size) * 0.84);
+    }
     body.ud-android .ud-chart-host {
       width: 100%;
-      min-height: 0 !important;
-      overflow: hidden;
+      min-height: 180px !important;
+      overflow: visible;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -677,7 +739,7 @@
     body.ud-android .ud-focus-card .ud-chart-host .vega-embed svg,
     body.ud-android .ud-focus-card .ud-chart-host .vega-embed canvas {
       max-width: 100% !important;
-      height: auto !important;
+      display: block !important;
     }
     .ud-card-head {
       display: flex;
@@ -1244,15 +1306,16 @@
       color: var(--text-muted);
     }
     body.ud-android .ud-android-compact-tile .ud-res-grid {
-      grid-template-columns: 1fr;
-      gap: 6px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
     }
     body.ud-android .ud-android-compact-tile .ud-res-tile {
-      padding: 7px 10px;
-      gap: 4px;
+      padding: 8px 10px;
+      gap: 5px;
     }
     body.ud-android .ud-android-compact-tile .ud-res-head {
-      display: none;
+      display: flex;
+      font-size: 11px;
     }
     .ud-net-io-row {
       display: flex;
@@ -1428,7 +1491,9 @@
       display: none;
     }
     body.ud-android .ud-android-compact-tile .ud-net-breakdown.is-always-shown {
-      max-height: 165px;
+      flex: 0 0 auto;
+      min-height: 220px;
+      max-height: 460px;
       overflow: auto;
       width: 100%;
     }
@@ -1642,13 +1707,13 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="/script-editor/parser.js?v=13"></script>
-  <script src="/script-editor/node-map-core.js"></script>
+  <script src="/script-editor/node-map-core.js?v=4"></script>
   <script src="/viz-2d-live.js"></script>
   <script src="/vendor/vega/vega.min.js"></script>
   <script src="/vendor/vega/vega-lite.min.js"></script>
   <script src="/vendor/vega/vega-embed.min.js"></script>
   <script src="/vendor/vega/vega-themes.min.js"></script>
-  <script src="/analytics-charts.js?v=8"></script>
-  <script src="/user-dashboard-view.js?v=23"></script>
+  <script src="/analytics-charts.js?v=11"></script>
+  <script src="/user-dashboard-view.js?v=30"></script>
 </body>
 </html>

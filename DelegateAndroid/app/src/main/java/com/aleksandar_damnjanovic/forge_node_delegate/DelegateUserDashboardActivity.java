@@ -12,10 +12,13 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -30,6 +33,13 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import org.json.JSONObject;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -96,6 +106,25 @@ public class DelegateUserDashboardActivity extends AppCompatActivity {
             return;
         }
         super.onBackPressed();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            webView.onResume();
+            webView.resumeTimers();
+            webView.evaluateJavascript("window.__udOnAppResume && window.__udOnAppResume();", null);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (webView != null) {
+            webView.onPause();
+            webView.pauseTimers();
+        }
+        super.onPause();
     }
 
     @Override
@@ -243,10 +272,47 @@ public class DelegateUserDashboardActivity extends AppCompatActivity {
                     progressBar.setProgress(newProgress);
                 }
             }
+
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage cm) {
+                if (cm != null && cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    android.util.Log.w("FnDelegateWeb", cm.message() + " (" + cm.sourceId() + ":" + cm.lineNumber() + ")");
+                }
+                return super.onConsoleMessage(cm);
+            }
         });
 
         final String expectedHost = DelegateApiClient.extractHost(profile.serverUrl);
+        final Set<String> bundledVegaFiles = new HashSet<>(Arrays.asList(
+                "vega.min.js",
+                "vega-lite.min.js",
+                "vega-embed.min.js",
+                "vega-themes.min.js"
+        ));
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri uri = request != null ? request.getUrl() : null;
+                String method = request != null ? request.getMethod() : null;
+                if (uri != null && (method == null || "GET".equalsIgnoreCase(method))) {
+                    String path = uri.getPath();
+                    if (path != null && path.startsWith("/vendor/vega/")) {
+                        String fileName = path.substring("/vendor/vega/".length());
+                        if (bundledVegaFiles.contains(fileName)) {
+                            try {
+                                InputStream is = getAssets().open("vendor/vega/" + fileName);
+                                Map<String, String> headers = new HashMap<>();
+                                headers.put("Cache-Control", "public, max-age=2592000");
+                                headers.put("Access-Control-Allow-Origin", "*");
+                                return new WebResourceResponse("application/javascript", "UTF-8", 200, "OK", headers, is);
+                            } catch (IOException ignored) {
+                            }
+                        }
+                    }
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request != null ? request.getUrl() : null;
@@ -270,6 +336,13 @@ public class DelegateUserDashboardActivity extends AppCompatActivity {
                     handler.proceed();
                 } else {
                     handler.cancel();
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && error != null) {
+                    android.util.Log.w("FnDelegateWeb", "HTTP/WebView error on " + request.getUrl() + ": " + error.getDescription());
                 }
             }
         });
@@ -498,7 +571,10 @@ public class DelegateUserDashboardActivity extends AppCompatActivity {
                     txtSubtitle.setText("/u/" + slug + userNote + (host.isEmpty() ? "" : (" · " + host)));
                 }
                 if (forceReload) {
+                    webView.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
                     webView.clearCache(true);
+                } else {
+                    webView.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
                 }
                 if (forceReload && targetUrl.equals(webView.getUrl())) {
                     webView.reload();

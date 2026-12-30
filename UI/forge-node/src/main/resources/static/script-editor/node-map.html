@@ -268,7 +268,7 @@
   <div class="hud-tooltip hidden" id="hudTooltip"></div>
 
   <script src="parser.js?v=4"></script>
-  <script src="node-map-core.js?v=1"></script>
+  <script src="node-map-core.js?v=4"></script>
   <script>
     const svg = document.getElementById("mapSvg");
     const stage = document.getElementById("mapStage");
@@ -302,6 +302,7 @@
       stage,
       interactive: true,
       autoFitViewBox: false,
+      useHubStream: true,
       pollMs: 4000,
       onShowTooltip: showTooltip,
       onHideTooltip: hideTooltip,

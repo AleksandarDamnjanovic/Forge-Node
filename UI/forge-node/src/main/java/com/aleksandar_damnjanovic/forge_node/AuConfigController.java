@@ -58,6 +58,10 @@ public class AuConfigController {
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private NetworkTrafficTracker networkTrafficTracker;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	@org.springframework.context.annotation.Lazy
+	private MqttBridgeController mqttBridgeController;
+
 	private void mirrorToFullConfiguration() {
 		if (instanceConfigController != null) {
 			instanceConfigController.mirrorIfPreconfiguredAndPresent();
@@ -517,33 +521,41 @@ public class AuConfigController {
 		}
 	}
 
+	record AuCommandResult(boolean ok, int status, String response, String error) {}
+
 	@PostMapping(value = "/command", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<Map<String, Object>> executeAuCommand(@RequestBody(required = false) Map<String, Object> body) {
-		if (!this.exposeAu) {
-			return ResponseEntity.status(403).body(Map.of(
+		String command = body == null ? "" : stringVal(body.get("command"));
+		AuCommandResult res = executeCommandInternal(command, true);
+		if (!res.ok()) {
+			return ResponseEntity.status(res.status()).body(Map.of(
 					"ok", false,
-					"error", "Expose AU is disabled on this Forge Node instance."
+					"error", res.error()
 			));
+		}
+		return ResponseEntity.ok(Map.of(
+				"ok", true,
+				"response", res.response()
+		));
+	}
+
+	AuCommandResult executeCommandInternal(String command, boolean recordAiAudit) {
+		if (!this.exposeAu) {
+			return new AuCommandResult(false, 403, "", "Expose AU is disabled on this Forge Node instance.");
 		}
 		if (!isLocalAuRunning()) {
-			return ResponseEntity.status(503).body(Map.of(
-					"ok", false,
-					"error", "AU server is not currently running. Start AU in the Forge Node Dashboard first."
-			));
+			return new AuCommandResult(false, 503, "", "AU server is not currently running. Start AU in the Forge Node Dashboard first.");
 		}
-		String command = body == null ? "" : stringVal(body.get("command"));
-		if (command.isEmpty()) {
-			return ResponseEntity.badRequest().body(Map.of(
-					"ok", false,
-					"error", "Missing 'command' in request body."
-			));
+		String cleanCmd = command == null ? "" : command.trim();
+		if (cleanCmd.isEmpty()) {
+			return new AuCommandResult(false, 400, "", "Missing 'command' in request body.");
 		}
 		synchronized (auCommandLock) {
 			try (Socket socket = new Socket()) {
 				socket.connect(new InetSocketAddress("127.0.0.1", this.auPort), 5000);
 				socket.setSoTimeout(15000);
 				OutputStream out = socket.getOutputStream();
-				out.write(command.getBytes(StandardCharsets.UTF_8));
+				out.write(cleanCmd.getBytes(StandardCharsets.UTF_8));
 				out.flush();
 
 				InputStream in = socket.getInputStream();
@@ -555,29 +567,20 @@ public class AuConfigController {
 				}
 				String respText = buffer.toString(StandardCharsets.UTF_8).trim();
 				if (networkTrafficTracker != null) {
-					long tx = command.getBytes(StandardCharsets.UTF_8).length;
+					long tx = cleanCmd.getBytes(StandardCharsets.UTF_8).length;
 					long rx = buffer.size();
 					networkTrafficTracker.recordComponentExchange(
 							NetworkTrafficTracker.PART_API_BRIDGE_INTERNAL, tx, rx, true, true);
 				}
 				if (respText.isEmpty()) {
-					return ResponseEntity.status(502).body(Map.of(
-							"ok", false,
-							"error", "Empty response received from AU server."
-					));
+					return new AuCommandResult(false, 502, "", "Empty response received from AU server.");
 				}
-				if (monitorService != null) {
-					monitorService.recordAdminAction("AI Tool Executed", "au_command=" + (command.length() > 200 ? command.substring(0, 200) + "..." : command));
+				if (recordAiAudit && monitorService != null) {
+					monitorService.recordAdminAction("AI Tool Executed", "au_command=" + (cleanCmd.length() > 200 ? cleanCmd.substring(0, 200) + "..." : cleanCmd));
 				}
-				return ResponseEntity.ok(Map.of(
-						"ok", true,
-						"response", respText
-				));
+				return new AuCommandResult(true, 200, respText, "");
 			} catch (Exception e) {
-				return ResponseEntity.status(502).body(Map.of(
-						"ok", false,
-						"error", "Failed to communicate with local AU server on 127.0.0.1:" + this.auPort + " (" + e.getMessage() + ")"
-				));
+				return new AuCommandResult(false, 502, "", "Failed to communicate with local AU server on 127.0.0.1:" + this.auPort + " (" + e.getMessage() + ")");
 			}
 		}
 	}
@@ -817,6 +820,34 @@ public class AuConfigController {
 		}
 
 		String auConfigError = validateStoredAuConfig();
+		boolean sharedMissing = mqttBridgeController != null
+				? !mqttBridgeController.areSharedCertificatesPresent()
+				: (!Files.isRegularFile(resolveProjectRoot().resolve("SHARED/ca.crt"))
+						|| !Files.isRegularFile(resolveProjectRoot().resolve("SHARED/broker.crt"))
+						|| !Files.isRegularFile(resolveProjectRoot().resolve("SHARED/broker.key")));
+		if (auConfigError != null) {
+			if (sharedMissing) {
+				String sharedCertErr = mqttBridgeController != null
+						? mqttBridgeController.missingSharedCertificatesMessage()
+						: "Certificates are not present in SHARED/ (ca.crt, broker.crt, broker.key). Forge Node cannot run without certificates — please create, restore, or upload certificates first.";
+				this.lastAuError = sharedCertErr;
+				return ResponseEntity.badRequest().body(Map.of(
+						"ok", false,
+						"auRunning", false,
+						"auConfigured", false,
+						"certsPresent", false,
+						"auPort", requestedPort,
+						"error", sharedCertErr
+				));
+			}
+			return ResponseEntity.badRequest().body(Map.of(
+					"ok", false,
+					"auRunning", false,
+					"auConfigured", false,
+					"auPort", requestedPort,
+					"error", auConfigError
+			));
+		}
 		if (auConfigError != null) {
 			return ResponseEntity.badRequest().body(Map.of(
 					"ok", false,
@@ -997,6 +1028,10 @@ public class AuConfigController {
 	}
 
 	// --- Package-private helpers for InstanceConfigController ---
+
+	Path resolveContainerRoot() {
+		return resolveProjectRoot();
+	}
 
 	boolean isExposeAu() {
 		return exposeAu;

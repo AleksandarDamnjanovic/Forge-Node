@@ -751,6 +751,13 @@
       </div>
     </div>
     <div class="card-body" id="hubCardBody">
+      <div id="missingCertsBanner" class="span-3 startup-error-banner hidden" role="alert" style="padding:12px 14px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;flex-direction:column;gap:4px;min-width:0;flex:1;">
+          <strong style="font-size:13px;">🔐 Certificates Are Not Present — Forge Node Cannot Run</strong>
+          <span id="missingCertsBannerText" style="font-size:12px;line-height:1.45;">Certificates (<code>ca.crt</code>, <code>broker.crt</code>, <code>broker.key</code>) are missing in <code>SHARED/</code>. No service can start until certificates are created, restored, or uploaded.</span>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="btnJumpToCerts" style="flex-shrink:0;">Go to Certificates</button>
+      </div>
       <div class="subcard span-2" id="visualizationSectionCard" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
         <div style="display:flex;flex-direction:column;gap:8px;">
           <div class="subcard-top">
@@ -910,7 +917,7 @@
         </div>
       </div>
 
-      <div class="subcard span-1" style="display:flex;flex-direction:column;justify-content:space-between;">
+      <div class="subcard span-1" id="certsCard" style="display:flex;flex-direction:column;justify-content:space-between;">
         <a href="script-editor/index.html" style="text-decoration:none;color:inherit;cursor:pointer;display:flex;flex-direction:column;gap:8px;flex:1;">
           <div class="subcard-top">
             <span class="card-title">📝 .fn Script Studio</span>
@@ -922,7 +929,7 @@
         </a>
       </div>
 
-      <div class="subcard span-1" style="display:flex;flex-direction:column;justify-content:space-between;">
+      <div class="subcard span-1" id="certsCard" style="display:flex;flex-direction:column;justify-content:space-between;">
         <a href="mqtt-monitor/index.html" style="text-decoration:none;color:inherit;cursor:pointer;display:flex;flex-direction:column;gap:8px;">
           <div class="subcard-top">
             <span class="card-title">📡 MQTT Real-Time Monitor</span>
@@ -955,7 +962,7 @@
         </div>
       </div>
 
-      <div class="subcard span-1" style="display:flex;flex-direction:column;justify-content:space-between;">
+      <div class="subcard span-1" id="certsCard" style="display:flex;flex-direction:column;justify-content:space-between;">
         <div style="display:flex;flex-direction:column;gap:8px;">
           <div class="subcard-top">
             <span class="card-title">⚙️ Auxiliary Automation Unit (AAU)</span>
@@ -1162,7 +1169,7 @@
         </div>
       </div>
 
-      <div class="subcard span-1" style="display:flex;flex-direction:column;justify-content:space-between;">
+      <div class="subcard span-1" id="certsCard" style="display:flex;flex-direction:column;justify-content:space-between;">
         <div style="display:flex;flex-direction:column;gap:8px;">
           <div class="subcard-top">
             <span class="card-title">🔐 Certificates</span>
@@ -1245,6 +1252,13 @@
                 <span data-fn-icon="refresh">🔄</span>
               </button>
             </div>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px dashed var(--border);">
+            <span style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Public Broadcast</span>
+            <a href="/public-broadcast.html" id="btnPublicBroadcast" class="btn btn-secondary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;gap:5px;" title="Configure AU Public Broadcast URLs">
+              <span>📡 Public Broadcast</span>
+            </a>
           </div>
 
           <div id="exposeAuControlsWrap" class="hidden" style="display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px dashed var(--border);">
@@ -1856,7 +1870,7 @@
 
     async function fetchAauLogs(force = false) {
       const modalOpen = aauLogsModal && !aauLogsModal.classList.contains("hidden");
-      if (!force && !modalOpen) return;
+      if (!force && (!modalOpen || document.hidden)) return;
       try {
         const res = await fetch("/api/aau/logs", { cache: "no-store" });
         if (res.ok) {
@@ -2010,6 +2024,12 @@
 
     btnStartAu.addEventListener("click", async () => {
       if (!chkExposeAu.checked || isAuRunning || isAuStarting) return;
+      if (!(await ensureCertificatesPresentOrAlert("start AU", {
+        banner: auErrorBanner,
+        titleEl: auErrorTitle,
+        detailsEl: auErrorDetails,
+        title: "Cannot start AU — Certificates missing"
+      }))) return;
       if (!isAuConfigured) {
         showToast("AU configuration is not set. Please configure AU first.");
         return;
@@ -2171,6 +2191,12 @@
 
     btnStartLocalAau.addEventListener("click", async () => {
       if (chkRemoteAau.checked || isLocalRunning) return;
+      if (!(await ensureCertificatesPresentOrAlert("start Local AAU", {
+        banner: aauErrorBanner,
+        titleEl: aauErrorTitle,
+        detailsEl: aauErrorDetails,
+        title: "Cannot start Local AAU — Certificates missing"
+      }))) return;
       btnStartLocalAau.disabled = true;
       btnStartLocalAau.innerHTML = '<span data-fn-icon="refresh">🔄</span>';
       btnStartLocalAau.setAttribute("data-tooltip", "Starting Local AAU…");
@@ -2208,56 +2234,68 @@
       updateAauControls();
     });
 
+    function applyAauStatusData(data, initRemoteCheckbox = false) {
+      if (!data) return;
+      if (initRemoteCheckbox) {
+        chkRemoteAau.checked = Boolean(data.remoteAau);
+      }
+      isLocalRunning = Boolean(data.localAauRunning);
+      const errMsg = typeof data.lastError === "string" ? data.lastError.trim() : "";
+      if (isLocalRunning) {
+        lastShownAauError = "";
+        hideServiceError(aauErrorBanner);
+      } else if (errMsg && errMsg !== lastShownAauError) {
+        lastShownAauError = errMsg;
+        showServiceError(aauErrorBanner, aauErrorTitle, aauErrorDetails, "Local AAU failed to start or stopped", errMsg);
+        showToast("Local AAU failed: see warning in AAU panel", true);
+      }
+      updateAauControls();
+    }
+
     async function refreshAauStatus(initRemoteCheckbox = false) {
       try {
         const res = await fetch("/api/aau/status", { cache: "no-store" });
         if (res.ok) {
-          const data = await res.json();
-          if (initRemoteCheckbox) {
-            chkRemoteAau.checked = Boolean(data.remoteAau);
-          }
-          isLocalRunning = Boolean(data.localAauRunning);
-          const errMsg = typeof data.lastError === "string" ? data.lastError.trim() : "";
-          if (isLocalRunning) {
-            lastShownAauError = "";
-            hideServiceError(aauErrorBanner);
-          } else if (errMsg && errMsg !== lastShownAauError) {
-            lastShownAauError = errMsg;
-            showServiceError(aauErrorBanner, aauErrorTitle, aauErrorDetails, "Local AAU failed to start or stopped", errMsg);
-            showToast("Local AAU failed: see warning in AAU panel", true);
-          }
+          applyAauStatusData(await res.json(), initRemoteCheckbox);
+          return;
         }
       } catch (_) {}
       updateAauControls();
+    }
+
+    function applyAuStatusData(data, initAuControls = false) {
+      if (!data) return;
+      if (initAuControls) {
+        if (data.exposeAu !== undefined) {
+          chkExposeAu.checked = Boolean(data.exposeAu);
+        }
+        if (data.auPort) {
+          activeAuPort = Number(data.auPort);
+          inpAuPort.value = activeAuPort;
+        }
+      }
+      isAuRunning = Boolean(data.auRunning);
+      isAuConfigured = Boolean(data.auConfigured);
+      if (data.auPort) activeAuPort = Number(data.auPort);
+      if (data.apiKey) activeAuApiKey = String(data.apiKey);
+      const errMsg = typeof data.lastError === "string" ? data.lastError.trim() : "";
+      if (isAuRunning) {
+        lastShownAuError = "";
+        hideServiceError(auErrorBanner);
+      } else if (errMsg && errMsg !== lastShownAuError) {
+        lastShownAuError = errMsg;
+        showServiceError(auErrorBanner, auErrorTitle, auErrorDetails, "AU failed to start or stopped", errMsg);
+        showToast("AU failed: see warning in Expose AU panel", true);
+      }
+      updateExposeAuControls();
     }
 
     async function refreshAuStatus(initAuControls = false) {
       try {
         const res = await fetch("/api/au/status", { cache: "no-store" });
         if (res.ok) {
-          const data = await res.json();
-          if (initAuControls) {
-            if (data.exposeAu !== undefined) {
-              chkExposeAu.checked = Boolean(data.exposeAu);
-            }
-            if (data.auPort) {
-              activeAuPort = Number(data.auPort);
-              inpAuPort.value = activeAuPort;
-            }
-          }
-          isAuRunning = Boolean(data.auRunning);
-          isAuConfigured = Boolean(data.auConfigured);
-          if (data.auPort) activeAuPort = Number(data.auPort);
-          if (data.apiKey) activeAuApiKey = String(data.apiKey);
-          const errMsg = typeof data.lastError === "string" ? data.lastError.trim() : "";
-          if (isAuRunning) {
-            lastShownAuError = "";
-            hideServiceError(auErrorBanner);
-          } else if (errMsg && errMsg !== lastShownAuError) {
-            lastShownAuError = errMsg;
-            showServiceError(auErrorBanner, auErrorTitle, auErrorDetails, "AU failed to start or stopped", errMsg);
-            showToast("AU failed: see warning in Expose AU panel", true);
-          }
+          applyAuStatusData(await res.json(), initAuControls);
+          return;
         }
       } catch (_) {}
       updateExposeAuControls();
@@ -2265,8 +2303,6 @@
 
     refreshAauStatus(true);
     refreshAuStatus(true);
-    setInterval(() => refreshAauStatus(false), 3000);
-    setInterval(() => refreshAuStatus(false), 3000);
     setInterval(fetchAauLogs, 1000);
 
     // --- MQTT Bridge Controls ---
@@ -2329,6 +2365,7 @@
 
     btnActivateBridge.addEventListener("click", async () => {
       if (isBridgeRunning || isBridgeStarting) return;
+      if (!(await ensureCertificatesPresentOrAlert("start MQTT Bridge", null, true))) return;
       const port = parseInt(inpBridgePort.value, 10);
       if (!port || port < 1000 || port > 65535) {
         showToast("Bridge port must be a number between 1000 and 65535");
@@ -2377,23 +2414,28 @@
       updateBridgeControls();
     });
 
+    function applyBridgeStatusData(data, initPort = false) {
+      if (!data) return;
+      isBridgeRunning = Boolean(data.running);
+      if (data.port) {
+        activeBridgePort = Number(data.port);
+        if (initPort) inpBridgePort.value = activeBridgePort;
+      }
+      updateBridgeControls();
+    }
+
     async function refreshBridgeStatus(initPort = false) {
       try {
         const res = await fetch("/api/bridge/status", { cache: "no-store" });
         if (res.ok) {
-          const data = await res.json();
-          isBridgeRunning = Boolean(data.running);
-          if (data.port) {
-            activeBridgePort = Number(data.port);
-            if (initPort) inpBridgePort.value = activeBridgePort;
-          }
+          applyBridgeStatusData(await res.json(), initPort);
+          return;
         }
       } catch (_) {}
       updateBridgeControls();
     }
 
     refreshBridgeStatus(true);
-    setInterval(() => refreshBridgeStatus(false), 3000);
 
     // --- Remote & Local MQTT Server Connection Controls ---
     const chkRemoteMqtt = document.getElementById("chkRemoteMqtt");
@@ -2599,6 +2641,7 @@
 
     async function applyPresentLocalMqttConfig() {
       if (!localMqttConfigExists) return;
+      if (!(await ensureCertificatesPresentOrAlert("apply Local MQTT configuration"))) return;
       btnApplyLocalMqttConfig.disabled = true;
       btnApplyLocalMqttConfig.innerHTML = '<span data-fn-icon="refresh">🔄</span>';
       btnApplyLocalMqttConfig.setAttribute("data-tooltip", "Applying Local Mosquitto Configuration…");
@@ -2625,6 +2668,7 @@
 
     btnStartLocalMqttServer.addEventListener("click", async () => {
       if (!localMqttConfigExists || !localMqttConfigApplied || isLocalMqttRunning) return;
+      if (!(await ensureCertificatesPresentOrAlert("start Local MQTT Server"))) return;
       btnStartLocalMqttServer.disabled = true;
       btnStartLocalMqttServer.innerHTML = '<span data-fn-icon="refresh">🔄</span>';
       btnStartLocalMqttServer.setAttribute("data-tooltip", "Starting Local MQTT Server…");
@@ -2725,30 +2769,46 @@
       pendingBrokerCertContent = "";
     });
 
+    function applyMqttMonitorData(data, initFields = true) {
+      if (!data) return;
+      if (initFields) {
+        if (data.remoteMqtt !== undefined) {
+          chkRemoteMqtt.checked = Boolean(data.remoteMqtt);
+        }
+        const cfg = data.config || {};
+        if (cfg.ca_cert_path !== undefined) inpMqttCaCert.value = cfg.ca_cert_path;
+        if (cfg.broker_cert_path !== undefined) inpMqttBrokerCert.value = cfg.broker_cert_path;
+        if (cfg.username !== undefined) inpMqttUsername.value = cfg.username;
+        if (cfg.password !== undefined) inpMqttPassword.value = cfg.password;
+        if (cfg.ip !== undefined) inpMqttIp.value = cfg.ip;
+        if (cfg.port !== undefined) inpMqttPort.value = cfg.port;
+      }
+
+      localMqttConfigExists = Boolean(data.localConfigExists);
+      localMqttConfigApplied = Boolean(data.localConfigApplied);
+      isLocalMqttRunning = Boolean(data.localMqttRunning);
+      if (data.localConfigDetails !== undefined) {
+        localMqttConfigDetails = data.localConfigDetails || {};
+      }
+      if (data.localConfigContent !== undefined) {
+        localMqttConfigContent = data.localConfigContent || "";
+      }
+      if (data.localDefaultConfig !== undefined) {
+        localDefaultConfigName = data.localDefaultConfig || "";
+      }
+      if (initFields) {
+        updateRemoteMqttControls();
+      } else if (!chkRemoteMqtt.checked) {
+        renderLocalMqttDetails();
+      }
+    }
+
     async function loadMqttMonitorConfig(initFields = true) {
       try {
         const res = await fetch("/api/mqtt/status", { cache: "no-store" });
         if (res.ok) {
-          const data = await res.json();
-          if (initFields) {
-            if (data.remoteMqtt !== undefined) {
-              chkRemoteMqtt.checked = Boolean(data.remoteMqtt);
-            }
-            const cfg = data.config || {};
-            if (cfg.ca_cert_path !== undefined) inpMqttCaCert.value = cfg.ca_cert_path;
-            if (cfg.broker_cert_path !== undefined) inpMqttBrokerCert.value = cfg.broker_cert_path;
-            if (cfg.username !== undefined) inpMqttUsername.value = cfg.username;
-            if (cfg.password !== undefined) inpMqttPassword.value = cfg.password;
-            if (cfg.ip !== undefined) inpMqttIp.value = cfg.ip;
-            if (cfg.port !== undefined) inpMqttPort.value = cfg.port;
-          }
-
-          localMqttConfigExists = Boolean(data.localConfigExists);
-          localMqttConfigApplied = Boolean(data.localConfigApplied);
-          isLocalMqttRunning = Boolean(data.localMqttRunning);
-          localMqttConfigDetails = data.localConfigDetails || {};
-          localMqttConfigContent = data.localConfigContent || "";
-          localDefaultConfigName = data.localDefaultConfig || "";
+          applyMqttMonitorData(await res.json(), initFields);
+          return;
         }
       } catch (_) {}
       if (initFields) {
@@ -3082,7 +3142,6 @@
     );
 
     loadMqttMonitorConfig(true);
-    setInterval(() => loadMqttMonitorConfig(false), 3000);
 
     // --- Certificates Management Controls ---
     const certsStatusDot = document.getElementById("certsStatusDot");
@@ -3105,20 +3164,89 @@
     const btnCancelCertsConfirm = document.getElementById("btnCancelCertsConfirm");
     const btnProceedCertsConfirm = document.getElementById("btnProceedCertsConfirm");
 
+    const certsCard = document.getElementById("certsCard");
+    const missingCertsBanner = document.getElementById("missingCertsBanner");
+    const missingCertsBannerText = document.getElementById("missingCertsBannerText");
+    const btnJumpToCerts = document.getElementById("btnJumpToCerts");
+
     let areCertsPresent = false;
+    let areClientCertsPresent = false;
+    let hasCheckedCertsStatus = false;
+    let missingCertsMessage = "Certificates are not present in SHARED/ (ca.crt, broker.crt, broker.key). Forge Node cannot run without certificates — please create, restore, or upload certificates first.";
     let isBackupPresent = false;
     let isCertsActionRunning = false;
     let pendingCertsConfirmAction = null;
 
+    if (btnJumpToCerts && certsCard) {
+      btnJumpToCerts.addEventListener("click", () => {
+        certsCard.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    }
+
+    async function ensureCertificatesPresentOrAlert(actionLabel, serviceBannerOpts = null, clientOnly = false) {
+      const ready = clientOnly ? (areCertsPresent || areClientCertsPresent) : areCertsPresent;
+      if (ready) {
+        return true;
+      }
+      await refreshCertsStatus();
+      const readyAfterRefresh = clientOnly ? (areCertsPresent || areClientCertsPresent) : areCertsPresent;
+      if (readyAfterRefresh) {
+        return true;
+      }
+      const msg = missingCertsMessage ||
+        `Cannot ${actionLabel}: certificates are not present in SHARED/ (ca.crt, broker.crt, broker.key). Forge Node cannot run without certificates — please create, restore, or upload certificates first.`;
+      if (serviceBannerOpts && serviceBannerOpts.banner) {
+        showServiceError(
+          serviceBannerOpts.banner,
+          serviceBannerOpts.titleEl,
+          serviceBannerOpts.detailsEl,
+          serviceBannerOpts.title || `Cannot ${actionLabel}`,
+          msg
+        );
+      }
+      showToast(msg, true);
+      if (missingCertsBanner) {
+        missingCertsBanner.classList.remove("hidden");
+        missingCertsBanner.style.display = "flex";
+      }
+      if (certsCard) {
+        certsCard.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      return false;
+    }
+
     function updateCertsUI() {
+      const hasAnyUsableCerts = areCertsPresent || areClientCertsPresent;
       if (areCertsPresent) {
         certsStatusDot.classList.add("running");
         certsStatusLabel.textContent = "Certificates present";
         certsStatusLabel.style.color = "var(--success)";
+        if (missingCertsBanner) {
+          missingCertsBanner.classList.add("hidden");
+          missingCertsBanner.style.display = "none";
+        }
+        if (certsCard) {
+          certsCard.style.borderColor = "";
+        }
       } else {
         certsStatusDot.classList.remove("running");
-        certsStatusLabel.textContent = "Certificates not present";
-        certsStatusLabel.style.color = "var(--text-muted)";
+        certsStatusLabel.textContent = areClientCertsPresent ? "Client certificates present" : "Certificates not present";
+        certsStatusLabel.style.color = (hasCheckedCertsStatus && !hasAnyUsableCerts) ? "var(--danger)" : "var(--text-muted)";
+        if (hasCheckedCertsStatus && !hasAnyUsableCerts && missingCertsBanner) {
+          if (missingCertsBannerText) {
+            missingCertsBannerText.textContent = missingCertsMessage;
+          }
+          missingCertsBanner.classList.remove("hidden");
+          missingCertsBanner.style.display = "flex";
+        } else if (missingCertsBanner && hasAnyUsableCerts) {
+          missingCertsBanner.classList.add("hidden");
+          missingCertsBanner.style.display = "none";
+        }
+        if (hasCheckedCertsStatus && !hasAnyUsableCerts && certsCard) {
+          certsCard.style.borderColor = "rgba(248, 81, 73, 0.6)";
+        } else if (certsCard) {
+          certsCard.style.borderColor = "";
+        }
       }
 
       const disableBackupOrDelete = !areCertsPresent || isCertsActionRunning;
@@ -3144,13 +3272,24 @@
       btnCreateReplaceCerts.style.cursor = isCertsActionRunning ? "not-allowed" : "pointer";
     }
 
+    function applyCertsStatusData(data) {
+      if (!data) return;
+      areCertsPresent = Boolean(data.present);
+      areClientCertsPresent = Boolean(data.clientCertsPresent);
+      isBackupPresent = Boolean(data.backupPresent);
+      if (typeof data.missingMessage === "string" && data.missingMessage.trim()) {
+        missingCertsMessage = data.missingMessage.trim();
+      }
+      hasCheckedCertsStatus = true;
+      updateCertsUI();
+    }
+
     async function refreshCertsStatus() {
       try {
         const res = await fetch("/api/certs/status", { cache: "no-store" });
         if (res.ok) {
-          const data = await res.json();
-          areCertsPresent = Boolean(data.present);
-          isBackupPresent = Boolean(data.backupPresent);
+          applyCertsStatusData(await res.json());
+          return;
         }
       } catch (_) {}
       updateCertsUI();
@@ -3489,7 +3628,6 @@
     });
 
     refreshCertsStatus();
-    setInterval(refreshCertsStatus, 3000);
 
     // --- Upload & Download (Certificates/Keys & Scripts) ---
     async function uploadFilesToEndpoint(fileInput, endpoint, onSuccess) {
@@ -3716,11 +3854,8 @@
         .replace(/"/g, "&quot;");
     }
 
-    async function refreshStreamerStatus() {
-      try {
-        const res = await fetch("/api/streamer/status", { cache: "no-store" });
-        if (!res.ok) return;
-        const data = await res.json();
+    function applyStreamerStatusData(data) {
+        if (!data) return;
         const isConn = Boolean(data.connected);
         const nodes = Array.isArray(data.streamNodes) ? data.streamNodes : [];
         const attached = Array.isArray(data.attachedIndices) ? data.attachedIndices : [];
@@ -3802,11 +3937,24 @@
             }).join("");
           }
         }
+    }
+
+    async function refreshStreamerStatus() {
+      try {
+        const res = await fetch("/api/streamer/status", { cache: "no-store" });
+        if (!res.ok) return;
+        applyStreamerStatusData(await res.json());
       } catch (_) {}
     }
 
     if (btnOpenConnectStreamer) {
-      btnOpenConnectStreamer.addEventListener("click", () => {
+      btnOpenConnectStreamer.addEventListener("click", async () => {
+        if (!(await ensureCertificatesPresentOrAlert("connect Streamer", {
+          banner: streamerErrorBanner,
+          titleEl: streamerErrorTitle,
+          detailsEl: streamerErrorDetails,
+          title: "Cannot connect Streamer — Certificates missing"
+        }, true))) return;
         streamerConnectModal.classList.remove("hidden");
       });
     }
@@ -3818,6 +3966,12 @@
     }
     if (btnSubmitConnectStreamer) {
       btnSubmitConnectStreamer.addEventListener("click", async () => {
+        if (!(await ensureCertificatesPresentOrAlert("connect Streamer", {
+          banner: streamerErrorBanner,
+          titleEl: streamerErrorTitle,
+          detailsEl: streamerErrorDetails,
+          title: "Cannot connect Streamer — Certificates missing"
+        }, true))) return;
         btnSubmitConnectStreamer.disabled = true;
         btnSubmitConnectStreamer.textContent = "Connecting…";
         hideServiceError(streamerErrorBanner);
@@ -3863,10 +4017,6 @@
 
     refreshStreamerStatus();
     window.addEventListener("pageshow", refreshStreamerStatus);
-    setInterval(() => {
-      if (window.__fnDeactivatedServices?.streamer) return;
-      refreshStreamerStatus();
-    }, 4000);
 
     // --- API Bridge (fn-api-bridge) Controls ---
     const apiBridgeStatusPill = document.getElementById("apiBridgeStatusPill");
@@ -3892,11 +4042,8 @@
       btnDismissApiBridgeError.addEventListener("click", () => hideServiceError(apiBridgeErrorBanner));
     }
 
-    async function refreshApiBridgeStatus() {
-      try {
-        const res = await fetch("/api/api-bridge/status", { cache: "no-store" });
-        if (!res.ok) return;
-        const data = await res.json();
+    function applyApiBridgeStatusData(data) {
+        if (!data) return;
         const isConn = Boolean(data.connected);
 
         if (inpApiBridgeBrokerHost && !inpApiBridgeBrokerHost.value && data.suggestedBrokerHost) {
@@ -3932,11 +4079,24 @@
         if (data.lastSyncError) {
           showServiceError(apiBridgeErrorBanner, apiBridgeErrorTitle, apiBridgeErrorDetails, "API Bridge Warning", data.lastSyncError);
         }
+    }
+
+    async function refreshApiBridgeStatus() {
+      try {
+        const res = await fetch("/api/api-bridge/status", { cache: "no-store" });
+        if (!res.ok) return;
+        applyApiBridgeStatusData(await res.json());
       } catch (_) {}
     }
 
     if (btnOpenConnectApiBridge) {
-      btnOpenConnectApiBridge.addEventListener("click", () => {
+      btnOpenConnectApiBridge.addEventListener("click", async () => {
+        if (!(await ensureCertificatesPresentOrAlert("connect API Bridge", {
+          banner: apiBridgeErrorBanner,
+          titleEl: apiBridgeErrorTitle,
+          detailsEl: apiBridgeErrorDetails,
+          title: "Cannot connect API Bridge — Certificates missing"
+        }, true))) return;
         apiBridgeConnectModal.classList.remove("hidden");
       });
     }
@@ -3948,6 +4108,12 @@
     }
     if (btnSubmitConnectApiBridge) {
       btnSubmitConnectApiBridge.addEventListener("click", async () => {
+        if (!(await ensureCertificatesPresentOrAlert("connect API Bridge", {
+          banner: apiBridgeErrorBanner,
+          titleEl: apiBridgeErrorTitle,
+          detailsEl: apiBridgeErrorDetails,
+          title: "Cannot connect API Bridge — Certificates missing"
+        }, true))) return;
         btnSubmitConnectApiBridge.disabled = true;
         btnSubmitConnectApiBridge.textContent = "Connecting…";
         hideServiceError(apiBridgeErrorBanner);
@@ -3990,10 +4156,105 @@
 
     refreshApiBridgeStatus();
     window.addEventListener("pageshow", refreshApiBridgeStatus);
-    setInterval(() => {
-      if (window.__fnDeactivatedServices?.api_bridge) return;
-      refreshApiBridgeStatus();
-    }, 4000);
+
+    // Consolidated Hub SSE stream (replaces periodic polling headers cleanly)
+    window.__fnHubSnapshotActive = true;
+    let hubEventSource = null;
+    let hubStreamInitApplied = false;
+    let hubStreamResTimer = null;
+    let lastKnownWorkingFnEtag = "";
+
+    function applyHubSnapshotPayload(snap, notifyWidget = true) {
+      if (!snap || !snap.ok) return;
+      window.__fnLatestHubSnapshot = snap;
+      const shouldInit = !hubStreamInitApplied;
+      if (snap.aau) applyAauStatusData(snap.aau, shouldInit);
+      if (snap.au) applyAuStatusData(snap.au, shouldInit);
+      if (snap.bridge) applyBridgeStatusData(snap.bridge, shouldInit);
+      if (snap.mqtt) applyMqttMonitorData(snap.mqtt, shouldInit);
+      if (snap.certs) applyCertsStatusData(snap.certs);
+      if (snap.streamer && !window.__fnDeactivatedServices?.streamer) applyStreamerStatusData(snap.streamer);
+      if (snap.apiBridge && !window.__fnDeactivatedServices?.api_bridge) applyApiBridgeStatusData(snap.apiBridge);
+      if (snap.resources && window.__fnApplyNetResData) window.__fnApplyNetResData(snap.resources);
+      if (snap.mqtt && snap.mqtt.localConfigContent !== undefined) {
+        hubStreamInitApplied = true;
+      }
+      const nextWfEtag = snap.workingFnEtag || "";
+      if (notifyWidget && window.__fnHubWidgetController && (nextWfEtag !== lastKnownWorkingFnEtag || nextWfEtag === "")) {
+        lastKnownWorkingFnEtag = nextWfEtag;
+        try { window.__fnHubWidgetController.refresh(); } catch (_) {}
+      } else if (notifyWidget && window.__fnHubWidgetController) {
+        try { window.__fnHubWidgetController.refresh(); } catch (_) {}
+      }
+    }
+
+    async function refreshHubSnapshot() {
+      if (document.hidden) return;
+      try {
+        const netState = window.__fnNetResState ? window.__fnNetResState() : { active: false, needParts: false };
+        const cfgFlag = hubStreamInitApplied ? 0 : 1;
+        const qs = `includeResources=${netState.active ? 1 : 0}&includeParts=${netState.needParts ? 1 : 0}&includeConfig=${cfgFlag}`;
+        const res = await fetch(`/api/system/hub-snapshot?${qs}`, { cache: "no-store" });
+        if (!res.ok) return;
+        applyHubSnapshotPayload(await res.json(), true);
+      } catch (_) {}
+    }
+
+    function closeHubStream() {
+      if (hubEventSource) {
+        try { hubEventSource.close(); } catch (_) {}
+        hubEventSource = null;
+      }
+    }
+
+    function openHubStream() {
+      if (document.hidden) return;
+      if (typeof EventSource !== "function") {
+        refreshHubSnapshot();
+        return;
+      }
+      closeHubStream();
+      const netState = window.__fnNetResState ? window.__fnNetResState() : { active: false, needParts: false };
+      const cfgFlag = hubStreamInitApplied ? 0 : 1;
+      const qs = `includeResources=${netState.active ? 1 : 0}&includeParts=${netState.needParts ? 1 : 0}&includeConfig=${cfgFlag}`;
+      const es = new EventSource(`/api/system/hub/stream?${qs}`);
+      hubEventSource = es;
+
+      es.addEventListener("snapshot", (ev) => {
+        try {
+          applyHubSnapshotPayload(JSON.parse(ev.data), true);
+        } catch (_) {}
+      });
+      es.addEventListener("status", (ev) => {
+        try {
+          applyHubSnapshotPayload(JSON.parse(ev.data), true);
+        } catch (_) {}
+      });
+      es.addEventListener("resources", (ev) => {
+        try {
+          const data = JSON.parse(ev.data);
+          if (window.__fnApplyNetResData) window.__fnApplyNetResData(data);
+        } catch (_) {}
+      });
+      es.onerror = () => {
+        // Browser EventSource retries automatically; fallback poll once if initial snap wasn't seen
+        if (!hubStreamInitApplied) refreshHubSnapshot();
+      };
+    }
+
+    window.__fnReconnectHubStream = () => {
+      if (!document.hidden) openHubStream();
+    };
+
+    openHubStream();
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        closeHubStream();
+      } else {
+        openHubStream();
+      }
+    });
+    window.addEventListener("beforeunload", closeHubStream);
 
     // --- Instance Notes Dialog ---
     const btnOpenNotes = document.getElementById("btnOpenNotes");
@@ -4286,7 +4547,7 @@
     refreshBasicInstructionsStatus();
   </script>
   <script src="script-editor/parser.js?v=5"></script>
-  <script src="script-editor/node-map-core.js?v=1"></script>
+  <script src="script-editor/node-map-core.js?v=4"></script>
   <script src="viz-2d-live.js?v=9"></script>
   <script>
     (function () {
@@ -4393,6 +4654,8 @@
           autoFitViewBox: true,
           idPrefix: "dash-widget-",
           pollMs: 4000,
+          pushDriven: true,
+          getHubSnapshot: () => window.__fnLatestHubSnapshot || null,
           onStateUpdate: ({ nodes, sys }) => {
             if (!widgetMapSubtitle) return;
             const inSpark = ["UI"];
@@ -4402,6 +4665,7 @@
             widgetMapSubtitle.textContent = `Spark hosts [${inSpark.join(", ")}] · ${nodes.length} active node(s)`;
           },
         });
+        window.__fnHubWidgetController = widgetController;
         widgetController.start();
       }
 
@@ -4409,6 +4673,7 @@
         if (widgetController) {
           widgetController.destroy();
           widgetController = null;
+          window.__fnHubWidgetController = null;
         }
       }
 
@@ -4549,12 +4814,47 @@
         }
       }
 
-      async function fetchAndRenderNetRes() {
-        if (!netResActive) return;
-        try {
-          const res = await fetch("/api/system/resources", { cache: "no-store" });
-          if (!res.ok) return;
-          const data = await res.json();
+      let lastFullNetResData = null;
+
+      function mergeCompactNetRes(prev, incoming) {
+        if (!incoming || !incoming.ok) return incoming;
+        if (!incoming.compact) {
+          lastFullNetResData = incoming;
+          return incoming;
+        }
+        const base = prev || {};
+        const merged = {
+          ok: true,
+          uptimeMillis: incoming.uptimeMillis ?? base.uptimeMillis,
+          cpu: Object.assign({}, base.cpu || {}, incoming.cpu || {}),
+          memory: Object.assign({}, base.memory || {}, incoming.memory || {}),
+          disk: incoming.disk ? incoming.disk : (base.disk || {}),
+          network: Object.assign({}, base.network || {}, incoming.network || {}),
+        };
+        if (Array.isArray(incoming.network?.parts)) {
+          const prevParts = Array.isArray(base.network?.parts) ? base.network.parts : [];
+          const byId = new Map(prevParts.map((p) => [p.id, p]));
+          const seen = new Set();
+          const outParts = [];
+          for (const cp of incoming.network.parts) {
+            if (!cp || !cp.id) continue;
+            seen.add(cp.id);
+            outParts.push(Object.assign({}, byId.get(cp.id) || {}, cp));
+          }
+          for (const pp of prevParts) {
+            if (pp && pp.id && !seen.has(pp.id)) {
+              outParts.push(pp);
+            }
+          }
+          outParts.sort((a, b) => (Number(b.totalBytes) || 0) - (Number(a.totalBytes) || 0));
+          merged.network.parts = outParts;
+        }
+        lastFullNetResData = merged;
+        return merged;
+      }
+
+      function renderNetResData(rawData) {
+          const data = mergeCompactNetRes(lastFullNetResData, rawData);
           if (!data || !data.ok) return;
 
           const cpu = data.cpu || {};
@@ -4695,13 +4995,31 @@
               `;
             }).join("");
           }
+      }
+
+      async function fetchAndRenderNetRes() {
+        if (!netResActive) return;
+        try {
+          const needParts = netResAlwaysShowTable || netResBreakdownOpen;
+          const res = await fetch(`/api/system/resources?includeParts=${needParts ? "1" : "0"}`, { cache: "no-store" });
+          if (!res.ok) return;
+          renderNetResData(await res.json());
         } catch (_) {}
       }
 
+      window.__fnNetResState = () => ({ active: netResActive, needParts: netResAlwaysShowTable || netResBreakdownOpen });
+      window.__fnApplyNetResData = renderNetResData;
+
       function startNetResPolling() {
         stopNetResPolling();
-        fetchAndRenderNetRes();
-        netResTimer = setInterval(fetchAndRenderNetRes, 3000);
+        if (window.__fnReconnectHubStream) {
+          window.__fnReconnectHubStream();
+        } else {
+          fetchAndRenderNetRes();
+        }
+        if (!window.__fnHubSnapshotActive) {
+          netResTimer = setInterval(fetchAndRenderNetRes, 3000);
+        }
       }
 
       function stopNetResPolling() {
@@ -4743,12 +5061,22 @@
         if (netResAlwaysShowTable) return;
         netResBreakdownOpen = !netResBreakdownOpen;
         syncNetResBreakdownUi();
+        if (window.__fnReconnectHubStream) {
+          window.__fnReconnectHubStream();
+        } else if (netResBreakdownOpen) {
+          fetchAndRenderNetRes();
+        }
       });
       chkNetResAlwaysShowTable?.addEventListener("change", () => {
         netResAlwaysShowTable = Boolean(chkNetResAlwaysShowTable.checked);
         netResBreakdownOpen = netResAlwaysShowTable;
         try { localStorage.setItem(NETRES_ALWAYS_TABLE_KEY, netResAlwaysShowTable ? "1" : "0"); } catch (_) {}
         syncNetResBreakdownUi();
+        if (window.__fnReconnectHubStream) {
+          window.__fnReconnectHubStream();
+        } else if (netResAlwaysShowTable) {
+          fetchAndRenderNetRes();
+        }
       });
       netResBreakdownBody?.addEventListener("click", async (ev) => {
         const btn = ev.target.closest("[data-svc-toggle]");
@@ -4771,6 +5099,8 @@
               showToast(`${service.replace("_", " ").toUpperCase()} ${nextActive ? "activated" : "deactivated (0 network traffic)"}`);
             }
             fetchAndRenderNetRes();
+          } else if (typeof showToast === "function") {
+            showToast(data.error || `Failed to ${nextActive ? "activate" : "deactivate"} ${service}`, true);
           }
         } catch (_) {} finally {
           btn.disabled = false;

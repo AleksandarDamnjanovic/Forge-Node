@@ -148,8 +148,21 @@ class FnStreamerApplicationTests {
 						.header("X-Delegate-User", "phone_user")
 						.header("X-Delegate-Pass", delPass))
 				.andExpect(status().isOk())
+				.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().exists("ETag"))
 				.andExpect(content().contentType(MediaType.IMAGE_JPEG))
 				.andExpect(content().bytes(fakeJpeg));
+
+		var snapRes = mockMvc.perform(get("/stream/cam_stream/snapOnce")
+						.header("X-Delegate-User", "phone_user")
+						.header("X-Delegate-Pass", delPass))
+				.andExpect(status().isOk())
+				.andReturn();
+		String snapEtag = snapRes.getResponse().getHeader("ETag");
+		mockMvc.perform(get("/stream/cam_stream/snapOnce")
+						.header("X-Delegate-User", "phone_user")
+						.header("X-Delegate-Pass", delPass)
+						.header("If-None-Match", snapEtag))
+				.andExpect(status().isNotModified());
 
 		// Continuous channel open/close reflects in status endpoint
 		mockMvc.perform(post("/api/admin/channel/open")

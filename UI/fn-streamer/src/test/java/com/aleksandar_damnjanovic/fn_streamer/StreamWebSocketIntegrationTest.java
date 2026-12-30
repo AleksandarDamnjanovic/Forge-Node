@@ -8,8 +8,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
+import org.springframework.web.socket.handler.AbstractWebSocketHandler;
 import org.springframework.web.socket.handler.BinaryWebSocketHandler;
 
 import java.net.URI;
@@ -135,5 +137,85 @@ class StreamWebSocketIntegrationTest {
 
 		ingestSession.close();
 		feedSession.close();
+	}
+
+	@Test
+	void viewerStateNotificationsAndImageMaxFpsThrottlingWork() throws Exception {
+		String rawPass = "stream_secret_456";
+		String passHash = HexFormat.of().formatHex(
+				MessageDigest.getInstance("SHA-256").digest(rawPass.getBytes(StandardCharsets.UTF_8)));
+		String delPass = "del_secret_456";
+		String delHash = HexFormat.of().formatHex(
+				MessageDigest.getInstance("SHA-256").digest(delPass.getBytes(StandardCharsets.UTF_8)));
+
+		StreamerStateService.ControlSpec ctrl = new StreamerStateService.ControlSpec();
+		ctrl.varName = "$imgFeed";
+		ctrl.mode = "continuous";
+		ctrl.extension = ".jpg";
+
+		StreamerStateService.StreamNodeConfig nodeCfg = new StreamerStateService.StreamNodeConfig();
+		nodeCfg.index = 2;
+		nodeCfg.name = "Cam2";
+		nodeCfg.topic = "3f";
+		nodeCfg.user = "u2";
+		nodeCfg.password = passHash;
+		nodeCfg.controls = List.of(ctrl);
+
+		StreamerStateService.DelegateAuthConfig delCfg = new StreamerStateService.DelegateAuthConfig();
+		delCfg.index = 11;
+		delCfg.username = "del2";
+		delCfg.password = delHash;
+		delCfg.allowedRefs = Set.of("$2$imgFeed");
+
+		state.attach(List.of(nodeCfg), List.of(delCfg));
+		state.openChannel("3f", "imgFeed", "continuous", ".jpg");
+
+		StandardWebSocketClient client = new StandardWebSocketClient();
+		BlockingQueue<String> ingestTexts = new LinkedBlockingQueue<>();
+		BlockingQueue<byte[]> feedPayloads = new LinkedBlockingQueue<>();
+
+		WebSocketSession ingestSession = client.execute(
+				new AbstractWebSocketHandler() {
+					@Override
+					protected void handleTextMessage(WebSocketSession session, TextMessage message) {
+						ingestTexts.add(message.getPayload());
+					}
+				},
+				"ws://127.0.0.1:" + port + "/ws/ingest/3f/imgFeed?user=u2&pass=" + rawPass + "&viewerEvents=1"
+		).get(5, TimeUnit.SECONDS);
+
+		String initialViewerMsg = ingestTexts.poll(5, TimeUnit.SECONDS);
+		assertNotNull(initialViewerMsg);
+		assertTrue(initialViewerMsg.contains("\"active\":false"));
+
+		WebSocketSession throttledFeed = client.execute(
+				new BinaryWebSocketHandler() {
+					@Override
+					protected void handleBinaryMessage(WebSocketSession session, BinaryMessage message) {
+						byte[] bytes = new byte[message.getPayloadLength()];
+						message.getPayload().get(bytes);
+						feedPayloads.add(bytes);
+					}
+				},
+				"ws://127.0.0.1:" + port + "/ws/feed/3f/imgFeed?user=del2&pass=" + delPass + "&maxFps=2"
+		).get(5, TimeUnit.SECONDS);
+
+		String activeViewerMsg = ingestTexts.poll(5, TimeUnit.SECONDS);
+		assertNotNull(activeViewerMsg);
+		assertTrue(activeViewerMsg.contains("\"active\":true"));
+
+		// Burst 5 frames rapidly; maxFps=2 (500ms interval) should let only 1 frame through immediately
+		for (int i = 0; i < 5; i++) {
+			ingestSession.sendMessage(new BinaryMessage(new byte[]{(byte) i, 1, 2, 3}));
+		}
+		assertNotNull(feedPayloads.poll(5, TimeUnit.SECONDS));
+		Thread.sleep(150);
+		assertEquals(0, feedPayloads.size(), "Rapid excess frames should be throttled when maxFps=2");
+
+		throttledFeed.close();
+		String idleViewerMsg = ingestTexts.poll(5, TimeUnit.SECONDS);
+		assertNotNull(idleViewerMsg);
+		assertTrue(idleViewerMsg.contains("\"active\":false"));
+		ingestSession.close();
 	}
 }

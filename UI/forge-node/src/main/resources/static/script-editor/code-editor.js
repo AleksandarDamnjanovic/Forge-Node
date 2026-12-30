@@ -1351,6 +1351,16 @@
     });
   }
 
+  function applyStreamerStatus(data) {
+    const pill = document.getElementById("studioStreamerPill");
+    const lbl = document.getElementById("studioStreamerLabel");
+    if (!pill || !lbl || !data) return;
+    const connected = Boolean(data.connected);
+    pill.classList.toggle("connected", connected);
+    pill.classList.toggle("disconnected", !connected);
+    lbl.innerHTML = `<span data-fn-icon="camera">🎥</span> Streamer: ${connected ? "Connected" : "Disconnected"}`;
+  }
+
   async function refreshStreamerStatus() {
     const pill = document.getElementById("studioStreamerPill");
     const lbl = document.getElementById("studioStreamerLabel");
@@ -1359,11 +1369,59 @@
       const res = await fetch("/api/streamer/status", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      const connected = Boolean(data.connected);
-      pill.classList.toggle("connected", connected);
-      pill.classList.toggle("disconnected", !connected);
-      lbl.innerHTML = `<span data-fn-icon="camera">🎥</span> Streamer: ${connected ? "Connected" : "Disconnected"}`;
+      applyStreamerStatus(data);
     } catch (_) {}
+  }
+
+  let codeHubEventSource = null;
+  let codeHubReconnectTimer = null;
+
+  function closeCodeHubStream() {
+    if (codeHubReconnectTimer) {
+      clearTimeout(codeHubReconnectTimer);
+      codeHubReconnectTimer = null;
+    }
+    if (codeHubEventSource) {
+      try {
+        codeHubEventSource.close();
+      } catch (_) {}
+      codeHubEventSource = null;
+    }
+  }
+
+  function connectCodeHubStream() {
+    if (codeHubEventSource || typeof EventSource !== "function" || document.hidden) return;
+    let es;
+    try {
+      es = new EventSource("/api/system/hub/stream?includeResources=0&includeConfig=0");
+    } catch (_) {
+      refreshStreamerStatus();
+      return;
+    }
+    codeHubEventSource = es;
+    const onHub = (e) => {
+      if (codeHubEventSource !== es) return;
+      try {
+        const payload = JSON.parse(e.data || "{}");
+        if (payload && payload.streamer) {
+          applyStreamerStatus(payload.streamer);
+        }
+      } catch (_) {}
+    };
+    es.addEventListener("snapshot", onHub);
+    es.addEventListener("status", onHub);
+    es.onerror = () => {
+      if (codeHubEventSource !== es) return;
+      if (es.readyState === EventSource.CLOSED) {
+        closeCodeHubStream();
+        if (!document.hidden && !codeHubReconnectTimer) {
+          codeHubReconnectTimer = setTimeout(() => {
+            codeHubReconnectTimer = null;
+            if (!document.hidden) connectCodeHubStream();
+          }, 5000);
+        }
+      }
+    };
   }
 
   async function init() {
@@ -1404,8 +1462,25 @@
     bindTopbarAndModals();
     updateEditorVisuals();
     renderOutlineAndDiagnostics();
-    await refreshStreamerStatus();
-    setInterval(refreshStreamerStatus, 4000);
+    if (typeof EventSource === "function") {
+      connectCodeHubStream();
+      window.addEventListener("pageshow", () => {
+        if (!document.hidden) connectCodeHubStream();
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          closeCodeHubStream();
+        } else {
+          connectCodeHubStream();
+        }
+      });
+      window.addEventListener("beforeunload", closeCodeHubStream);
+    } else {
+      await refreshStreamerStatus();
+      setInterval(() => {
+        if (!document.hidden) refreshStreamerStatus();
+      }, 4000);
+    }
   }
 
   init();

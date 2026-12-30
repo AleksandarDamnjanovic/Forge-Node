@@ -395,7 +395,10 @@ public class DelegateVisualController {
 		void recordLocalWrite(int nodeIndex, String varKey, String val) {
 			String cleanVal = "null".equalsIgnoreCase(val) ? "" : val;
 			String mapKey = nodeIndex + ":" + varKey;
-			liveVarValues.put(mapKey, cleanVal);
+			String prevVal = liveVarValues.put(mapKey, cleanVal);
+			if (cleanVal.equals(prevVal)) {
+				return;
+			}
 			String nowStr = LocalTime.now().format(TIME_FMT);
 			Map<String, Object> ev = new LinkedHashMap<>();
 			ev.put("type", "telemetry");

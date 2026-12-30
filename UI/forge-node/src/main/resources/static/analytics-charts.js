@@ -313,9 +313,376 @@
     return out;
   }
 
+  function factorFromElementState(rawVal, numVal) {
+    const sw = classifySwitchOnOff(rawVal);
+    if (sw === "ON") return 1;
+    if (sw === "OFF") return 0;
+    if (numVal !== null && numVal !== undefined && !isNaN(Number(numVal))) {
+      return Number(numVal);
+    }
+    return 0;
+  }
+
+  function roundCalcVal(v) {
+    return Math.round((Number(v) || 0) * 100000) / 100000;
+  }
+
+  function formatCalcBucketLabel(tsMs, stepMs, spanMs) {
+    const dt = new Date(tsMs);
+    if (stepMs >= 86400000) {
+      const m = String(dt.getMonth() + 1).padStart(2, "0");
+      const day = String(dt.getDate()).padStart(2, "0");
+      return `${dt.getFullYear()}-${m}-${day}`;
+    }
+    const hh = String(dt.getHours()).padStart(2, "0");
+    const mm = String(dt.getMinutes()).padStart(2, "0");
+    if (spanMs <= 26 * 3600000) {
+      return `${hh}:${mm}`;
+    }
+    const mo = String(dt.getMonth() + 1).padStart(2, "0");
+    const d = String(dt.getDate()).padStart(2, "0");
+    return `${mo}-${d} ${hh}:${mm}`;
+  }
+
+  function buildCalculatedAnalyticsSpec(d, cfg) {
+    const calcMode = String(cfg.calcMode || "cumulative_total").toLowerCase();
+    const rawUnit = cfg.calcUnit !== undefined ? String(cfg.calcUnit).trim() : "kWh";
+    const unitSuffix = rawUnit ? ` (${rawUnit})` : "";
+    const ratesMap = (cfg.elementRates && typeof cfg.elementRates === "object") ? cfg.elementRates : {};
+    const aliases = (cfg.elementLabels && typeof cfg.elementLabels === "object") ? cfg.elementLabels : {};
+    const resolveAlias = (raw) => {
+      const custom = aliases[raw];
+      return (typeof custom === "string" && custom.trim()) ? custom.trim() : raw;
+    };
+    const resolveRate = (raw) => {
+      const v = Number(ratesMap[raw]);
+      return Number.isFinite(v) ? v : 1;
+    };
+
+    const selectedList = Array.isArray(cfg.elementFilters)
+      ? cfg.elementFilters.map((x) => String(x || "").trim()).filter(Boolean)
+      : [];
+    const singleEl = String(cfg.elementFilter || "").trim();
+    if (singleEl && !selectedList.includes(singleEl)) selectedList.push(singleEl);
+
+    const allTrans = Array.isArray(d.elementTransitions) ? d.elementTransitions : [];
+    const priorStates = (d.priorElementStates && typeof d.priorElementStates === "object") ? d.priorElementStates : {};
+
+    let elemKeys = selectedList.slice();
+    if (elemKeys.length === 0) {
+      const seen = new Set();
+      allTrans.forEach((t) => { if (t.element) seen.add(t.element); });
+      Object.keys(priorStates).forEach((k) => seen.add(k));
+      elemKeys = Array.from(seen);
+    }
+    if (elemKeys.length === 0) {
+      return {
+        spec: { data: { values: [] }, mark: "line", encoding: {} },
+        emptyMessage: "Select monitored elements and enable Element Change Tracking to calculate consumption.",
+      };
+    }
+
+    const summary = d.summary || {};
+    const winEndParsed = Date.parse(summary.windowEnd || "");
+    const winEndMs = !isNaN(winEndParsed) ? winEndParsed : Date.now();
+    let winStartMs = Date.parse(summary.windowStart || "");
+    if (isNaN(winStartMs)) {
+      let earliest = Infinity;
+      const keySet = new Set(elemKeys);
+      allTrans.forEach((t) => {
+        if (!keySet.has(t.element)) return;
+        const ts = Date.parse(t.time);
+        if (!isNaN(ts) && ts < earliest) earliest = ts;
+      });
+      if (!isFinite(earliest)) {
+        return {
+          spec: { data: { values: [] }, mark: "line", encoding: {} },
+          emptyMessage: "No recorded transitions available in this time window yet.",
+        };
+      }
+      winStartMs = earliest;
+    }
+    if (winEndMs <= winStartMs) {
+      return {
+        spec: { data: { values: [] }, mark: "line", encoding: {} },
+        emptyMessage: "Selected time window has no duration yet.",
+      };
+    }
+
+    const intervalsByElem = new Map();
+    const labelByElem = new Map();
+    const usedLabelCounts = new Map();
+    elemKeys.forEach((rawKey) => {
+      let baseLbl = resolveAlias(rawKey);
+      const cnt = (usedLabelCounts.get(baseLbl) || 0) + 1;
+      usedLabelCounts.set(baseLbl, cnt);
+      if (cnt > 1) baseLbl = `${baseLbl} (${cnt})`;
+      labelByElem.set(rawKey, baseLbl);
+
+      const prior = priorStates[rawKey];
+      let factor = prior ? factorFromElementState(prior.value, prior.numericValue) : 0;
+      let cursor = winStartMs;
+      const rate = resolveRate(rawKey);
+      const evs = allTrans
+        .filter((t) => t.element === rawKey)
+        .map((t) => ({ ts: Date.parse(t.time), newValue: t.newValue, numericValue: t.numericValue }))
+        .filter((t) => !isNaN(t.ts) && t.ts >= winStartMs && t.ts <= winEndMs)
+        .sort((a, b) => a.ts - b.ts);
+
+      const ivals = [];
+      for (const ev of evs) {
+        if (ev.ts > cursor) {
+          ivals.push({ start: cursor, end: ev.ts, ratePerHour: factor * rate });
+        }
+        factor = factorFromElementState(ev.newValue, ev.numericValue);
+        cursor = ev.ts;
+      }
+      if (winEndMs > cursor) {
+        ivals.push({ start: cursor, end: winEndMs, ratePerHour: factor * rate });
+      }
+      intervalsByElem.set(rawKey, ivals);
+    });
+
+    const mark = String(cfg.chartType || (calcMode === "instant_total" ? "step" : calcMode.startsWith("cumulative") ? "area" : "bar")).toLowerCase();
+
+    if (calcMode === "summary_by_element") {
+      const rows = elemKeys.map((rawKey) => {
+        const ivals = intervalsByElem.get(rawKey) || [];
+        let total = 0;
+        ivals.forEach((iv) => {
+          total += ((iv.end - iv.start) / 3600000) * iv.ratePerHour;
+        });
+        return {
+          element: labelByElem.get(rawKey),
+          value: roundCalcVal(total),
+        };
+      }).sort((a, b) => b.value - a.value);
+
+      const yTitle = `Total${unitSuffix}`;
+      if (mark === "donut" || mark === "pie") {
+        return {
+          spec: {
+            data: { values: rows },
+            mark: { type: "arc", innerRadius: mark === "donut" ? 60 : 0 },
+            encoding: {
+              theta: { field: "value", type: "quantitative", stack: true },
+              color: { field: "element", type: "nominal", title: "Element" },
+              tooltip: [
+                { field: "element", type: "nominal", title: "Element" },
+                { field: "value", type: "quantitative", title: yTitle, format: ".5~g" },
+              ],
+            },
+          },
+          emptyMessage: "No element data available.",
+        };
+      }
+      return {
+        spec: {
+          data: { values: rows },
+          mark: { type: "bar" },
+          encoding: {
+            y: { field: "element", type: "nominal", sort: "-x", title: "Element" },
+            x: { field: "value", type: "quantitative", title: yTitle },
+            color: { field: "element", type: "nominal", legend: null },
+            tooltip: [
+              { field: "element", type: "nominal", title: "Element" },
+              { field: "value", type: "quantitative", title: yTitle, format: ".5~g" },
+            ],
+          },
+        },
+        emptyMessage: "No element data available.",
+      };
+    }
+
+    if (calcMode === "instant_total") {
+      const evPoints = [];
+      elemKeys.forEach((rawKey) => {
+        (intervalsByElem.get(rawKey) || []).forEach((iv) => {
+          evPoints.push({ ts: iv.start, rawKey, ratePerHour: iv.ratePerHour });
+        });
+      });
+      evPoints.sort((a, b) => a.ts - b.ts);
+      const curRates = new Map();
+      const series = [];
+      let i = 0;
+      while (i < evPoints.length) {
+        const tCur = evPoints[i].ts;
+        while (i < evPoints.length && evPoints[i].ts === tCur) {
+          curRates.set(evPoints[i].rawKey, evPoints[i].ratePerHour);
+          i++;
+        }
+        let sum = 0;
+        curRates.forEach((v) => { sum += v; });
+        series.push({
+          time: new Date(tCur).toISOString(),
+          series: "Combined Active Rate",
+          value: roundCalcVal(sum),
+        });
+      }
+      if (series.length > 0) {
+        const last = series[series.length - 1];
+        const endIso = new Date(winEndMs).toISOString();
+        if (last.time !== endIso) {
+          series.push({ time: endIso, series: last.series, value: last.value });
+        }
+      }
+      const yTitle = rawUnit ? `Active Rate (${rawUnit}/h)` : "Active Rate";
+      return {
+        spec: {
+          data: { values: series },
+          mark: mark === "area"
+            ? { type: "area", line: true, interpolate: "step-after", opacity: 0.65 }
+            : mark === "point"
+            ? { type: "point", filled: true, size: 75 }
+            : { type: "line", interpolate: mark === "line" ? "linear" : "step-after", point: true, strokeWidth: 2.2 },
+          encoding: {
+            x: { field: "time", type: "temporal", title: "Time" },
+            y: { field: "value", type: "quantitative", title: yTitle },
+            color: { field: "series", type: "nominal", legend: null },
+            tooltip: [
+              { field: "time", type: "temporal", title: "Time" },
+              { field: "value", type: "quantitative", title: yTitle, format: ".5~g" },
+            ],
+          },
+        },
+        emptyMessage: "No element state data available in this window.",
+      };
+    }
+
+    const bucketPref = String(cfg.bucket || "auto").toLowerCase();
+    const spanMs = winEndMs - winStartMs;
+    let stepMs = 3600000;
+    if (bucketPref === "minute") stepMs = 60000;
+    else if (bucketPref === "hour") stepMs = 3600000;
+    else if (bucketPref === "day") stepMs = 86400000;
+    else {
+      if (spanMs <= 2 * 3600000) stepMs = 60000;
+      else if (spanMs <= 8 * 3600000) stepMs = 900000;
+      else if (spanMs <= 48 * 3600000) stepMs = 3600000;
+      else stepMs = 86400000;
+    }
+    const winKey = String(summary.window || cfg.window || "").toLowerCase();
+    const alignedStart = winKey === "today" ? winStartMs : Math.floor(winStartMs / stepMs) * stepMs;
+    while ((winEndMs - alignedStart) / stepMs > 1500) {
+      stepMs *= 2;
+    }
+
+    const buckets = [];
+    for (let bStart = alignedStart; bStart < winEndMs; bStart += stepMs) {
+      buckets.push({
+        start: bStart,
+        end: Math.min(winEndMs, bStart + stepMs),
+        iso: new Date(bStart).toISOString(),
+        label: formatCalcBucketLabel(bStart, stepMs, spanMs),
+      });
+    }
+    if (buckets.length === 0) {
+      buckets.push({
+        start: winStartMs,
+        end: winEndMs,
+        iso: new Date(winStartMs).toISOString(),
+        label: formatCalcBucketLabel(winStartMs, stepMs, spanMs),
+      });
+    }
+
+    const bucketTotalsByElem = new Map();
+    elemKeys.forEach((rawKey) => {
+      const arr = new Array(buckets.length).fill(0);
+      const ivals = intervalsByElem.get(rawKey) || [];
+      for (const iv of ivals) {
+        for (let bi = 0; bi < buckets.length; bi++) {
+          const bk = buckets[bi];
+          const ov = Math.min(iv.end, bk.end) - Math.max(iv.start, bk.start);
+          if (ov > 0) {
+            arr[bi] += (ov / 3600000) * iv.ratePerHour;
+          }
+        }
+      }
+      bucketTotalsByElem.set(rawKey, arr);
+    });
+
+    const isCumulative = calcMode === "cumulative_total" || calcMode === "cumulative_by_element";
+    const isCombined = calcMode === "cumulative_total" || calcMode === "bucket_total";
+    const plotRows = [];
+
+    if (isCombined) {
+      let running = 0;
+      for (let bi = 0; bi < buckets.length; bi++) {
+        let sumBk = 0;
+        elemKeys.forEach((rawKey) => {
+          sumBk += bucketTotalsByElem.get(rawKey)[bi] || 0;
+        });
+        running += sumBk;
+        plotRows.push({
+          time: buckets[bi].iso,
+          timeLabel: buckets[bi].label,
+          series: elemKeys.length > 1 ? `Combined (${elemKeys.length})` : labelByElem.get(elemKeys[0]),
+          value: roundCalcVal(isCumulative ? running : sumBk),
+        });
+      }
+    } else {
+      elemKeys.forEach((rawKey) => {
+        const lbl = labelByElem.get(rawKey);
+        const arr = bucketTotalsByElem.get(rawKey) || [];
+        let running = 0;
+        for (let bi = 0; bi < buckets.length; bi++) {
+          running += arr[bi] || 0;
+          plotRows.push({
+            time: buckets[bi].iso,
+            timeLabel: buckets[bi].label,
+            series: lbl,
+            value: roundCalcVal(isCumulative ? running : (arr[bi] || 0)),
+          });
+        }
+      });
+    }
+
+    const yTitle = isCumulative
+      ? `Cumulative${unitSuffix}`
+      : `Consumption${unitSuffix}`;
+    const isBar = mark === "bar";
+    const xField = isBar ? "timeLabel" : "time";
+    const xType = isBar ? "ordinal" : "temporal";
+    return {
+      spec: {
+        data: { values: plotRows },
+        mark: mark === "area"
+          ? { type: "area", line: true, opacity: 0.65 }
+          : (mark === "line" || mark === "step")
+          ? { type: "line", interpolate: mark === "step" ? "step-after" : "linear", point: true, strokeWidth: 2.2 }
+          : mark === "point"
+          ? { type: "point", filled: true, size: 75 }
+          : { type: "bar" },
+        encoding: {
+          x: {
+            field: xField,
+            type: xType,
+            title: "Time",
+            sort: isBar ? null : undefined,
+            axis: isBar ? { labelAngle: -30 } : undefined,
+          },
+          y: { field: "value", type: "quantitative", title: yTitle },
+          color: isCombined
+            ? { field: "series", type: "nominal", legend: null }
+            : { field: "series", type: "nominal", title: "Element" },
+          tooltip: [
+            { field: xField, type: xType, title: "Time" },
+            { field: "series", type: "nominal", title: "Series" },
+            { field: "value", type: "quantitative", title: yTitle, format: ".5~g" },
+          ],
+        },
+      },
+      emptyMessage: "No calculated data available in this time window.",
+    };
+  }
+
   function _buildRawAnalyticsSpec(analyticsData, cfg = {}) {
     const d = analyticsData || {};
     const trackMode = String(cfg.trackMode || "").toLowerCase();
+
+    if (trackMode === "calculated") {
+      return buildCalculatedAnalyticsSpec(d, cfg);
+    }
 
     if (trackMode) {
       const mark = String(cfg.chartType || (trackMode === "element" ? "step" : "bar"));
@@ -379,6 +746,50 @@
 
         if (plotMetric === "avg_value" || plotMetric === "min_value" || plotMetric === "max_value") {
           const aggLbl = plotMetric === "min_value" ? "Min Value" : (plotMetric === "max_value" ? "Max Value" : "Avg Value");
+          const sumRows = Array.isArray(d.elementSummary) && d.elementSummary.length > 0 ? d.elementSummary : null;
+          if (sumRows && !(plotGroupBy === "time" || mark === "line" || mark === "area" || mark === "step")) {
+            const metricField = plotMetric === "min_value" ? "minValue" : (plotMetric === "max_value" ? "maxValue" : "avgValue");
+            const rows = sumRows
+              .filter((r) => !elemSet || elemSet.has(r.element))
+              .map((r) => ({ key: resolveAlias(r.element), value: r[metricField] }))
+              .filter((r) => r.value !== null && r.value !== undefined && Number.isFinite(Number(r.value)))
+              .map((r) => ({ key: r.key, value: Number(Number(r.value).toFixed(2)) }))
+              .sort((a, b) => b.value - a.value)
+              .slice(0, 15);
+            if (mark === "donut" || mark === "pie") {
+              return {
+                spec: {
+                  data: { values: rows },
+                  mark: { type: "arc", innerRadius: mark === "donut" ? 60 : 0 },
+                  encoding: {
+                    theta: { field: "value", type: "quantitative", stack: true },
+                    color: { field: "key", type: "nominal", title: "Element" },
+                    tooltip: [
+                      { field: "key", type: "nominal", title: "Element" },
+                      { field: "value", type: "quantitative", title: aggLbl },
+                    ],
+                  },
+                },
+                emptyMessage: "No numeric element values recorded in this window yet.",
+              };
+            }
+            return {
+              spec: {
+                data: { values: rows },
+                mark: { type: "bar" },
+                encoding: {
+                  y: { field: "key", type: "nominal", sort: "-x", title: "Element" },
+                  x: { field: "value", type: "quantitative", title: aggLbl },
+                  color: { field: "key", type: "nominal", legend: null },
+                  tooltip: [
+                    { field: "key", type: "nominal", title: "Element" },
+                    { field: "value", type: "quantitative", title: aggLbl },
+                  ],
+                },
+              },
+              emptyMessage: "No numeric element values recorded in this window yet.",
+            };
+          }
           if (plotGroupBy === "time" || mark === "line" || mark === "area" || mark === "step") {
             const rows = aggregateNumericByKey(
               filtered,
@@ -550,19 +961,29 @@
         }
 
         if (mark === "donut" || mark === "pie") {
-          const valMap = new Map();
-          filtered.forEach((t) => {
-            const label = plotGroupBy === "element"
-              ? t.element
-              : (plotGroupBy === "state" || isSingleElem)
-              ? (t.newValue || "(empty)")
-              : `${t.element}: ${t.newValue || "(empty)"}`;
-            valMap.set(label, (valMap.get(label) || 0) + 1);
-          });
-          const values = Array.from(valMap.entries())
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, 15)
-            .map(([label, count]) => ({ label, count }));
+          const sumRows = Array.isArray(d.elementSummary) && d.elementSummary.length > 0 ? d.elementSummary : null;
+          let values;
+          if (sumRows && plotGroupBy === "element") {
+            values = sumRows
+              .filter((r) => !elemSet || elemSet.has(r.element))
+              .sort((a, b) => (b.count || 0) - (a.count || 0))
+              .slice(0, 15)
+              .map((r) => ({ label: resolveAlias(r.element), count: r.count || 0 }));
+          } else {
+            const valMap = new Map();
+            filtered.forEach((t) => {
+              const label = plotGroupBy === "element"
+                ? t.element
+                : (plotGroupBy === "state" || isSingleElem)
+                ? (t.newValue || "(empty)")
+                : `${t.element}: ${t.newValue || "(empty)"}`;
+              valMap.set(label, (valMap.get(label) || 0) + 1);
+            });
+            values = Array.from(valMap.entries())
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 15)
+              .map(([label, count]) => ({ label, count }));
+          }
           return {
             spec: {
               data: { values },
@@ -635,14 +1056,24 @@
               emptyMessage: "No element state changes recorded for this selection yet.",
             };
           }
-          const cntMap = new Map();
-          filtered.forEach((t) => {
-            cntMap.set(t.element, (cntMap.get(t.element) || 0) + 1);
-          });
-          const values = Array.from(cntMap.entries())
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, 15)
-            .map(([element, count]) => ({ element, count }));
+          const sumRows = Array.isArray(d.elementSummary) && d.elementSummary.length > 0 ? d.elementSummary : null;
+          let values;
+          if (sumRows) {
+            values = sumRows
+              .filter((r) => !elemSet || elemSet.has(r.element))
+              .sort((a, b) => (b.count || 0) - (a.count || 0))
+              .slice(0, 15)
+              .map((r) => ({ element: resolveAlias(r.element), count: r.count || 0 }));
+          } else {
+            const cntMap = new Map();
+            filtered.forEach((t) => {
+              cntMap.set(t.element, (cntMap.get(t.element) || 0) + 1);
+            });
+            values = Array.from(cntMap.entries())
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 15)
+              .map(([element, count]) => ({ element, count }));
+          }
           return {
             spec: {
               data: { values },
@@ -1284,11 +1715,12 @@
           svgEl.setAttribute("viewBox", `0 0 ${rawW} ${rawH}`);
           svgEl.setAttribute("preserveAspectRatio", "xMidYMid meet");
         }
-        if (options.compact) {
-          svgEl.style.maxWidth = "100%";
-          svgEl.style.maxHeight = "100%";
-          svgEl.style.width = "auto";
+        const hostW = host.clientWidth || (host.parentElement ? host.parentElement.clientWidth : 0);
+        if (options.compact && hostW > 0 && rawW > hostW) {
+          svgEl.style.width = "100%";
           svgEl.style.height = "auto";
+        } else {
+          svgEl.style.maxWidth = "100%";
         }
       }
     } catch (err) {

@@ -201,8 +201,15 @@
     let dragOffset = { x: 0, y: 0 };
     let physicsRafId = null;
     let pollTimerId = null;
+    let sseSource = null;
+    let sseReconnectTimerId = null;
+    let latestStreamHubSnap = null;
+    let visibilityListener = null;
+    let unloadListener = null;
     let lastStateSignature = null;
     let destroyed = false;
+    let cachedWorkingFnEtag = "";
+    let cachedWorkingFnJson = null;
 
     function applyViewBox() {
       svg.setAttribute("viewBox", `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`);
@@ -1027,6 +1034,7 @@
 
     async function fetchStateAndRender(force = false) {
       if (destroyed || draggedEntityId) return;
+      if (!force && typeof document !== "undefined" && document.hidden) return;
       let nodes = [];
       let sys = {};
       let sigPayload = null;
@@ -1038,15 +1046,49 @@
         sys = fetched.sys && typeof fetched.sys === "object" ? fetched.sys : {};
         sigPayload = { nodes, sys };
       } else {
-        const [fnRes, aauRes, mqttRes, auRes, streamerRes] = await Promise.all([
-          fetch("/api/working-fn", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
-          fetch("/api/aau/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
-          fetch("/api/mqtt/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
-          fetch("/api/au/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
-          fetch("/api/streamer/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null),
+        const sharedSnap = typeof options.getHubSnapshot === "function"
+          ? options.getHubSnapshot()
+          : (options.useHubStream ? latestStreamHubSnap : null);
+        const incomingWfEtag = sharedSnap?.workingFnEtag || "";
+        const skipWorkingFnFetch = Boolean(
+          (options.pushDriven || options.useHubStream) &&
+          cachedWorkingFnJson &&
+          incomingWfEtag &&
+          incomingWfEtag === cachedWorkingFnEtag
+        );
+        const fnHeaders = {};
+        if (cachedWorkingFnEtag && cachedWorkingFnJson) {
+          fnHeaders["If-None-Match"] = cachedWorkingFnEtag;
+        }
+        const [fnRes, snapRes] = await Promise.all([
+          skipWorkingFnFetch
+            ? Promise.resolve(cachedWorkingFnJson)
+            : fetch("/api/working-fn", { headers: fnHeaders, cache: "no-store" })
+                .then(async (r) => {
+                  if (r.status === 304 && cachedWorkingFnJson) {
+                    return cachedWorkingFnJson;
+                  }
+                  if (!r.ok) return null;
+                  const et = r.headers?.get?.("ETag") || "";
+                  const json = await r.json();
+                  if (et) cachedWorkingFnEtag = et;
+                  if (json) cachedWorkingFnJson = json;
+                  return json;
+                })
+                .catch(() => null),
+          sharedSnap
+            ? Promise.resolve(sharedSnap)
+            : fetch("/api/system/hub-snapshot?includeConfig=0", { cache: "no-store" })
+                .then((r) => (r.ok ? r.json() : null))
+                .catch(() => null),
         ]);
 
         if (destroyed) return;
+
+        const aauRes = snapRes?.aau || null;
+        const mqttRes = snapRes?.mqtt || null;
+        const auRes = snapRes?.au || null;
+        const streamerRes = snapRes?.streamer || null;
 
         let scriptText = fnRes && fnRes.content ? fnRes.content : "";
         if (!scriptText.trim()) {
@@ -1087,15 +1129,99 @@
       }
     }
 
+    function closeHubStream() {
+      if (sseReconnectTimerId) {
+        clearTimeout(sseReconnectTimerId);
+        sseReconnectTimerId = null;
+      }
+      if (sseSource) {
+        try {
+          sseSource.close();
+        } catch (_) {}
+        sseSource = null;
+      }
+    }
+
+    function openHubStream() {
+      if (destroyed || sseSource || typeof EventSource !== "function") return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      let es;
+      try {
+        es = new EventSource("/api/system/hub/stream?includeResources=0&includeConfig=0");
+      } catch (_) {
+        if (!pollTimerId) {
+          fetchStateAndRender(true);
+          pollTimerId = setInterval(() => fetchStateAndRender(false), pollMs);
+        }
+        return;
+      }
+      sseSource = es;
+      const onHubEvent = (e) => {
+        if (destroyed || sseSource !== es) return;
+        try {
+          const payload = JSON.parse(e.data || "{}");
+          if (!payload || typeof payload !== "object") return;
+          const isFirst = !latestStreamHubSnap;
+          latestStreamHubSnap = Object.assign({}, latestStreamHubSnap || {}, payload);
+          fetchStateAndRender(isFirst);
+        } catch (_) {}
+      };
+      es.addEventListener("snapshot", onHubEvent);
+      es.addEventListener("status", onHubEvent);
+      es.onerror = () => {
+        if (destroyed || sseSource !== es) return;
+        if (es.readyState === EventSource.CLOSED) {
+          closeHubStream();
+          if (typeof document === "undefined" || !document.hidden) {
+            if (!sseReconnectTimerId) {
+              sseReconnectTimerId = setTimeout(() => {
+                sseReconnectTimerId = null;
+                if (!destroyed && (typeof document === "undefined" || !document.hidden)) {
+                  openHubStream();
+                }
+              }, 5000);
+            }
+          }
+        }
+      };
+    }
+
     function start() {
       if (destroyed) return;
+      if (options.useHubStream && typeof EventSource === "function") {
+        if (!visibilityListener && typeof document !== "undefined") {
+          visibilityListener = () => {
+            if (document.hidden) {
+              closeHubStream();
+            } else {
+              openHubStream();
+            }
+          };
+          document.addEventListener("visibilitychange", visibilityListener);
+        }
+        if (!unloadListener && typeof window !== "undefined") {
+          unloadListener = () => closeHubStream();
+          window.addEventListener("beforeunload", unloadListener);
+        }
+        openHubStream();
+        return;
+      }
       fetchStateAndRender(true);
-      if (!pollTimerId) {
+      if (!options.pushDriven && !pollTimerId) {
         pollTimerId = setInterval(() => fetchStateAndRender(false), pollMs);
       }
     }
 
     function stop() {
+      closeHubStream();
+      if (visibilityListener && typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", visibilityListener);
+        visibilityListener = null;
+      }
+      if (unloadListener && typeof window !== "undefined") {
+        window.removeEventListener("beforeunload", unloadListener);
+        unloadListener = null;
+      }
       if (pollTimerId) {
         clearInterval(pollTimerId);
         pollTimerId = null;

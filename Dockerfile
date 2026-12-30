@@ -128,6 +128,7 @@ if [ "$SSL_MODE" = "self-signed" ]; then
 
     SSL_LISTEN="ssl"
     SSL_DIRECTIVES=$(cat <<'SSL'
+    http2 on;
     ssl_certificate     /etc/nginx/ssl/forge-node.crt;
     ssl_certificate_key /etc/nginx/ssl/forge-node.key;
     ssl_protocols       TLSv1.2 TLSv1.3;

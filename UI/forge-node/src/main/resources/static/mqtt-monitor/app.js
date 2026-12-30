@@ -749,13 +749,32 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-function showToast(msg) {
+function showToast(msg, isError = false) {
   const container = document.getElementById("toastContainer");
   const toast = document.createElement("div");
-  toast.className = "toast";
+  toast.className = isError ? "toast toast-error" : "toast";
   toast.textContent = msg;
   container.appendChild(toast);
-  setTimeout(() => toast.remove(), 2800);
+  setTimeout(() => toast.remove(), isError ? 5500 : 2800);
+}
+
+async function ensureCertificatesPresentForMonitor(hasInlineCerts = false) {
+  if (!isSpringBootHosted() || hasInlineCerts) return true;
+  try {
+    const res = await fetch("/api/certs/status", { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      if (!data.present && !data.clientCertsPresent) {
+        showToast(
+          data.missingMessage ||
+            "Certificates are not present in SHARED/ (ca.crt, broker.crt). Create, restore, or upload certificates in the Dashboard before starting.",
+          true
+        );
+        return false;
+      }
+    }
+  } catch (_) {}
+  return true;
 }
 
 function formatTime(date = new Date()) {
@@ -883,6 +902,7 @@ async function refreshBridgeStatus(initPort = false) {
 
 async function startBridgeFromMonitor(portInputId) {
   if (!isSpringBootHosted() || state.bridgeRunning || state.bridgeStarting) return;
+  if (!(await ensureCertificatesPresentForMonitor())) return;
   const inp = document.getElementById(portInputId);
   const rawPort = inp ? inp.value : state.bridgePort;
   const port = parseInt(String(rawPort ?? "").trim(), 10);
@@ -980,8 +1000,8 @@ async function initApp() {
   await refreshBridgeStatus(true);
   await refreshMonitorStreamerStatus();
   if (isSpringBootHosted()) {
-    setInterval(() => refreshBridgeStatus(false), 3000);
-    setInterval(refreshMonitorStreamerStatus, 4000);
+    setInterval(() => { if (!document.hidden) refreshBridgeStatus(false); }, 3000);
+    setInterval(() => { if (!document.hidden) refreshMonitorStreamerStatus(); }, 4000);
   }
   window.addEventListener("pageshow", refreshMonitorStreamerStatus);
 
@@ -1412,16 +1432,24 @@ function processIncomingMqttMessage(topic, payload, direction = "in") {
 }
 
 async function connectToBroker(fromAutoConfig = false) {
+  if (!fromAutoConfig) {
+    readConnectionModalInputs();
+  }
+  const hasInlineCerts = Boolean(
+    state.conn.caCertFileContent && state.conn.caCertFileContent.trim() &&
+    state.conn.brokerCertFileContent && state.conn.brokerCertFileContent.trim()
+  );
+  if (!(await ensureCertificatesPresentForMonitor(hasInlineCerts))) {
+    state.conn.status = "disconnected";
+    updateTopbarStatusUI();
+    return;
+  }
   if (isSpringBootHosted() && !state.bridgeRunning) {
     state.conn.status = "disconnected";
     updateBridgeUI();
     updateTopbarStatusUI();
     showToast("MQTT Bridge is not started. Please start the bridge first.");
     return;
-  }
-
-  if (!fromAutoConfig) {
-    readConnectionModalInputs();
   }
 
   const topics = state.nodes.map((n) => n.topic);

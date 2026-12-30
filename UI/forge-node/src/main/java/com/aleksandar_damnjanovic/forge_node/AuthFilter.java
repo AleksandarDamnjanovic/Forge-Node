@@ -18,13 +18,18 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.Enumeration;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.zip.GZIPOutputStream;
 
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
@@ -51,12 +56,16 @@ public class AuthFilter extends OncePerRequestFilter {
 		NetworkTrafficTracker tracker = "/api/system/internal/aau-mqtt-traffic".equals(path) ? null : this.trafficTracker;
 		boolean internal = tracker != null && NetworkTrafficTracker.isInternalRequest(request);
 		String partId = tracker != null ? tracker.classifyHttpPath(path, internal) : null;
+		boolean enableGzipBuffer = tracker != null && shouldBufferForGzip(request, path);
 		HttpServletRequest reqToUse = tracker != null ? new CountingRequestWrapper(request) : request;
-		HttpServletResponse respToUse = tracker != null ? new CountingResponseWrapper(response, tracker, partId, internal) : response;
+		HttpServletResponse respToUse = tracker != null
+				? new CountingResponseWrapper(response, tracker, partId, internal, enableGzipBuffer, path)
+				: response;
 		if (tracker != null) {
 			tracker.incrementRequests(partId, internal);
 		}
 
+		boolean failed = false;
 		try {
 			// Never expose internal backend scripts or credential configs over HTTP
 			if (path.endsWith(".conf") || path.endsWith(".py")) {
@@ -71,7 +80,8 @@ public class AuthFilter extends OncePerRequestFilter {
 					|| path.startsWith("/api/numpads/public/")
 					|| path.startsWith("/api/u/")
 					|| path.equals("/u")
-					|| path.startsWith("/u/")) {
+					|| path.startsWith("/u/")
+					|| path.startsWith("/broadcast/")) {
 				filterChain.doFilter(reqToUse, respToUse);
 				return;
 			}
@@ -111,16 +121,87 @@ public class AuthFilter extends OncePerRequestFilter {
 			}
 
 			filterChain.doFilter(reqToUse, respToUse);
+		} catch (Throwable t) {
+			failed = true;
+			throw t;
 		} finally {
 			if (tracker != null && reqToUse instanceof CountingRequestWrapper crw) {
 				long rxBytes = estimateRequestHeaderBytes(reqToUse) + crw.getBodyBytesRead();
 				tracker.recordRx(partId, rxBytes, internal);
 			}
 			if (tracker != null && respToUse instanceof CountingResponseWrapper cw) {
-				cw.flushCounterIfWriterUsed();
-				tracker.recordTx(partId, estimateResponseHeaderBytes(respToUse), internal);
+				if (!failed) {
+					cw.finishResponse();
+				}
+				tracker.recordTx(partId, estimateResponseHeaderBytes(response), internal);
 			}
 		}
+	}
+
+	private static final int GZIP_MIN_BYTES = 512;
+	private static final int MAX_GZIP_BUFFER_BYTES = 4 * 1024 * 1024;
+	private static final Set<String> COMPRESSIBLE_TYPES = Set.of(
+			"application/json",
+			"text/html",
+			"text/css",
+			"application/javascript",
+			"application/x-javascript",
+			"text/javascript",
+			"text/plain",
+			"image/svg+xml"
+	);
+
+	private static boolean shouldBufferForGzip(HttpServletRequest req, String path) {
+		if ("HEAD".equalsIgnoreCase(req.getMethod()) || req.getHeader("Range") != null) {
+			return false;
+		}
+		String accept = req.getHeader("Accept");
+		if (accept != null && accept.toLowerCase(Locale.ROOT).contains("text/event-stream")) {
+			return false;
+		}
+		String lowerPath = path == null ? "" : path.toLowerCase(Locale.ROOT);
+		if (lowerPath.endsWith("/stream")
+				|| lowerPath.endsWith("/events")
+				|| lowerPath.contains("/images/")
+				|| lowerPath.endsWith(".png")
+				|| lowerPath.endsWith(".jpg")
+				|| lowerPath.endsWith(".jpeg")
+				|| lowerPath.endsWith(".gif")
+				|| lowerPath.endsWith(".webp")
+				|| lowerPath.endsWith(".ico")
+				|| lowerPath.endsWith(".woff")
+				|| lowerPath.endsWith(".woff2")) {
+			return false;
+		}
+		String ae = req.getHeader("Accept-Encoding");
+		return ae != null && ae.toLowerCase(Locale.ROOT).contains("gzip");
+	}
+
+	private static boolean isCompressibleContentType(String contentType, String path) {
+		if (contentType != null && !contentType.isBlank()) {
+			String base = contentType.split(";")[0].trim().toLowerCase(Locale.ROOT);
+			if ("text/event-stream".equals(base)) {
+				return false;
+			}
+			if (COMPRESSIBLE_TYPES.contains(base) || base.endsWith("+json")) {
+				return true;
+			}
+			return false;
+		}
+		String lowerPath = path == null ? "" : path.toLowerCase(Locale.ROOT);
+		return lowerPath.endsWith(".html")
+				|| lowerPath.endsWith(".js")
+				|| lowerPath.endsWith(".css")
+				|| lowerPath.endsWith(".json")
+				|| lowerPath.endsWith(".svg");
+	}
+
+	private static byte[] gzipCompress(byte[] raw) throws IOException {
+		ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(256, raw.length / 4));
+		try (GZIPOutputStream gz = new GZIPOutputStream(out)) {
+			gz.write(raw);
+		}
+		return out.toByteArray();
 	}
 
 	private static long estimateRequestHeaderBytes(HttpServletRequest req) {
@@ -251,23 +332,156 @@ public class AuthFilter extends OncePerRequestFilter {
 	}
 
 	private static final class CountingResponseWrapper extends HttpServletResponseWrapper {
+		private final HttpServletResponse rawResponse;
 		private final NetworkTrafficTracker tracker;
 		private final String partId;
 		private final boolean internal;
+		private final boolean bufferEnabled;
+		private final String requestPath;
+		private ByteArrayOutputStream buffer;
+		private boolean switchedToRaw = false;
+		private boolean finished = false;
+		private long declaredContentLength = -1L;
 		private CountingServletOutputStream wrappedOut;
 		private PrintWriter writer;
 
-		CountingResponseWrapper(HttpServletResponse response, NetworkTrafficTracker tracker, String partId, boolean internal) {
+		CountingResponseWrapper(HttpServletResponse response, NetworkTrafficTracker tracker, String partId, boolean internal, boolean bufferEnabled, String requestPath) {
 			super(response);
+			this.rawResponse = response;
 			this.tracker = tracker;
 			this.partId = partId;
 			this.internal = internal;
+			this.bufferEnabled = bufferEnabled;
+			this.requestPath = requestPath;
+			if (bufferEnabled) {
+				this.buffer = new ByteArrayOutputStream(2048);
+			}
+		}
+
+		private boolean isBufferingActive() {
+			return bufferEnabled && !switchedToRaw && buffer != null;
+		}
+
+		private void switchToRawStream(boolean applyDeclaredLength) throws IOException {
+			if (!bufferEnabled || switchedToRaw) {
+				return;
+			}
+			switchedToRaw = true;
+			if (applyDeclaredLength && declaredContentLength >= 0L && !rawResponse.isCommitted()) {
+				rawResponse.setContentLengthLong(declaredContentLength);
+			}
+			byte[] pending = buffer != null ? buffer.toByteArray() : new byte[0];
+			buffer = null;
+			if (pending.length > 0) {
+				ServletOutputStream rawOut = rawResponse.getOutputStream();
+				rawOut.write(pending);
+				tracker.recordTx(partId, pending.length, internal);
+			}
+		}
+
+		@Override
+		public void setContentType(String type) {
+			super.setContentType(type);
+			if (type != null && type.toLowerCase(Locale.ROOT).contains("text/event-stream") && isBufferingActive()) {
+				try {
+					switchToRawStream(false);
+				} catch (IOException ignored) {
+				}
+			}
+		}
+
+		@Override
+		public void setContentLength(int len) {
+			setContentLengthLong(len);
+		}
+
+		@Override
+		public void setContentLengthLong(long len) {
+			if (isBufferingActive()) {
+				declaredContentLength = len;
+			} else {
+				super.setContentLengthLong(len);
+			}
+		}
+
+		@Override
+		public void setHeader(String name, String value) {
+			if ("Content-Length".equalsIgnoreCase(name) && isBufferingActive()) {
+				try {
+					declaredContentLength = Long.parseLong(value.trim());
+				} catch (Exception ignored) {
+				}
+				return;
+			}
+			super.setHeader(name, value);
+			if ("Content-Encoding".equalsIgnoreCase(name) && value != null && !value.isBlank() && isBufferingActive()) {
+				try {
+					switchToRawStream(true);
+				} catch (IOException ignored) {
+				}
+			}
+		}
+
+		@Override
+		public void addHeader(String name, String value) {
+			if ("Content-Length".equalsIgnoreCase(name) && isBufferingActive()) {
+				setHeader(name, value);
+				return;
+			}
+			super.addHeader(name, value);
+		}
+
+		@Override
+		public void sendRedirect(String location) throws IOException {
+			if (isBufferingActive()) {
+				buffer.reset();
+				switchedToRaw = true;
+			}
+			super.sendRedirect(location);
+		}
+
+		@Override
+		public void sendError(int sc) throws IOException {
+			if (isBufferingActive()) {
+				buffer.reset();
+				switchedToRaw = true;
+			}
+			super.sendError(sc);
+		}
+
+		@Override
+		public void sendError(int sc, String msg) throws IOException {
+			if (isBufferingActive()) {
+				buffer.reset();
+				switchedToRaw = true;
+			}
+			super.sendError(sc, msg);
+		}
+
+		@Override
+		public void resetBuffer() {
+			if (isBufferingActive()) {
+				buffer.reset();
+				writer = null;
+			} else {
+				super.resetBuffer();
+			}
+		}
+
+		@Override
+		public void reset() {
+			if (isBufferingActive()) {
+				buffer.reset();
+				declaredContentLength = -1L;
+				writer = null;
+			}
+			super.reset();
 		}
 
 		@Override
 		public ServletOutputStream getOutputStream() throws IOException {
 			if (wrappedOut == null) {
-				wrappedOut = new CountingServletOutputStream(super.getOutputStream(), tracker, partId, internal);
+				wrappedOut = new CountingServletOutputStream(this, rawResponse, tracker, partId, internal);
 			}
 			return wrappedOut;
 		}
@@ -288,24 +502,106 @@ public class AuthFilter extends OncePerRequestFilter {
 			if (writer != null) {
 				writer.flush();
 			}
+			if (isBufferingActive()) {
+				String ct = rawResponse.getContentType();
+				if (ct != null && ct.toLowerCase(Locale.ROOT).contains("text/event-stream")) {
+					switchToRawStream(false);
+					super.flushBuffer();
+				}
+				return;
+			}
 			super.flushBuffer();
 		}
 
-		void flushCounterIfWriterUsed() {
+		void writeChunk(byte[] b, int off, int len) throws IOException {
+			if (len <= 0) {
+				return;
+			}
+			if (isBufferingActive()) {
+				if (rawResponse.getStatus() != HttpServletResponse.SC_OK
+						|| rawResponse.containsHeader("Content-Encoding")
+						|| (buffer.size() + len) > MAX_GZIP_BUFFER_BYTES) {
+					switchToRawStream(true);
+				} else {
+					buffer.write(b, off, len);
+					return;
+				}
+			}
+			ServletOutputStream rawOut = rawResponse.getOutputStream();
+			rawOut.write(b, off, len);
+			tracker.recordTx(partId, len, internal);
+		}
+
+		void finishResponse() throws IOException {
+			if (finished) {
+				return;
+			}
+			finished = true;
 			if (writer != null) {
 				writer.flush();
 			}
+			if (!isBufferingActive()) {
+				return;
+			}
+			byte[] raw = buffer.toByteArray();
+			buffer = null;
+			switchedToRaw = true;
+			if (raw.length == 0 || rawResponse.isCommitted()) {
+				return;
+			}
+			boolean canGzip = rawResponse.getStatus() == HttpServletResponse.SC_OK
+					&& raw.length >= GZIP_MIN_BYTES
+					&& !rawResponse.containsHeader("Content-Encoding")
+					&& isCompressibleContentType(rawResponse.getContentType(), requestPath);
+			byte[] payload = raw;
+			if (canGzip) {
+				byte[] gz = gzipCompress(raw);
+				if (gz.length < raw.length) {
+					payload = gz;
+					rawResponse.setHeader("Content-Encoding", "gzip");
+					Collection<String> vary = rawResponse.getHeaders("Vary");
+					boolean hasVaryAe = false;
+					for (String v : vary) {
+						if (v != null && v.toLowerCase(Locale.ROOT).contains("accept-encoding")) {
+							hasVaryAe = true;
+							break;
+						}
+					}
+					if (!hasVaryAe) {
+						rawResponse.addHeader("Vary", "Accept-Encoding");
+					}
+					String etag = rawResponse.getHeader("ETag");
+					if (etag != null && etag.startsWith("\"")) {
+						rawResponse.setHeader("ETag", "W/" + etag);
+					}
+					rawResponse.setContentLength(payload.length);
+				} else if (declaredContentLength >= 0L) {
+					rawResponse.setContentLengthLong(declaredContentLength);
+				}
+			} else if (declaredContentLength >= 0L) {
+				rawResponse.setContentLengthLong(declaredContentLength);
+			}
+			ServletOutputStream rawOut = rawResponse.getOutputStream();
+			rawOut.write(payload);
+			tracker.recordTx(partId, payload.length, internal);
 		}
 	}
 
 	private static final class CountingServletOutputStream extends ServletOutputStream {
-		private final ServletOutputStream delegate;
+		private final CountingResponseWrapper owner;
+		private final HttpServletResponse rawResponse;
 		private final NetworkTrafficTracker tracker;
 		private final String partId;
 		private final boolean internal;
 
-		CountingServletOutputStream(ServletOutputStream delegate, NetworkTrafficTracker tracker, String partId, boolean internal) {
-			this.delegate = delegate;
+		CountingServletOutputStream(
+				CountingResponseWrapper owner,
+				HttpServletResponse rawResponse,
+				NetworkTrafficTracker tracker,
+				String partId,
+				boolean internal) {
+			this.owner = owner;
+			this.rawResponse = rawResponse;
 			this.tracker = tracker;
 			this.partId = partId;
 			this.internal = internal;
@@ -313,44 +609,46 @@ public class AuthFilter extends OncePerRequestFilter {
 
 		@Override
 		public boolean isReady() {
-			return delegate.isReady();
+			return true;
 		}
 
 		@Override
 		public void setWriteListener(WriteListener writeListener) {
-			delegate.setWriteListener(writeListener);
+			try {
+				rawResponse.getOutputStream().setWriteListener(writeListener);
+			} catch (IOException ignored) {
+			}
 		}
 
 		@Override
 		public void write(int b) throws IOException {
-			delegate.write(b);
-			tracker.recordTx(partId, 1L, internal);
+			owner.writeChunk(new byte[] { (byte) b }, 0, 1);
 		}
 
 		@Override
 		public void write(byte[] b) throws IOException {
-			delegate.write(b);
 			if (b != null && b.length > 0) {
-				tracker.recordTx(partId, b.length, internal);
+				owner.writeChunk(b, 0, b.length);
 			}
 		}
 
 		@Override
 		public void write(byte[] b, int off, int len) throws IOException {
-			delegate.write(b, off, len);
 			if (len > 0) {
-				tracker.recordTx(partId, len, internal);
+				owner.writeChunk(b, off, len);
 			}
 		}
 
 		@Override
 		public void flush() throws IOException {
-			delegate.flush();
+			if (!owner.isBufferingActive()) {
+				rawResponse.getOutputStream().flush();
+			}
 		}
 
 		@Override
 		public void close() throws IOException {
-			delegate.close();
+			owner.finishResponse();
 		}
 	}
 

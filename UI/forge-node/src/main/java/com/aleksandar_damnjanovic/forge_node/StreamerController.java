@@ -61,6 +61,10 @@ public class StreamerController {
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private NetworkTrafficTracker networkTrafficTracker;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	@org.springframework.context.annotation.Lazy
+	private MqttBridgeController mqttBridgeController;
+
 	public StreamerController() {
 		this.httpClient = buildTrustAllHttpClient();
 	}
@@ -81,7 +85,7 @@ public class StreamerController {
 			SSLContext sc = SSLContext.getInstance("TLS");
 			sc.init(null, trustAll, new SecureRandom());
 			return HttpClient.newBuilder()
-					.version(HttpClient.Version.HTTP_1_1)
+					.version(HttpClient.Version.HTTP_2)
 					.sslContext(sc)
 					.connectTimeout(Duration.ofSeconds(6))
 					.build();
@@ -134,6 +138,16 @@ public class StreamerController {
 			return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Streamer URL, username, and password are required"));
 		}
 
+		String caCrt = readFirstExistingCert("ca.crt");
+		String brokerCrt = readFirstExistingCert("broker.crt");
+		if (caCrt.isEmpty() || brokerCrt.isEmpty()) {
+			return ResponseEntity.badRequest().body(Map.of(
+					"ok", false,
+					"certsPresent", false,
+					"error", "Certificates are not present in SHARED/ (missing ca.crt or broker.crt). Forge Node cannot run without certificates — please create, restore, or upload certificates first."
+			));
+		}
+
 		try {
 			HttpResponse<String> connResp = postToStreamer(url + "/api/admin/connect", user, pass, "{}");
 			if (connResp.statusCode() < 200 || connResp.statusCode() >= 300) {
@@ -141,14 +155,13 @@ public class StreamerController {
 				return ResponseEntity.status(connResp.statusCode()).body(Map.of("ok", false, "error", err));
 			}
 
-			String caCrt = readFirstExistingCert("ca.crt");
-			String brokerCrt = readFirstExistingCert("broker.crt");
-			boolean pushedCerts = false;
-			if (!caCrt.isEmpty() || !brokerCrt.isEmpty()) {
-				String certsJson = objectMapper.writeValueAsString(Map.of("caCrt", caCrt, "brokerCrt", brokerCrt));
-				HttpResponse<String> certResp = postToStreamer(url + "/api/admin/certs", user, pass, certsJson);
-				pushedCerts = certResp.statusCode() >= 200 && certResp.statusCode() < 300;
+			String certsJson = objectMapper.writeValueAsString(Map.of("caCrt", caCrt, "brokerCrt", brokerCrt));
+			HttpResponse<String> certResp = postToStreamer(url + "/api/admin/certs", user, pass, certsJson);
+			if (certResp.statusCode() < 200 || certResp.statusCode() >= 300) {
+				String err = extractError(certResp.body(), "fn-streamer rejected MQTT certificates (HTTP " + certResp.statusCode() + ")");
+				return ResponseEntity.status(certResp.statusCode()).body(Map.of("ok", false, "error", err));
 			}
+			boolean pushedCerts = true;
 
 			this.connected = true;
 			this.streamerUrl = url;
@@ -378,20 +391,51 @@ public class StreamerController {
 				.uri(URI.create(url))
 				.timeout(Duration.ofSeconds(8))
 				.header("Content-Type", "application/json")
+				.header("Accept-Encoding", "gzip")
 				.header("X-Streamer-User", user)
 				.header("X-Streamer-Pass", pass)
 				.POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
 				.build();
-		HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		HttpResponse<byte[]> rawResp = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray());
+		byte[] rawBytes = rawResp.body() == null ? new byte[0] : rawResp.body();
+		String decodedBody = decodeMaybeGzip(rawResp, rawBytes);
+		HttpResponse<String> resp = wrapStringResponse(rawResp, decodedBody);
 		if (networkTrafficTracker != null) {
 			long tx = payload.getBytes(StandardCharsets.UTF_8).length + 128L;
-			long rx = resp.body() != null ? resp.body().getBytes(StandardCharsets.UTF_8).length + 96L : 96L;
+			long rx = rawBytes.length + 96L;
 			boolean isInt = NetworkTrafficTracker.isInternalUrl(url);
 			networkTrafficTracker.recordComponentExchange(
 					isInt ? NetworkTrafficTracker.PART_STREAMER_INTERNAL : NetworkTrafficTracker.PART_STREAMER_EXTERNAL,
 					tx, rx, false, isInt);
 		}
 		return resp;
+	}
+
+	private static String decodeMaybeGzip(HttpResponse<byte[]> resp, byte[] bytes) {
+		if (bytes == null || bytes.length == 0) {
+			return "";
+		}
+		String ce = resp.headers().firstValue("Content-Encoding").orElse("");
+		if (ce.toLowerCase(Locale.ROOT).contains("gzip")) {
+			try (java.util.zip.GZIPInputStream gzis = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(bytes))) {
+				return new String(gzis.readAllBytes(), StandardCharsets.UTF_8);
+			} catch (Exception ignored) {
+			}
+		}
+		return new String(bytes, StandardCharsets.UTF_8);
+	}
+
+	private static HttpResponse<String> wrapStringResponse(HttpResponse<byte[]> raw, String bodyText) {
+		return new HttpResponse<>() {
+			@Override public int statusCode() { return raw.statusCode(); }
+			@Override public HttpRequest request() { return raw.request(); }
+			@Override public java.util.Optional<HttpResponse<String>> previousResponse() { return java.util.Optional.empty(); }
+			@Override public java.net.http.HttpHeaders headers() { return raw.headers(); }
+			@Override public String body() { return bodyText; }
+			@Override public java.util.Optional<javax.net.ssl.SSLSession> sslSession() { return raw.sslSession(); }
+			@Override public URI uri() { return raw.uri(); }
+			@Override public HttpClient.Version version() { return raw.version(); }
+		};
 	}
 
 	@SuppressWarnings("unchecked")

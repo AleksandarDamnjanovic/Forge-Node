@@ -6,7 +6,7 @@
   if (window.__fnWebAiInitialized) return;
   const path = String(window.location.pathname || "").toLowerCase();
   if (path === "/login" || path.endsWith("/login.html")) return;
-  if (window.__fnDisableWebAi || window.__fnAndroidFetchPatched) return;
+  if (window.__fnDisableWebAi) return;
   window.__fnWebAiInitialized = true;
 
   const PROVIDERS = {
@@ -1253,7 +1253,7 @@
   }
 
   function init() {
-    if (window.__fnDisableWebAi || window.__fnAndroidFetchPatched) return;
+    if (window.__fnDisableWebAi) return;
     injectStyles();
     createTriggerButton();
     buildDrawerDom();

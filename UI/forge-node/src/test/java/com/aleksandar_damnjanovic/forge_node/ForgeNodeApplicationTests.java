@@ -38,6 +38,12 @@ class ForgeNodeApplicationTests {
 	@Autowired
 	private UserDashboardController userDashboardController;
 
+	@Autowired
+	private MonitorService monitorService;
+
+	@Autowired
+	private NetworkTrafficTracker networkTrafficTracker;
+
 	@Test
 	void unauthenticatedPageRequestsRedirectToLogin() throws Exception {
 		mockMvc.perform(get("/"))
@@ -906,6 +912,7 @@ class ForgeNodeApplicationTests {
 			org.mockito.Mockito.when(mockBridge.applyDefaultScriptAsOperational()).thenReturn("");
 			org.mockito.Mockito.when(mockBridge.isRemoteMqtt()).thenReturn(true);
 			org.mockito.Mockito.when(mockBridge.getActiveBridgePort()).thenReturn(8765);
+			org.mockito.Mockito.when(mockBridge.areSharedCertificatesPresent()).thenReturn(true);
 
 			AauConfigController mockAau = org.mockito.Mockito.mock(AauConfigController.class);
 			org.mockito.Mockito.when(mockAau.isRemoteAau()).thenReturn(true);
@@ -954,6 +961,7 @@ class ForgeNodeApplicationTests {
 			org.mockito.Mockito.when(mockBridgeLocal.isRemoteMqtt()).thenReturn(false);
 			org.mockito.Mockito.when(mockBridgeLocal.getDefaultLocalMqttConfigName()).thenReturn("default-local.conf");
 			org.mockito.Mockito.when(mockBridgeLocal.getActiveBridgePort()).thenReturn(8765);
+			org.mockito.Mockito.when(mockBridgeLocal.areSharedCertificatesPresent()).thenReturn(true);
 
 			InstanceConfigController controllerLocalMqtt = new InstanceConfigController(mockBridgeLocal, mockAau, mockAuDisabled, "true");
 			controllerLocalMqtt.onApplicationReady();
@@ -961,6 +969,25 @@ class ForgeNodeApplicationTests {
 					org.mockito.Mockito.eq("default-local.conf"),
 					org.mockito.Mockito.anyMap()
 			);
+
+			// When certificates are NOT present, FN_RUN_ON_PRECONFIGURED=true must NOT start any service
+			MqttBridgeController mockBridgeNoCerts = org.mockito.Mockito.mock(MqttBridgeController.class);
+			org.mockito.Mockito.when(mockBridgeNoCerts.resolveFullConfigDir()).thenReturn(fullCfgFile.getParent());
+			org.mockito.Mockito.when(mockBridgeNoCerts.getDefaultScriptName()).thenReturn("");
+			org.mockito.Mockito.when(mockBridgeNoCerts.applyDefaultScriptAsOperational()).thenReturn("");
+			org.mockito.Mockito.when(mockBridgeNoCerts.areSharedCertificatesPresent()).thenReturn(false);
+			org.mockito.Mockito.when(mockBridgeNoCerts.missingSharedCertificatesMessage())
+					.thenReturn("Certificates are not present in SHARED/");
+			AauConfigController mockAauNoCerts = org.mockito.Mockito.mock(AauConfigController.class);
+			AuConfigController mockAuNoCerts = org.mockito.Mockito.mock(AuConfigController.class);
+
+			InstanceConfigController controllerNoCerts = new InstanceConfigController(mockBridgeNoCerts, mockAauNoCerts, mockAuNoCerts, "true");
+			controllerNoCerts.onApplicationReady();
+			org.mockito.Mockito.verify(mockBridgeNoCerts, org.mockito.Mockito.never()).restoreAndStartLocalMqtt(
+					org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyMap());
+			org.mockito.Mockito.verify(mockBridgeNoCerts, org.mockito.Mockito.never()).startBridgeOnPort(org.mockito.ArgumentMatchers.anyInt());
+			org.mockito.Mockito.verify(mockAauNoCerts, org.mockito.Mockito.never()).startLocalAauForStartup();
+			org.mockito.Mockito.verify(mockAuNoCerts, org.mockito.Mockito.never()).startAuForStartup(org.mockito.ArgumentMatchers.anyInt());
 		} finally {
 			if (origFullCfg != null) {
 				java.nio.file.Files.writeString(fullCfgFile, origFullCfg);
@@ -1394,6 +1421,24 @@ class ForgeNodeApplicationTests {
 		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
 		assertNotNull(tokenCookie);
 
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("SHARED"))) break;
+			root = root.getParent();
+		}
+		java.nio.file.Path sharedDir = root.resolve("SHARED");
+		boolean createdTempSharedCerts = false;
+		if (!java.nio.file.Files.isRegularFile(sharedDir.resolve("ca.crt"))
+				|| !java.nio.file.Files.isRegularFile(sharedDir.resolve("broker.crt"))
+				|| !java.nio.file.Files.isRegularFile(sharedDir.resolve("broker.key"))) {
+			mockMvc.perform(post("/api/certs/create")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"commonName\":\"127.0.0.1\"}"))
+					.andExpect(status().isOk());
+			createdTempSharedCerts = true;
+		}
+
 		java.nio.file.Path tmpDir = java.nio.file.Files.createTempDirectory("fn-streamer-tls-test");
 		java.nio.file.Path p12 = tmpDir.resolve("streamer.p12");
 		com.sun.net.httpserver.HttpsServer httpsServer = null;
@@ -1455,6 +1500,11 @@ class ForgeNodeApplicationTests {
 			}
 			java.nio.file.Files.deleteIfExists(p12);
 			java.nio.file.Files.deleteIfExists(tmpDir);
+			if (createdTempSharedCerts) {
+				java.nio.file.Files.deleteIfExists(sharedDir.resolve("ca.crt"));
+				java.nio.file.Files.deleteIfExists(sharedDir.resolve("broker.crt"));
+				java.nio.file.Files.deleteIfExists(sharedDir.resolve("broker.key"));
+			}
 		}
 	}
 
@@ -1476,6 +1526,18 @@ class ForgeNodeApplicationTests {
 		assertNotNull(root);
 		java.nio.file.Path workingFn = root.resolve("AAU/script/working.fn");
 		String origWorkingFn = java.nio.file.Files.exists(workingFn) ? java.nio.file.Files.readString(workingFn) : null;
+		java.nio.file.Path sharedDir = root.resolve("SHARED");
+		boolean createdTempSharedCerts = false;
+		if (!java.nio.file.Files.isRegularFile(sharedDir.resolve("ca.crt"))
+				|| !java.nio.file.Files.isRegularFile(sharedDir.resolve("broker.crt"))
+				|| !java.nio.file.Files.isRegularFile(sharedDir.resolve("broker.key"))) {
+			mockMvc.perform(post("/api/certs/create")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"commonName\":\"127.0.0.1\"}"))
+					.andExpect(status().isOk());
+			createdTempSharedCerts = true;
+		}
 
 		String hash = java.util.HexFormat.of().formatHex(
 				java.security.MessageDigest.getInstance("SHA-256")
@@ -1615,6 +1677,11 @@ class ForgeNodeApplicationTests {
 			}
 			java.nio.file.Files.deleteIfExists(p12);
 			java.nio.file.Files.deleteIfExists(tmpDir);
+			if (createdTempSharedCerts) {
+				java.nio.file.Files.deleteIfExists(sharedDir.resolve("ca.crt"));
+				java.nio.file.Files.deleteIfExists(sharedDir.resolve("broker.crt"));
+				java.nio.file.Files.deleteIfExists(sharedDir.resolve("broker.key"));
+			}
 		}
 	}
 
@@ -1783,6 +1850,24 @@ class ForgeNodeApplicationTests {
 		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
 		assertNotNull(tokenCookie);
 
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("SHARED"))) break;
+			root = root.getParent();
+		}
+		java.nio.file.Path sharedDir = root.resolve("SHARED");
+		boolean createdTempSharedCerts = false;
+		if (!java.nio.file.Files.isRegularFile(sharedDir.resolve("ca.crt"))
+				|| !java.nio.file.Files.isRegularFile(sharedDir.resolve("broker.crt"))
+				|| !java.nio.file.Files.isRegularFile(sharedDir.resolve("broker.key"))) {
+			mockMvc.perform(post("/api/certs/create")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"commonName\":\"127.0.0.1\"}"))
+					.andExpect(status().isOk());
+			createdTempSharedCerts = true;
+		}
+
 		java.nio.file.Path tmpDir = java.nio.file.Files.createTempDirectory("fn-api-bridge-tls-test");
 		java.nio.file.Path p12 = tmpDir.resolve("bridge.p12");
 		com.sun.net.httpserver.HttpsServer httpsServer = null;
@@ -1865,6 +1950,11 @@ class ForgeNodeApplicationTests {
 			}
 			java.nio.file.Files.deleteIfExists(p12);
 			java.nio.file.Files.deleteIfExists(tmpDir);
+			if (createdTempSharedCerts) {
+				java.nio.file.Files.deleteIfExists(sharedDir.resolve("ca.crt"));
+				java.nio.file.Files.deleteIfExists(sharedDir.resolve("broker.crt"));
+				java.nio.file.Files.deleteIfExists(sharedDir.resolve("broker.key"));
+			}
 		}
 	}
 
@@ -4815,6 +4905,620 @@ class ForgeNodeApplicationTests {
 				java.nio.file.Files.deleteIfExists(dashFile);
 			}
 			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie));
+		}
+	}
+
+	@Test
+	void startingServicesWithoutCertificatesIsBlockedWithClearMessage() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		java.nio.file.Path root = java.nio.file.Path.of("").toAbsolutePath().normalize();
+		for (int i = 0; i < 6 && root != null; i++) {
+			if (java.nio.file.Files.isDirectory(root.resolve("SHARED"))) break;
+			root = root.getParent();
+		}
+		assertNotNull(root);
+		java.nio.file.Path sharedDir = root.resolve("SHARED");
+		String[] certFiles = {"ca.key", "ca.crt", "broker.key", "broker.crt"};
+		java.util.Map<String, byte[]> backups = new java.util.LinkedHashMap<>();
+		for (String name : certFiles) {
+			java.nio.file.Path p = sharedDir.resolve(name);
+			if (java.nio.file.Files.isRegularFile(p)) {
+				backups.put(name, java.nio.file.Files.readAllBytes(p));
+				java.nio.file.Files.deleteIfExists(p);
+			}
+		}
+
+		java.nio.file.Path appProps = root.resolve("UI/forge-node/src/main/resources/application.properties");
+		String origAppProps = java.nio.file.Files.exists(appProps) ? java.nio.file.Files.readString(appProps) : null;
+
+		try {
+			mockMvc.perform(get("/api/certs/status").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.present").value(false))
+					.andExpect(jsonPath("$.missingMessage").value(org.hamcrest.Matchers.containsString("Certificates are not present")));
+
+			mockMvc.perform(post("/api/aau/start").cookie(tokenCookie))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.ok").value(false))
+					.andExpect(jsonPath("$.certsPresent").value(false))
+					.andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Certificates are not present")));
+
+			mockMvc.perform(post("/api/au/settings")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"exposeAu\":true}"))
+					.andExpect(status().isOk());
+
+			mockMvc.perform(post("/api/au/start")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"port\":10010}"))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.ok").value(false))
+					.andExpect(jsonPath("$.certsPresent").value(false))
+					.andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Certificates are not present")));
+
+			mockMvc.perform(post("/api/bridge/start")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"port\":8765}"))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.ok").value(false))
+					.andExpect(jsonPath("$.certsPresent").value(false))
+					.andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Certificates are not present")));
+
+			mockMvc.perform(post("/api/mqtt/local-apply").cookie(tokenCookie))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.ok").value(false))
+					.andExpect(jsonPath("$.certsPresent").value(false))
+					.andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Certificates are not present")));
+
+			mockMvc.perform(post("/api/mqtt/local-start").cookie(tokenCookie))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.ok").value(false))
+					.andExpect(jsonPath("$.certsPresent").value(false))
+					.andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Certificates are not present")));
+
+			mockMvc.perform(post("/api/connect")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{}"))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.ok").value(false))
+					.andExpect(jsonPath("$.certsPresent").value(false))
+					.andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Certificates are not present")));
+
+			mockMvc.perform(post("/api/streamer/connect")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"url\":\"https://127.0.0.1:10443\",\"username\":\"admin\",\"password\":\"secret\"}"))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.ok").value(false))
+					.andExpect(jsonPath("$.certsPresent").value(false))
+					.andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Certificates are not present")));
+
+			mockMvc.perform(post("/api/api-bridge/connect")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"url\":\"https://127.0.0.1:10444\",\"username\":\"admin\",\"password\":\"secret\"}"))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.ok").value(false))
+					.andExpect(jsonPath("$.certsPresent").value(false))
+					.andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Certificates are not present")));
+
+			// Dashboard UI includes the missing-certificate warning banner and guard
+			mockMvc.perform(get("/index.html").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("missingCertsBanner")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("ensureCertificatesPresentOrAlert")));
+		} finally {
+			try {
+				mockMvc.perform(post("/api/au/settings")
+						.cookie(tokenCookie)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"exposeAu\":false}"));
+			} catch (Exception ignored) {
+			}
+			if (origAppProps != null) {
+				java.nio.file.Files.writeString(appProps, origAppProps);
+			}
+			for (String name : certFiles) {
+				java.nio.file.Path p = sharedDir.resolve(name);
+				if (backups.containsKey(name)) {
+					java.nio.file.Files.write(p, backups.get(name));
+				} else {
+					java.nio.file.Files.deleteIfExists(p);
+				}
+			}
+		}
+	}
+
+	@Test
+	void networkTrafficRatesRemainConsistentAcrossRapidPollsAndAndroidDashboardAssetsReady() throws Exception {
+		NetworkTrafficTracker tracker = new NetworkTrafficTracker();
+		tracker.recordRx(NetworkTrafficTracker.PART_USER_DASHBOARDS, 4096L, false);
+		tracker.recordTx(NetworkTrafficTracker.PART_USER_DASHBOARDS, 8192L, false);
+		tracker.snapshot();
+		Thread.sleep(1050L);
+		tracker.recordRx(NetworkTrafficTracker.PART_USER_DASHBOARDS, 4096L, false);
+		tracker.recordTx(NetworkTrafficTracker.PART_USER_DASHBOARDS, 8192L, false);
+
+		java.util.Map<String, Object> snap1 = tracker.snapshot();
+		java.util.Map<String, Object> snap2 = tracker.snapshot();
+		long rxRate1 = ((Number) snap1.get("rxRateBps")).longValue();
+		long txRate1 = ((Number) snap1.get("txRateBps")).longValue();
+		long rxRate2 = ((Number) snap2.get("rxRateBps")).longValue();
+		long txRate2 = ((Number) snap2.get("txRateBps")).longValue();
+
+		org.junit.jupiter.api.Assertions.assertTrue(rxRate1 > 0, "Expected positive RX rate after 1s window");
+		org.junit.jupiter.api.Assertions.assertTrue(txRate1 > 0, "Expected positive TX rate after 1s window");
+		org.junit.jupiter.api.Assertions.assertEquals(rxRate1, rxRate2,
+				"Rapid second poll within 1s must not clobber RX rate to 0");
+		org.junit.jupiter.api.Assertions.assertEquals(txRate1, txRate2,
+				"Rapid second poll within 1s must not clobber TX rate to 0");
+
+		mockMvc.perform(get("/user-dashboard-view.html"))
+				.andExpect(status().isOk())
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("ud-card-analytics")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("ud-card-system-res")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("min-height: 300px")))
+				.andExpect(content().string(org.hamcrest.Matchers.not(
+						org.hamcrest.Matchers.containsString("width: auto !important;\n      height: auto !important;"))));
+
+		mockMvc.perform(get("/user-dashboard-view.js"))
+				.andExpect(status().isOk())
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("hasAndroidBridge")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("ud-card-analytics")));
+
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		mockMvc.perform(get("/user-dashboards.html").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("ud-grid-free-slot")));
+
+		mockMvc.perform(get("/user-dashboards.js").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("computeGridRows")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("moveWidgetToIndex")));
+	}
+
+	@Test
+	void calculatedConsumptionAnalyticsAndDashboardPersistenceEndToEnd() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		String b1 = "node:1 switch \"Calc Bulb 1\"";
+		String b2 = "node:1 switch \"Calc Bulb 2\"";
+
+		// Prior state before 1h window (Bulb 1 stayed ON into window), plus in-window transitions
+		java.time.Instant now = java.time.Instant.now();
+		String before1h = java.time.format.DateTimeFormatter.ISO_INSTANT.format(now.minusSeconds(7200));
+		String in1hA = java.time.format.DateTimeFormatter.ISO_INSTANT.format(now.minusSeconds(1800));
+		String in1hB = java.time.format.DateTimeFormatter.ISO_INSTANT.format(now.minusSeconds(900));
+
+		monitorService.recordEvent("Element State Changed", b1, "0 -> 1", "TEST", "", before1h);
+		monitorService.recordEvent("Element State Changed", b2, "0 -> 1", "TEST", "", in1hA);
+		monitorService.recordEvent("Element State Changed", b1, "1 -> 0", "TEST", "", in1hB);
+
+		// Create User Dashboard containing a calculated cumulative consumption plot for both bulbs
+		String dashBody = """
+			{
+			  "name": "Energy Dashboard",
+			  "title": "Energy Dashboard",
+			  "slug": "calc-energy-demo",
+			  "widgets": [
+			    {
+			      "id": "w_calc",
+			      "type": "analytics",
+			      "title": "Daily Bulb Consumption",
+			      "colSpan": 6,
+			      "config": {
+			        "trackMode": "calculated",
+			        "calcMode": "cumulative_total",
+			        "calcUnit": "kWh",
+			        "chartType": "area",
+			        "window": "today",
+			        "bucket": "auto",
+			        "elementFilters": ["node:1 switch \\"Calc Bulb 1\\"", "node:1 switch \\"Calc Bulb 2\\""],
+			        "elementLabels": {
+			          "node:1 switch \\"Calc Bulb 1\\"": "Bulb 1",
+			          "node:1 switch \\"Calc Bulb 2\\"": "Bulb 2"
+			        },
+			        "elementRates": {
+			          "node:1 switch \\"Calc Bulb 1\\"": 0.1,
+			          "node:1 switch \\"Calc Bulb 2\\"": 0.1
+			        }
+			      }
+			    }
+			  ]
+			}
+			""";
+
+		MvcResult created = mockMvc.perform(post("/api/user-dashboards")
+						.cookie(tokenCookie)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(dashBody))
+				.andExpect(status().isOk())
+				.andReturn();
+		String createdId = new tools.jackson.databind.ObjectMapper()
+				.readTree(created.getResponse().getContentAsString())
+				.path("dashboard").path("id").asText();
+		org.junit.jupiter.api.Assertions.assertFalse(createdId.isEmpty());
+
+		try {
+			// Verify sanitized config preserves trackMode, calcMode, calcUnit, window=today, and elementRates
+			mockMvc.perform(get("/api/u/calc-energy-demo/config"))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("\"trackMode\":\"calculated\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("\"calcMode\":\"cumulative_total\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("\"calcUnit\":\"kWh\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("\"window\":\"today\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("0.1")));
+
+			// Verify 1h analytics returns priorElementStates for Bulb 1 and transitions for Bulb 1 & 2
+			mockMvc.perform(get("/api/u/calc-energy-demo/analytics")
+							.param("window", "1h")
+							.param("elementFilter", b1)
+							.param("elementFilter", b2))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("\"priorElementStates\"")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("Calc Bulb 1")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("Calc Bulb 2")));
+
+			// Verify today window works
+			mockMvc.perform(get("/api/u/calc-energy-demo/analytics")
+							.param("window", "today")
+							.param("elementFilter", b1)
+							.param("elementFilter", b2))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("\"window\":\"today\"")));
+
+			// Verify chart renderer and studio UI include calculated plot support
+			mockMvc.perform(get("/analytics-charts.js"))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("buildCalculatedAnalyticsSpec")));
+			mockMvc.perform(get("/user-dashboards.js").cookie(tokenCookie))
+					.andExpect(status().isOk())
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("wc-p-elem-rate")))
+					.andExpect(content().string(org.hamcrest.Matchers.containsString("cumulative_total")));
+		} finally {
+			mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/user-dashboards/" + createdId)
+					.cookie(tokenCookie));
+		}
+	}
+
+	@Test
+	void auPublicBroadcastConfigAuthAndPlainTextRoutingWork() throws Exception {
+		// Configuration UI & management API require admin authentication
+		mockMvc.perform(get("/public-broadcast.html"))
+				.andExpect(status().is3xxRedirection())
+				.andExpect(redirectedUrl("/login.html"));
+		mockMvc.perform(get("/api/au/public-broadcasts"))
+				.andExpect(status().isUnauthorized());
+
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		// Verify AU button in index.html & dedicated Public Broadcast page load for admin
+		mockMvc.perform(get("/index.html").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andExpect(content().string(containsString("btnPublicBroadcast")))
+				.andExpect(content().string(containsString("Public Broadcast")));
+		mockMvc.perform(get("/public-broadcast.html").cookie(tokenCookie))
+				.andExpect(status().isOk())
+				.andExpect(content().string(containsString("AU Public Broadcast")));
+
+		// Save an anonymous broadcast (/broadcast/temp) binding node 2 variable RES -> normalized $RES
+		MvcResult anonRes = mockMvc.perform(post("/api/au/public-broadcasts")
+						.cookie(tokenCookie)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"name\":\"Living Temp\",\"path\":\"temp\",\"nodeIndex\":2,\"sourceType\":\"variable\",\"target\":\"RES\",\"authMode\":\"anonymous\",\"enabled\":true}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.ok").value(true))
+				.andExpect(jsonPath("$.broadcast.path").value("temp"))
+				.andExpect(jsonPath("$.broadcast.target").value("$RES"))
+				.andExpect(jsonPath("$.broadcast.authMode").value("anonymous"))
+				.andReturn();
+
+		// Save an API-key protected broadcast (/broadcast/secret-temp)
+		MvcResult keyedRes = mockMvc.perform(post("/api/au/public-broadcasts")
+						.cookie(tokenCookie)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"name\":\"Protected Temp\",\"path\":\"secret-temp\",\"nodeIndex\":2,\"sourceType\":\"variable\",\"target\":\"$RES\",\"authMode\":\"api_key\",\"enabled\":true}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.ok").value(true))
+				.andExpect(jsonPath("$.broadcast.authMode").value("api_key"))
+				.andExpect(jsonPath("$.broadcast.apiKey").isNotEmpty())
+				.andReturn();
+
+		var mapper = new tools.jackson.databind.ObjectMapper();
+		String anonId = mapper.readTree(anonRes.getResponse().getContentAsString()).path("broadcast").path("id").asText();
+		String keyedId = mapper.readTree(keyedRes.getResponse().getContentAsString()).path("broadcast").path("id").asText();
+		String apiKey = mapper.readTree(keyedRes.getResponse().getContentAsString()).path("broadcast").path("apiKey").asText();
+
+		try {
+			// Unknown broadcast path returns plain text 404 (not login redirect)
+			mockMvc.perform(get("/broadcast/unknown-path"))
+					.andExpect(status().isNotFound())
+					.andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN));
+
+			// Anonymous broadcast bypasses admin auth and reaches AU check (403/503 plain text when AU off)
+			mockMvc.perform(get("/broadcast/temp"))
+					.andExpect(status().is(org.hamcrest.Matchers.anyOf(org.hamcrest.Matchers.is(403), org.hamcrest.Matchers.is(503))))
+					.andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN));
+
+			// Key-protected broadcast rejects missing or wrong key with 401 plain text
+			mockMvc.perform(get("/broadcast/secret-temp"))
+					.andExpect(status().isUnauthorized())
+					.andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN));
+			mockMvc.perform(get("/broadcast/secret-temp").param("key", "wrong-key"))
+					.andExpect(status().isUnauthorized());
+
+			// Key-protected broadcast accepts ?key=, X-API-Key, or Authorization Bearer
+			mockMvc.perform(get("/broadcast/secret-temp").param("key", apiKey))
+					.andExpect(status().is(org.hamcrest.Matchers.anyOf(org.hamcrest.Matchers.is(403), org.hamcrest.Matchers.is(503))));
+			mockMvc.perform(get("/broadcast/secret-temp").header("X-API-Key", apiKey))
+					.andExpect(status().is(org.hamcrest.Matchers.anyOf(org.hamcrest.Matchers.is(403), org.hamcrest.Matchers.is(503))));
+			mockMvc.perform(get("/broadcast/secret-temp").header("Authorization", "Bearer " + apiKey))
+					.andExpect(status().is(org.hamcrest.Matchers.anyOf(org.hamcrest.Matchers.is(403), org.hamcrest.Matchers.is(503))));
+
+			// Duplicate path is rejected
+			mockMvc.perform(post("/api/au/public-broadcasts")
+							.cookie(tokenCookie)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"path\":\"temp\",\"nodeIndex\":2,\"sourceType\":\"variable\",\"target\":\"RES\",\"authMode\":\"anonymous\"}"))
+					.andExpect(status().isBadRequest());
+		} finally {
+			mockMvc.perform(delete("/api/au/public-broadcasts/" + anonId).cookie(tokenCookie));
+			mockMvc.perform(delete("/api/au/public-broadcasts/" + keyedId).cookie(tokenCookie));
+		}
+	}
+
+	@Test
+	void bandwidthOptimizationsEtagSlimPayloadsHubSnapshotAndCachingWork() throws Exception {
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"username\":\"testadmin\",\"password\":\"testpass123\"}"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie tokenCookie = loginResult.getResponse().getCookie(AuthController.TOKEN_COOKIE_NAME);
+		assertNotNull(tokenCookie);
+
+		// 1. Vendor assets get long max-age caching
+		mockMvc.perform(get("/vendor/vega/vega.min.js"))
+				.andExpect(status().isOk())
+				.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+						.string("Cache-Control", containsString("max-age=")));
+
+		// 2. Analytics returns ETag and short-circuits with 304 Not Modified on matching If-None-Match
+		MvcResult ana1 = mockMvc.perform(get("/api/monitor/analytics")
+						.cookie(tokenCookie)
+						.param("window", "24h")
+						.param("scope", "element"))
+				.andExpect(status().isOk())
+				.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().exists("ETag"))
+				.andReturn();
+		String etag = ana1.getResponse().getHeader("ETag");
+		assertNotNull(etag);
+
+		mockMvc.perform(get("/api/monitor/analytics")
+						.cookie(tokenCookie)
+						.param("window", "24h")
+						.param("scope", "element")
+						.header("If-None-Match", etag))
+				.andExpect(status().isNotModified());
+
+		String strongForm = etag.startsWith("W/") ? etag.substring(2) : etag;
+		String weakForm = etag.startsWith("W/") ? etag : ("W/" + etag);
+		mockMvc.perform(get("/api/monitor/analytics")
+						.cookie(tokenCookie)
+						.param("window", "24h")
+						.param("scope", "element")
+						.header("If-None-Match", strongForm))
+				.andExpect(status().isNotModified());
+
+		mockMvc.perform(get("/api/monitor/analytics")
+						.cookie(tokenCookie)
+						.param("window", "24h")
+						.param("scope", "element")
+						.header("If-None-Match", weakForm))
+				.andExpect(status().isNotModified());
+
+		// 3. System resources includeParts=0 omits detailed parts while keeping network totals
+		mockMvc.perform(get("/api/system/resources")
+						.cookie(tokenCookie)
+						.param("includeParts", "0"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.network.totalBytes").exists())
+				.andExpect(jsonPath("$.network.parts").doesNotExist());
+
+		// 4. Consolidated Hub Snapshot returns all status maps + optional slim resources + includeConfig=0 slim MQTT
+		mockMvc.perform(get("/api/system/hub-snapshot")
+						.cookie(tokenCookie)
+						.param("includeResources", "true")
+						.param("includeParts", "false")
+						.param("includeConfig", "false"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.ok").value(true))
+				.andExpect(jsonPath("$.aau").exists())
+				.andExpect(jsonPath("$.au").exists())
+				.andExpect(jsonPath("$.bridge").exists())
+				.andExpect(jsonPath("$.mqtt.localConfigContent").doesNotExist())
+				.andExpect(jsonPath("$.mqtt.localConfigDetails").doesNotExist())
+				.andExpect(jsonPath("$.mqtt.defaultCerts").doesNotExist())
+				.andExpect(jsonPath("$.certs").exists())
+				.andExpect(jsonPath("$.streamer").exists())
+				.andExpect(jsonPath("$.apiBridge").exists())
+				.andExpect(jsonPath("$.resources.network.parts").doesNotExist());
+
+		// 4b. Hub SSE stream connects cleanly without buffering/gzip interference and emits initial snapshot
+		mockMvc.perform(get("/api/system/hub/stream")
+						.cookie(tokenCookie)
+						.header("Accept", "text/event-stream")
+						.header("Accept-Encoding", "gzip"))
+				.andExpect(status().isOk())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM));
+
+		// 4c. Compact SSE resources delta strips static disk & idle zero-byte breakdown metadata,
+		// and per-row CompactDiffState omits unchanged CPU/RAM/network/rows on subsequent ticks
+		SystemResourcesSampler testSampler = new SystemResourcesSampler(networkTrafficTracker);
+		java.util.Map<String, Object> fullSample = testSampler.sample(networkTrafficTracker, true);
+		long prevDiskBytes = SystemResourcesSampler.extractDiskUsedBytes(fullSample);
+		java.util.Map<String, Object> compactSample = SystemResourcesSampler.toCompactDelta(fullSample, true, prevDiskBytes);
+		org.junit.jupiter.api.Assertions.assertEquals(Boolean.TRUE, compactSample.get("compact"));
+		org.junit.jupiter.api.Assertions.assertFalse(compactSample.containsKey("disk"));
+		var om = new tools.jackson.databind.ObjectMapper();
+		org.junit.jupiter.api.Assertions.assertTrue(
+				om.writeValueAsString(compactSample).length() < om.writeValueAsString(fullSample).length(),
+				"Expected compact SSE resource frame to be smaller than full resource sample");
+
+		SystemResourcesSampler.CompactDiffState diffState = new SystemResourcesSampler.CompactDiffState();
+		diffState.seedFromFull(fullSample);
+		java.util.Map<String, Object> unchangedDelta = SystemResourcesSampler.toCompactDelta(fullSample, true, diffState);
+		org.junit.jupiter.api.Assertions.assertFalse(unchangedDelta.containsKey("disk"));
+		org.junit.jupiter.api.Assertions.assertFalse(unchangedDelta.containsKey("cpu"));
+		org.junit.jupiter.api.Assertions.assertFalse(unchangedDelta.containsKey("memory"));
+		org.junit.jupiter.api.Assertions.assertFalse(unchangedDelta.containsKey("network"));
+
+		networkTrafficTracker.recordTx(NetworkTrafficTracker.PART_ADMIN_UI, 512L, false);
+		java.util.Map<String, Object> afterOneChange = testSampler.sample(networkTrafficTracker, true);
+		java.util.Map<String, Object> singleRowDelta = SystemResourcesSampler.toCompactDelta(afterOneChange, true, diffState);
+		org.junit.jupiter.api.Assertions.assertTrue(singleRowDelta.containsKey("network"));
+		@SuppressWarnings("unchecked")
+		java.util.Map<String, Object> netDelta = (java.util.Map<String, Object>) singleRowDelta.get("network");
+		@SuppressWarnings("unchecked")
+		java.util.List<java.util.Map<String, Object>> changedParts = (java.util.List<java.util.Map<String, Object>>) netDelta.get("parts");
+		org.junit.jupiter.api.Assertions.assertNotNull(changedParts);
+		org.junit.jupiter.api.Assertions.assertTrue(
+				changedParts.size() < 4,
+				"Expected only changed rows (not all 12) in per-row SSE diff, got " + changedParts.size());
+
+		try {
+			// 5. AuthFilter compresses eligible responses (>512 B) even when ETag is set AND tracks compressed wire bytes
+			for (int i = 0; i < 6; i++) {
+				monitorService.recordEvent("Element State Changed", "node:1 sensor \"temp\"", (20 + i) + ".0 -> " + (21 + i) + ".0", "RUNTIME", "127.0.0.1");
+			}
+			long beforeTx = networkTrafficTracker.snapshot(false).get("totalTxBytes") instanceof Number n
+					? n.longValue() : 0L;
+			MvcResult gzAna = mockMvc.perform(get("/api/monitor/analytics")
+							.cookie(tokenCookie)
+							.param("window", "24h")
+							.param("scope", "element")
+							.header("Accept-Encoding", "gzip"))
+					.andExpect(status().isOk())
+					.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+							.string("Content-Encoding", "gzip"))
+					.andReturn();
+			byte[] wireBytes = gzAna.getResponse().getContentAsByteArray();
+			byte[] decompressed;
+			try (var gzis = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(wireBytes))) {
+				decompressed = gzis.readAllBytes();
+			}
+			String anaJson = new String(decompressed, java.nio.charset.StandardCharsets.UTF_8);
+			org.junit.jupiter.api.Assertions.assertTrue(anaJson.contains("\"ok\":true"));
+			org.junit.jupiter.api.Assertions.assertTrue(wireBytes.length < decompressed.length);
+			long afterTx = networkTrafficTracker.snapshot(false).get("totalTxBytes") instanceof Number n
+					? n.longValue() : 0L;
+			long recordedDelta = afterTx - beforeTx;
+			org.junit.jupiter.api.Assertions.assertTrue(
+					recordedDelta < decompressed.length,
+					"Expected NetworkTrafficTracker to count compressed wire bytes, got delta=" + recordedDelta + " vs raw=" + decompressed.length);
+
+			// 6. Incremental analytics delta via sinceId returns only newly added Element State Changed rows
+			long latestId = ((Number) com.jayway.jsonpath.JsonPath.read(anaJson, "$.latestElementId")).longValue();
+
+			monitorService.recordEvent("Element State Changed", "node:1 sensor \"temp\"", "26.0 -> 27.5", "RUNTIME", "127.0.0.1");
+			mockMvc.perform(get("/api/monitor/analytics")
+							.cookie(tokenCookie)
+							.param("window", "24h")
+							.param("scope", "element")
+							.param("sinceId", String.valueOf(latestId)))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.delta").value(true))
+					.andExpect(jsonPath("$.elementTransitions.length()").value(1))
+					.andExpect(jsonPath("$.elementTransitions[0].newValue").value("27.5"));
+
+			// 6b. agg=element_summary returns aggregated elementSummary rows without elementTransitions
+			mockMvc.perform(get("/api/monitor/analytics")
+							.cookie(tokenCookie)
+							.param("window", "24h")
+							.param("scope", "element")
+							.param("agg", "element_summary"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.elementTransitions.length()").value(0))
+					.andExpect(jsonPath("$.elementSummary.length()").value(org.hamcrest.Matchers.greaterThanOrEqualTo(1)))
+					.andExpect(jsonPath("$.elementSummary[0].element").value("node:1 sensor \"temp\""))
+					.andExpect(jsonPath("$.elementSummary[0].count").value(7));
+
+			// 6c. agg=line_bucket aggregates >300 transitions down cleanly while keeping latestElementId
+			for (int i = 0; i < 310; i++) {
+				monitorService.recordEvent("Element State Changed", "node:1 sensor \"temp\"", (20.0 + i * 0.1) + " -> " + (20.1 + i * 0.1), "RUNTIME", "127.0.0.1");
+			}
+			MvcResult bucketRes = mockMvc.perform(get("/api/monitor/analytics")
+							.cookie(tokenCookie)
+							.param("window", "24h")
+							.param("scope", "element")
+							.param("agg", "line_bucket"))
+					.andExpect(status().isOk())
+					.andReturn();
+			String bucketJson = bucketRes.getResponse().getContentAsString();
+			Number bucketCount = com.jayway.jsonpath.JsonPath.read(bucketJson, "$.elementTransitions.length()");
+			Number bucketLatestId = com.jayway.jsonpath.JsonPath.read(bucketJson, "$.latestElementId");
+			org.junit.jupiter.api.Assertions.assertTrue(
+					bucketCount.intValue() < 300,
+					"Expected agg=line_bucket to compact >300 events, got count=" + bucketCount);
+			org.junit.jupiter.api.Assertions.assertTrue(
+					bucketLatestId.longValue() > latestId,
+					"Expected agg=line_bucket to preserve latestElementId");
+		} finally {
+			mockMvc.perform(delete("/api/monitor/records").cookie(tokenCookie));
+		}
+
+		// 7. /api/working-fn emits ETag and returns 304 Not Modified on matching If-None-Match (if script exists)
+		MvcResult wfRes = mockMvc.perform(get("/api/working-fn").cookie(tokenCookie)).andReturn();
+		if (wfRes.getResponse().getStatus() == 200) {
+			String wfEtag = wfRes.getResponse().getHeader("ETag");
+			assertNotNull(wfEtag);
+			mockMvc.perform(get("/api/working-fn").cookie(tokenCookie).header("If-None-Match", wfEtag))
+					.andExpect(status().isNotModified());
+		}
+
+		// 8. Versioned static scripts serve long-lived max-age Cache-Control header
+		for (String jsPath : new String[] {
+				"/user-dashboard-view.js",
+				"/analytics-charts.js",
+				"/script-editor/node-map-core.js",
+				"/script-editor/parser.js"
+		}) {
+			MvcResult jsRes = mockMvc.perform(get(jsPath)).andExpect(status().isOk()).andReturn();
+			String cc = jsRes.getResponse().getHeader("Cache-Control");
+			assertNotNull(cc, "Expected Cache-Control header on " + jsPath);
+			org.junit.jupiter.api.Assertions.assertTrue(
+					cc.contains("max-age=2592000"),
+					"Expected 30d max-age Cache-Control on " + jsPath + ", got " + cc);
 		}
 	}
 }

@@ -51,7 +51,12 @@ public class AauConfigController {
 	private MonitorService monitorService;
 
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	@org.springframework.context.annotation.Lazy
 	private NetworkTrafficTracker networkTrafficTracker;
+
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	@org.springframework.context.annotation.Lazy
+	private MqttBridgeController mqttBridgeController;
 
 	public AauConfigController() {
 	}
@@ -334,6 +339,33 @@ public class AauConfigController {
 		return resp;
 	}
 
+	private String missingCertificatesError() {
+		if (isAauConfigReadyInContainer(resolveConfigPath())) {
+			Map<String, Object> cfg = readConfigurationConf(resolveConfigPath());
+			Path cert = resolvePathWithinContainer(stringVal(cfg.get("certificate")));
+			Path key = resolvePathWithinContainer(stringVal(cfg.get("serverKey")));
+			Path srv = resolvePathWithinContainer(stringVal(cfg.get("serverCertificate")));
+			if (cert != null && Files.isRegularFile(cert)
+					&& key != null && Files.isRegularFile(key)
+					&& srv != null && Files.isRegularFile(srv)) {
+				return null;
+			}
+		}
+		if (mqttBridgeController != null) {
+			if (!mqttBridgeController.areSharedCertificatesPresent()) {
+				return mqttBridgeController.missingSharedCertificatesMessage();
+			}
+		} else {
+			Path sharedDir = resolveProjectRoot().resolve("SHARED");
+			if (!Files.isRegularFile(sharedDir.resolve("ca.crt"))
+					|| !Files.isRegularFile(sharedDir.resolve("broker.crt"))
+					|| !Files.isRegularFile(sharedDir.resolve("broker.key"))) {
+				return "Certificates are not present in SHARED/ (ca.crt, broker.crt, broker.key). Forge Node cannot run without certificates — please create, restore, or upload certificates first.";
+			}
+		}
+		return null;
+	}
+
 	private synchronized ResponseEntity<Map<String, Object>> startLocalAauInternal() {
 		if (isLocalAauRunning()) {
 			return ResponseEntity.ok(Map.of(
@@ -346,6 +378,17 @@ public class AauConfigController {
 		this.lastAauError = "";
 		readAndCleanupStartupLog(localAauStartupLog);
 		localAauStartupLog = null;
+
+		String missingCertErr = missingCertificatesError();
+		if (missingCertErr != null) {
+			this.lastAauError = missingCertErr;
+			return ResponseEntity.badRequest().body(Map.of(
+					"ok", false,
+					"localAauRunning", false,
+					"certsPresent", false,
+					"error", missingCertErr
+			));
+		}
 
 		Path aauDir = resolveAauDir();
 		Path basePy = aauDir.resolve("base.py");
@@ -363,6 +406,20 @@ public class AauConfigController {
 				applyDefaultAauPresetIfPresent();
 				if (!isAauConfigReadyInContainer(resolveConfigPath())) {
 					syncConfigFromLocalMqttInternal(true);
+				}
+			}
+			Map<String, Object> aauCfg = readConfigurationConf(resolveConfigPath());
+			for (String certKey : List.of("certificate", "serverKey", "serverCertificate")) {
+				Path certPath = resolvePathWithinContainer(stringVal(aauCfg.get(certKey)));
+				if (certPath == null || !Files.isRegularFile(certPath)) {
+					String err = "Cannot start Local AAU: missing certificate file for '" + certKey + "' (" + stringVal(aauCfg.get(certKey)) + "). Please create, restore, or upload certificates first.";
+					this.lastAauError = err;
+					return ResponseEntity.badRequest().body(Map.of(
+							"ok", false,
+							"localAauRunning", false,
+							"certsPresent", false,
+							"error", err
+					));
 				}
 			}
 			Path startupLog = Files.createTempFile("forge-node-aau-", ".log");

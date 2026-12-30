@@ -137,6 +137,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
     private final Map<String, Boolean> suppressSwitchEvents = new HashMap<>();
     private final Map<String, String> effectiveUnits = new HashMap<>();
     private final Map<String, String> lastTelemetryValues = new HashMap<>();
+    private final Map<String, DelegateApiClient.StreamFetchResult> onceStreamCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -2270,6 +2271,8 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                 }
 
                 final DelegateApiClient.StreamFetchResult finalRes = fetched;
+                String cacheKey = (streamerUrl == null ? "" : streamerUrl) + "|" + streamTopic + "|" + varName;
+                onceStreamCache.put(cacheKey, finalRes);
                 runOnUiThread(() -> {
                     btnTrigger.setEnabled(true);
                     btnTrigger.setText(origBtnText);
@@ -2311,14 +2314,23 @@ public class DelegateDashboardActivity extends AppCompatActivity {
 
         new Thread(() -> {
             try {
+                String cacheKey = (streamerUrl == null ? "" : streamerUrl) + "|" + streamTopic + "|" + varName;
+                DelegateApiClient.StreamFetchResult cached = onceStreamCache.get(cacheKey);
+                String knownEtag = (cached != null && cached.etag != null && !cached.etag.isEmpty()) ? cached.etag : null;
                 DelegateApiClient.StreamFetchResult res = apiClient.fetchStreamOnce(
-                        streamerUrl, streamTopic, varName, profile.username, profile.password, null);
+                        streamerUrl, streamTopic, varName, profile.username, profile.password, null, knownEtag);
+                if (res.statusCode == 304 && cached != null && cached.bytes != null) {
+                    res = cached;
+                } else if (!res.pending && res.bytes != null && res.bytes.length > 0) {
+                    onceStreamCache.put(cacheKey, res);
+                }
+                final DelegateApiClient.StreamFetchResult finalRes = res;
                 runOnUiThread(() -> {
                     btnView.setEnabled(true);
                     btnView.setText(origBtnText);
                     tvBadge.setText("Ready");
                     tvBadge.setTextColor(Color.parseColor(DelegateTheme.SUCCESS));
-                    openOncePayloadWindow(streamerUrl, ref, streamTopic, varName, label, ext, canTrigger, res, btnView, tvBadge);
+                    openOncePayloadWindow(streamerUrl, ref, streamTopic, varName, label, ext, canTrigger, finalRes, btnView, tvBadge);
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
@@ -2732,6 +2744,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
         dlg.show();
         DelegateDialogs.applyLightTheme(dlg, this);
 
+        final Integer mobileMaxFps = (kind == StreamPayloadKind.IMAGE || kind == StreamPayloadKind.GIF) ? 10 : null;
         final Runnable[] connectFeedRunnable = new Runnable[1];
         connectFeedRunnable[0] = () -> {
             if (dialogClosed.get() || activityDestroyed) return;
@@ -2741,6 +2754,7 @@ public class DelegateDashboardActivity extends AppCompatActivity {
                     varName,
                     profile.username,
                     profile.password,
+                    mobileMaxFps,
                     new DelegateApiClient.StreamFeedListener() {
                         @Override
                         public void onConnected() {

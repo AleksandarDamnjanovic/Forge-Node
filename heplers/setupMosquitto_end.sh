@@ -29,6 +29,10 @@ if [ -n "$CONF_FILE" ]; then
 fi
 
 echo "---> Passing certificates..."
+if [ ! -f "$CA_SRC" ] || [ ! -f "$KEY_SRC" ] || [ ! -f "$CRT_SRC" ]; then
+    echo "ERROR: Certificates are not present ($CA_SRC, $KEY_SRC, $CRT_SRC). Cannot configure Mosquitto without certificates." >&2
+    exit 1
+fi
 cp "$CA_SRC" /etc/mosquitto/ca_certificates/ca.crt
 cp "$KEY_SRC" /etc/mosquitto/certs/broker.key
 cp "$CRT_SRC" /etc/mosquitto/certs/broker.crt

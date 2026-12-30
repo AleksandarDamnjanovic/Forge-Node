@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
@@ -123,11 +124,14 @@ public class UserDashboardController {
 	public UserDashboardController(
 			DelegateController delegateController,
 			DelegateVisualController delegateVisualController,
-			Visualization2dController visualization2dController) {
+			Visualization2dController visualization2dController,
+			@Autowired(required = false) SystemResourcesSampler systemResourcesSampler) {
 		this.delegateController = delegateController;
 		this.delegateVisualController = delegateVisualController;
 		this.visualization2dController = visualization2dController;
-		this.systemResourcesSampler = new SystemResourcesSampler(resolveProjectRoot());
+		this.systemResourcesSampler = systemResourcesSampler != null
+				? systemResourcesSampler
+				: new SystemResourcesSampler(resolveProjectRoot());
 	}
 
 	@PreDestroy
@@ -165,6 +169,8 @@ public class UserDashboardController {
 	private final class DashboardMqttBridge {
 		final String dashboardId;
 		final CopyOnWriteArrayList<SseEmitter> emitters = new CopyOnWriteArrayList<>();
+		final ConcurrentHashMap<SseEmitter, Boolean> emitterIncludeParts = new ConcurrentHashMap<>();
+		final ConcurrentHashMap<SseEmitter, SystemResourcesSampler.CompactDiffState> emitterDiffStates = new ConcurrentHashMap<>();
 		final ConcurrentHashMap<String, String> liveRefValues = new ConcurrentHashMap<>();
 		final ConcurrentHashMap<String, String> liveVarValues = new ConcurrentHashMap<>();
 		final Object processLock = new Object();
@@ -176,11 +182,15 @@ public class UserDashboardController {
 		volatile Map<String, List<String>> requestedRefsByTopic = Collections.emptyMap();
 		volatile List<String> subscribedTopics = List.of("admin");
 		volatile String topicsSignature = "";
+		volatile boolean hasLiveWidgets = false;
+		volatile boolean hasResourcesWidget = false;
+		volatile int resourcesRefreshSec = 3;
 
 		Process process;
 		BufferedWriter stdinWriter;
 		Thread readerThread;
 		ScheduledFuture<?> pollTask;
+		ScheduledFuture<?> resourcesTask;
 		volatile boolean connected = false;
 		volatile boolean brokerExternal = false;
 		volatile Integer lastAdminQueryNodeIndex = null;
@@ -204,6 +214,9 @@ public class UserDashboardController {
 
 			List<Map<String, Object>> delMaps = new ArrayList<>();
 			Set<Integer> vizNodeRefs = new LinkedHashSet<>();
+			boolean foundLive = false;
+			boolean foundResources = false;
+			int resSec = 3;
 
 			Object widgetsObj = dashboard.get("widgets");
 			if (widgetsObj instanceof List<?> list) {
@@ -213,6 +226,7 @@ public class UserDashboardController {
 					Object cfgObj = wm.get("config");
 					Map<?, ?> cfg = cfgObj instanceof Map<?, ?> m ? m : Collections.emptyMap();
 					if ("delegate".equals(wType)) {
+						foundLive = true;
 						int delIdx = parseInt(cfg.get("delegateIndex"), -1);
 						if (delIdx >= 0) {
 							Map<String, Object> delMap = delegateController.findPublicDelegateByIndex(delIdx);
@@ -225,6 +239,7 @@ public class UserDashboardController {
 							}
 						}
 					} else if ("viz2d".equals(wType)) {
+						foundLive = true;
 						String vizId = stringVal(cfg.get("vizWidgetId"));
 						if (!vizId.isEmpty()) {
 							Map<String, Object> vw = visualization2dController.findSanitizedWidgetById(vizId);
@@ -233,13 +248,22 @@ public class UserDashboardController {
 							}
 						}
 					} else if ("single_element".equals(wType)) {
+						foundLive = true;
 						int nIdx = parseInt(cfg.get("nodeIndex"), -1);
 						if (nIdx > 0) {
 							vizNodeRefs.add(nIdx);
 						}
+					} else if ("system_resources".equals(wType)) {
+						foundResources = true;
+						int cfgSec = parseInt(cfg.get("refreshIntervalSec"), 5);
+						resSec = Math.max(5, Math.min(30, cfgSec));
 					}
 				}
 			}
+
+			this.hasLiveWidgets = foundLive;
+			this.hasResourcesWidget = foundResources;
+			this.resourcesRefreshSec = resSec;
 
 			for (Integer nIdx : vizNodeRefs) {
 				DelegateVisualController.WorkingNode n = byIdx.get(nIdx);
@@ -273,28 +297,83 @@ public class UserDashboardController {
 			}
 		}
 
-		synchronized void addEmitter(SseEmitter emitter, Map<String, Object> dashboard) {
+		synchronized void addEmitter(SseEmitter emitter, Map<String, Object> dashboard, boolean includeParts) {
 			updateContext(dashboard);
 			emitters.add(emitter);
+			emitterIncludeParts.put(emitter, includeParts);
 			emitter.onCompletion(() -> removeEmitter(emitter));
 			emitter.onTimeout(() -> removeEmitter(emitter));
 			emitter.onError(ex -> removeEmitter(emitter));
 
-			ensureStarted();
+			if (hasLiveWidgets) {
+				ensureStarted();
+			}
 			Map<String, Object> snap = new LinkedHashMap<>();
 			snap.put("type", "snapshot");
-			snap.put("mqttConnected", connected);
+			snap.put("mqttConnected", hasLiveWidgets ? connected : true);
 			snap.put("refValues", new LinkedHashMap<>(liveRefValues));
 			snap.put("varValues", new LinkedHashMap<>(liveVarValues));
 			sendEventToEmitter(emitter, "snapshot", snap);
 
-			scheduler.schedule(this::requestAllReads, 280, TimeUnit.MILLISECONDS);
+			if (hasResourcesWidget && systemResourcesSampler != null) {
+				Map<String, Object> initRes = systemResourcesSampler.sample(networkTrafficTracker, includeParts);
+				SystemResourcesSampler.CompactDiffState diffState = new SystemResourcesSampler.CompactDiffState();
+				diffState.seedFromFull(initRes);
+				emitterDiffStates.put(emitter, diffState);
+				sendEventToEmitter(emitter, "resources", initRes);
+				ensureResourcesTaskRunning();
+			}
+			if (hasLiveWidgets) {
+				scheduler.schedule(this::requestAllReads, 280, TimeUnit.MILLISECONDS);
+			}
 		}
 
 		synchronized void removeEmitter(SseEmitter emitter) {
 			emitters.remove(emitter);
+			emitterIncludeParts.remove(emitter);
+			emitterDiffStates.remove(emitter);
 			if (emitters.isEmpty()) {
 				stop();
+			}
+		}
+
+		private synchronized void ensureResourcesTaskRunning() {
+			if (!hasResourcesWidget || systemResourcesSampler == null) {
+				return;
+			}
+			if (resourcesTask != null && !resourcesTask.isCancelled() && !resourcesTask.isDone()) {
+				return;
+			}
+			int sec = Math.max(5, Math.min(30, resourcesRefreshSec));
+			resourcesTask = scheduler.scheduleAtFixedRate(this::pushResourcesIfActive, sec, sec, TimeUnit.SECONDS);
+		}
+
+		private void pushResourcesIfActive() {
+			if (emitters.isEmpty() || !hasResourcesWidget || systemResourcesSampler == null) {
+				return;
+			}
+			try {
+				boolean anyPartsTrue = false;
+				boolean anyPartsFalse = false;
+				for (SseEmitter em : emitters) {
+					if (Boolean.TRUE.equals(emitterIncludeParts.get(em))) anyPartsTrue = true;
+					else anyPartsFalse = true;
+				}
+				Map<String, Object> payloadNoParts = anyPartsFalse
+						? systemResourcesSampler.sample(networkTrafficTracker, false) : null;
+				Map<String, Object> payloadWithParts = anyPartsTrue
+						? systemResourcesSampler.sample(networkTrafficTracker, true) : null;
+				for (SseEmitter em : emitters) {
+					boolean wantParts = Boolean.TRUE.equals(emitterIncludeParts.get(em));
+					Map<String, Object> src = wantParts ? payloadWithParts : payloadNoParts;
+					if (src != null) {
+						SystemResourcesSampler.CompactDiffState diffState = emitterDiffStates.computeIfAbsent(
+								em, k -> new SystemResourcesSampler.CompactDiffState());
+						Map<String, Object> compact = SystemResourcesSampler.toCompactDelta(src, wantParts, diffState);
+						sendEventToEmitter(em, "resources", compact);
+					}
+				}
+			} catch (Exception ignored) {
 			}
 		}
 
@@ -365,6 +444,10 @@ public class UserDashboardController {
 			if (pollTask != null) {
 				pollTask.cancel(false);
 				pollTask = null;
+			}
+			if (resourcesTask != null) {
+				resourcesTask.cancel(false);
+				resourcesTask = null;
 			}
 			stopProcessOnly();
 		}
@@ -512,9 +595,12 @@ public class UserDashboardController {
 		void recordVarUpdate(int nodeIndex, String varKey, String val) {
 			String normVar = varKey.startsWith("$") ? varKey : ("$" + varKey);
 			String cleanVal = "null".equalsIgnoreCase(val) ? "" : val;
-			liveVarValues.put(nodeIndex + ":" + normVar, cleanVal);
+			String prevVar = liveVarValues.put(nodeIndex + ":" + normVar, cleanVal);
 			String ref = "$" + nodeIndex + normVar;
-			liveRefValues.put(ref, cleanVal);
+			String prevRef = liveRefValues.put(ref, cleanVal);
+			if (cleanVal.equals(prevVar) && cleanVal.equals(prevRef)) {
+				return;
+			}
 			broadcast("telemetry", Map.of(
 					"type", "telemetry",
 					"nodeIndex", nodeIndex,
@@ -573,8 +659,10 @@ public class UserDashboardController {
 						if (parts.length == 3) {
 							String r = reqRefs.get(i);
 							String val = "NULL".equalsIgnoreCase(parts[2]) ? "" : parts[2];
-							values.put(r, val);
-							liveRefValues.put(r, val);
+							String prev = liveRefValues.put(r, val);
+							if (!val.equals(prev)) {
+								values.put(r, val);
+							}
 						}
 					}
 					if (!values.isEmpty()) {
@@ -591,6 +679,8 @@ public class UserDashboardController {
 							.trim();
 					Integer activeIdx = lastAdminQueryNodeIndex;
 					if (activeIdx != null && inner.contains("$") && inner.contains("=")) {
+						Map<String, String> changedRefVals = new LinkedHashMap<>();
+						Map<String, String> changedVarVals = new LinkedHashMap<>();
 						for (String rawLine : inner.split("\\R")) {
 							String clean = rawLine.trim().replaceAll("\\s+", " ");
 							int eq = clean.indexOf('=');
@@ -600,7 +690,24 @@ public class UserDashboardController {
 							String vName = vm.group();
 							String vVal = unquote(clean.substring(eq + 1).trim());
 							if ("null".equalsIgnoreCase(vVal)) vVal = "";
-							recordVarUpdate(activeIdx, vName, vVal);
+							String normVar = vName.startsWith("$") ? vName : ("$" + vName);
+							String varKey = activeIdx + ":" + normVar;
+							String refKey = "$" + activeIdx + normVar;
+							String prevVar = liveVarValues.put(varKey, vVal);
+							String prevRef = liveRefValues.put(refKey, vVal);
+							if (!vVal.equals(prevVar) || !vVal.equals(prevRef)) {
+								changedVarVals.put(varKey, vVal);
+								changedRefVals.put(refKey, vVal);
+							}
+						}
+						if (!changedRefVals.isEmpty()) {
+							broadcast("telemetry", Map.of(
+									"type", "telemetry",
+									"nodeIndex", activeIdx,
+									"refValues", changedRefVals,
+									"varValues", changedVarVals,
+									"updatedAt", LocalTime.now().format(TIME_FMT)
+							));
 						}
 					}
 				} else if (payload.contains("readVariables(")) {
@@ -652,7 +759,7 @@ public class UserDashboardController {
 			try {
 				emitter.send(SseEmitter.event().name(eventName).data(objectMapper.writeValueAsString(data)));
 			} catch (Exception e) {
-				emitters.remove(emitter);
+				removeEmitter(emitter);
 			}
 		}
 	}
@@ -833,7 +940,7 @@ public class UserDashboardController {
 
 	private static Map<String, Object> sanitizeAnalyticsPlot(Map<?, ?> rawCfg, boolean autoRefresh) {
 		String trackMode = stringVal(rawCfg.get("trackMode")).toLowerCase(Locale.ROOT);
-		if (!List.of("user", "element", "target", "system").contains(trackMode)) {
+		if (!List.of("user", "element", "calculated", "target", "system").contains(trackMode)) {
 			String legacyRole = stringVal(rawCfg.get("chartRole"));
 			if ("elements".equals(legacyRole)) trackMode = "element";
 			else if ("actorIp".equals(legacyRole) || !stringVal(rawCfg.get("subject")).isEmpty()) trackMode = "user";
@@ -841,16 +948,18 @@ public class UserDashboardController {
 		}
 		String role = stringVal(rawCfg.get("chartRole"));
 		if (!List.of("timeline", "distribution", "actorIp", "elements").contains(role)) {
-			role = "element".equals(trackMode) ? "elements" : ("user".equals(trackMode) ? "actorIp" : "timeline");
+			role = ("element".equals(trackMode) || "calculated".equals(trackMode))
+					? "elements"
+					: ("user".equals(trackMode) ? "actorIp" : "timeline");
 		}
 		String chartType = stringVal(rawCfg.get("chartType"));
 		if (!List.of("bar", "line", "area", "donut", "pie", "heatmap", "step", "point").contains(chartType)) {
-			chartType = "element".equals(trackMode) ? "step" : "bar";
+			chartType = "element".equals(trackMode) ? "step" : ("calculated".equals(trackMode) ? "area" : "bar");
 		}
 		String groupBy = stringVal(rawCfg.get("groupBy"));
 		if (!List.of("category", "typeName", "severity").contains(groupBy)) groupBy = "typeName";
 		String window = stringVal(rawCfg.get("window"));
-		if (!List.of("1h", "6h", "24h", "7d", "30d", "all").contains(window)) window = "24h";
+		if (!List.of("1h", "6h", "24h", "today", "7d", "30d", "all").contains(window)) window = "24h";
 		String bucket = stringVal(rawCfg.get("bucket"));
 		if (!List.of("auto", "minute", "hour", "day").contains(bucket)) bucket = "auto";
 		String plotTheme = stringVal(rawCfg.get("theme"));
@@ -868,6 +977,14 @@ public class UserDashboardController {
 		List<String> elementFilters = sanitizeElementFilters(rawCfg.get("elementFilters"), rawCfg.get("elementFilter"));
 		String singleElem = elementFilters.size() == 1 ? elementFilters.get(0) : "";
 		Map<String, String> elementLabels = sanitizeElementLabels(rawCfg.get("elementLabels"));
+		Map<String, Double> elementRates = sanitizeElementRates(rawCfg.get("elementRates"));
+
+		String calcMode = stringVal(rawCfg.get("calcMode")).toLowerCase(Locale.ROOT);
+		if (!List.of("cumulative_total", "cumulative_by_element", "bucket_total", "bucket_by_element", "summary_by_element", "instant_total").contains(calcMode)) {
+			calcMode = "cumulative_total";
+		}
+		String calcUnit = rawCfg.get("calcUnit") != null ? String.valueOf(rawCfg.get("calcUnit")).trim() : "kWh";
+		if (calcUnit.length() > 24) calcUnit = calcUnit.substring(0, 24);
 
 		String plotGroupBy = stringVal(rawCfg.get("plotGroupBy"));
 		if (!List.of("auto", "element", "state", "time", "category", "typeName", "source", "severity", "subject").contains(plotGroupBy)) {
@@ -924,8 +1041,25 @@ public class UserDashboardController {
 		out.put("elementFilter", singleElem);
 		out.put("elementFilters", elementFilters);
 		out.put("elementLabels", elementLabels);
+		out.put("elementRates", elementRates);
+		out.put("calcMode", calcMode);
+		out.put("calcUnit", calcUnit);
 		out.put("targetFilter", stringVal(rawCfg.get("targetFilter")));
 		out.put("autoRefresh", autoRefresh);
+		return out;
+	}
+
+	private static Map<String, Double> sanitizeElementRates(Object rawRatesObj) {
+		Map<String, Double> out = new LinkedHashMap<>();
+		if (!(rawRatesObj instanceof Map<?, ?> map)) return out;
+		for (Map.Entry<?, ?> e : map.entrySet()) {
+			String k = stringVal(e.getKey());
+			if (k.isEmpty()) continue;
+			if (k.length() > 160) k = k.substring(0, 160);
+			double rate = clampDouble(e.getValue(), -1e9, 1e9, 1.0);
+			out.put(k, rate);
+			if (out.size() >= 64) break;
+		}
 		return out;
 	}
 
@@ -1883,7 +2017,8 @@ public class UserDashboardController {
 	public ResponseEntity<SseEmitter> streamScopedDashboard(
 			@PathVariable("slug") String rawSlug,
 			HttpServletRequest request,
-			@RequestParam(value = "token", required = false) String queryToken) {
+			@RequestParam(value = "token", required = false) String queryToken,
+			@RequestParam(value = "includeParts", defaultValue = "false") boolean includeParts) {
 		try {
 			Map<String, Object> dash = findDashboardBySlugLocked(rawSlug);
 			if (dash == null) {
@@ -1895,7 +2030,7 @@ public class UserDashboardController {
 			String dashId = stringVal(dash.get("id"));
 			SseEmitter emitter = new SseEmitter(0L);
 			DashboardMqttBridge bridge = bridgesByDashId.computeIfAbsent(dashId, DashboardMqttBridge::new);
-			bridge.addEmitter(emitter, dash);
+			bridge.addEmitter(emitter, dash, includeParts);
 			return ResponseEntity.ok(emitter);
 		} catch (Exception e) {
 			return ResponseEntity.status(500).build();
@@ -2353,9 +2488,13 @@ public class UserDashboardController {
 	public ResponseEntity<Map<String, Object>> getScopedAnalytics(
 			@PathVariable("slug") String rawSlug,
 			HttpServletRequest request,
+			@RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch,
 			@RequestParam(value = "token", required = false) String queryToken,
 			@RequestParam(value = "window", defaultValue = "24h") String window,
 			@RequestParam(value = "bucket", defaultValue = "auto") String bucket,
+			@RequestParam(value = "scope", required = false) String scope,
+			@RequestParam(value = "agg", required = false) String agg,
+			@RequestParam(value = "sinceId", required = false, defaultValue = "0") long sinceId,
 			@RequestParam(value = "category", required = false) String category,
 			@RequestParam(value = "typeName", required = false) String typeName,
 			@RequestParam(value = "subject", required = false) String subject,
@@ -2386,6 +2525,10 @@ public class UserDashboardController {
 			Map<String, Object> filters = new LinkedHashMap<>();
 			filters.put("window", window);
 			filters.put("bucket", bucket);
+			if (scope != null && !scope.isBlank()) filters.put("scope", scope.trim());
+			if (agg != null && !agg.isBlank()) filters.put("agg", agg.trim());
+			if (sinceId > 0) filters.put("sinceId", sinceId);
+			if (ifNoneMatch != null && !ifNoneMatch.isBlank()) filters.put("ifNoneMatch", ifNoneMatch.trim());
 			filters.put("category", category == null ? "" : category.trim());
 			filters.put("typeName", typeName == null ? "" : typeName.trim());
 			filters.put("subject", subject == null ? "" : subject.trim());
@@ -2393,7 +2536,16 @@ public class UserDashboardController {
 			filters.put("elementFilters", mergedElems);
 			filters.put("elementFilter", mergedElems.size() == 1 ? mergedElems.get(0) : "");
 			filters.put("targetFilter", targetFilter == null ? "" : targetFilter.trim());
-			return ResponseEntity.ok(monitorService.getAnalytics(filters));
+			Map<String, Object> res = monitorService.getAnalytics(filters);
+			String etag = res.get("etag") != null ? String.valueOf(res.remove("etag")) : "";
+			if (Boolean.TRUE.equals(res.get("notModified")) && !etag.isEmpty()) {
+				return ResponseEntity.status(HttpStatus.NOT_MODIFIED)
+						.header(org.springframework.http.HttpHeaders.ETAG, etag)
+						.build();
+			}
+			ResponseEntity.BodyBuilder builder = ResponseEntity.ok();
+			if (!etag.isEmpty()) builder.header(org.springframework.http.HttpHeaders.ETAG, etag);
+			return builder.body(res);
 		} catch (Exception e) {
 			return ResponseEntity.status(500).body(Map.of("ok", false, "error", "Failed to load analytics: " + e.getMessage()));
 		}
@@ -2452,7 +2604,8 @@ public class UserDashboardController {
 	public ResponseEntity<Map<String, Object>> getScopedSystemResources(
 			@PathVariable("slug") String rawSlug,
 			HttpServletRequest request,
-			@RequestParam(value = "token", required = false) String queryToken) {
+			@RequestParam(value = "token", required = false) String queryToken,
+			@RequestParam(value = "includeParts", defaultValue = "true") boolean includeParts) {
 		try {
 			Map<String, Object> dash = findDashboardBySlugLocked(rawSlug);
 			if (dash == null) {
@@ -2464,7 +2617,7 @@ public class UserDashboardController {
 			if (!dashboardHasWidgetType(dash, "system_resources")) {
 				return ResponseEntity.status(403).body(Map.of("ok", false, "error", "System Resources widget is not enabled on this dashboard"));
 			}
-			return ResponseEntity.ok(systemResourcesSampler.sample(networkTrafficTracker));
+			return ResponseEntity.ok(systemResourcesSampler.sample(networkTrafficTracker, includeParts));
 		} catch (Exception e) {
 			return ResponseEntity.status(500).body(Map.of("ok", false, "error", "Failed to sample system resources: " + e.getMessage()));
 		}
@@ -2969,7 +3122,7 @@ public class UserDashboardController {
 		Map<?, ?> pCfg = plots.get(plotIdx) instanceof Map<?, ?> pm ? pm : cfg;
 
 		String winOverride = stringVal(args.get("window"));
-		String window = List.of("1h", "6h", "24h", "7d", "30d", "all").contains(winOverride)
+		String window = List.of("1h", "6h", "24h", "today", "7d", "30d", "all").contains(winOverride)
 				? winOverride : stringVal(pCfg.get("window"));
 		if (window.isEmpty()) window = "24h";
 

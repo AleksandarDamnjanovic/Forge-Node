@@ -292,6 +292,16 @@ public class MqttBridgeController {
 			));
 		}
 
+		if (!areClientCertificatesPresent()) {
+			return ResponseEntity.badRequest().body(Map.of(
+					"ok", false,
+					"running", false,
+					"certsPresent", false,
+					"port", requestedPort,
+					"error", missingClientCertificatesMessage()
+			));
+		}
+
 		if (bridgeProcess != null && bridgeProcess.isAlive() && isBridgeListening(activeBridgePort)) {
 			return ResponseEntity.ok(Map.of(
 					"ok", true,
@@ -527,8 +537,38 @@ public class MqttBridgeController {
 		}
 	}
 
-	@GetMapping(value = "/working-fn", produces = MediaType.APPLICATION_JSON_VALUE)
+	public String getWorkingFnEtag() {
+		Path root = resolveProjectRoot();
+		String defaultScript = readDefaultMonitorScriptName();
+		List<Path> candidates = new ArrayList<>();
+		if (!defaultScript.isEmpty()) {
+			candidates.add(root.resolve("AAU/script").resolve(defaultScript));
+		}
+		candidates.addAll(List.of(
+				root.resolve("AAU/script/working.fn"),
+				root.resolve("AAU/script/script.fn"),
+				root.resolve("AAU/scripts/script.fn")
+		));
+		for (Path candidate : candidates) {
+			if (Files.isRegularFile(candidate)) {
+				try {
+					String content = Files.readString(candidate, StandardCharsets.UTF_8);
+					String relPath = root.relativize(candidate).toString().replace('\\', '/');
+					return "W/\"" + ContentHashUtils.sha256Hex(relPath + "|" + defaultScript + "|" + content).substring(0, 16) + "\"";
+				} catch (Exception ignored) {
+					return "";
+				}
+			}
+		}
+		return "";
+	}
+
 	public ResponseEntity<?> getWorkingFn() {
+		return getWorkingFn(null);
+	}
+
+	@GetMapping(value = "/working-fn", produces = MediaType.APPLICATION_JSON_VALUE)
+	public ResponseEntity<?> getWorkingFn(jakarta.servlet.http.HttpServletRequest request) {
 		Path root = resolveProjectRoot();
 		String defaultScript = readDefaultMonitorScriptName();
 		List<Path> candidates = new ArrayList<>();
@@ -554,12 +594,23 @@ public class MqttBridgeController {
 			if (Files.isRegularFile(candidate)) {
 				try {
 					String content = Files.readString(candidate, StandardCharsets.UTF_8);
+					String relPath = root.relativize(candidate).toString().replace('\\', '/');
+					String etag = "W/\"" + ContentHashUtils.sha256Hex(relPath + "|" + defaultScript + "|" + content).substring(0, 16) + "\"";
+					if (request != null && ContentHashUtils.ifNoneMatchMatches(request, etag)) {
+						return ResponseEntity.status(org.springframework.http.HttpStatus.NOT_MODIFIED)
+								.cacheControl(org.springframework.http.CacheControl.noCache())
+								.header(org.springframework.http.HttpHeaders.ETAG, etag)
+								.build();
+					}
 					Map<String, Object> body = new LinkedHashMap<>();
 					body.put("ok", true);
-					body.put("path", root.relativize(candidate).toString().replace('\\', '/'));
+					body.put("path", relPath);
 					body.put("defaultScript", defaultScript);
 					body.put("content", content);
-					return ResponseEntity.ok(body);
+					return ResponseEntity.ok()
+							.cacheControl(org.springframework.http.CacheControl.noCache())
+							.header(org.springframework.http.HttpHeaders.ETAG, etag)
+							.body(body);
 				} catch (Exception e) {
 					return ResponseEntity.status(500).body(Map.of("ok", false, "error", e.getMessage()));
 				}
@@ -716,6 +767,9 @@ public class MqttBridgeController {
 	}
 
 	private synchronized void applyLocalMosquittoSetupInternal() throws Exception {
+		if (!hasLocalMqttCertificates()) {
+			throw new IllegalStateException(missingSharedCertificatesMessage());
+		}
 		Path localConfPath = resolveLocalMqttConfPath();
 		if (!Files.exists(localConfPath) || !Files.isRegularFile(localConfPath)) {
 			throw new RuntimeException("helpers/mqtt-configuration.conf does not exist");
@@ -865,41 +919,47 @@ public class MqttBridgeController {
 
 	@GetMapping(value = "/mqtt/status", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<Map<String, Object>> getMqttStatus() {
+		return getMqttStatus(true);
+	}
+
+	public ResponseEntity<Map<String, Object>> getMqttStatus(boolean includeConfig) {
 		Path confPath = resolveMonitorDir().resolve("mqtt.conf");
 		Map<String, Object> cfg = loadMqttConfFile(confPath);
 
 		Path localConfPath = resolveLocalMqttConfPath();
 		boolean localConfigExists = Files.exists(localConfPath) && Files.isRegularFile(localConfPath);
-		String localConfigContent = "";
-		Map<String, String> localConfigDetails = new LinkedHashMap<>();
-		if (localConfigExists) {
-			try {
-				localConfigContent = Files.readString(localConfPath, StandardCharsets.UTF_8);
-				localConfigDetails = parseLocalMqttConf(localConfigContent);
-			} catch (Exception ignored) {
-			}
-		}
-
-		Path sharedDir = resolveSharedDir();
-		Map<String, String> defaultCerts = new LinkedHashMap<>();
-		defaultCerts.put("caCert", sharedDir.resolve("ca.crt").toAbsolutePath().normalize().toString());
-		defaultCerts.put("brokerCert", sharedDir.resolve("broker.crt").toAbsolutePath().normalize().toString());
-		defaultCerts.put("brokerKey", sharedDir.resolve("broker.key").toAbsolutePath().normalize().toString());
 
 		Map<String, Object> resp = new LinkedHashMap<>();
 		resp.put("ok", true);
 		resp.put("remoteMqtt", remoteMqtt);
 		resp.put("exposeMqtt", exposeMqtt);
-		resp.put("confPath", "UI/forge-node/src/main/resources/static/mqtt-monitor/mqtt.conf");
 		resp.put("config", cfg);
 		resp.put("localConfigExists", localConfigExists);
 		resp.put("localConfigApplied", localConfigExists && isLocalConfigApplied());
 		resp.put("localMqttRunning", isMosquittoServiceActive());
 		resp.put("localConfigPath", "helpers/mqtt-configuration.conf");
-		resp.put("localConfigContent", localConfigContent);
-		resp.put("localConfigDetails", localConfigDetails);
 		resp.put("localDefaultConfig", readDefaultLocalMqttConfigName());
-		resp.put("defaultCerts", defaultCerts);
+
+		if (includeConfig) {
+			String localConfigContent = "";
+			Map<String, String> localConfigDetails = new LinkedHashMap<>();
+			if (localConfigExists) {
+				try {
+					localConfigContent = Files.readString(localConfPath, StandardCharsets.UTF_8);
+					localConfigDetails = parseLocalMqttConf(localConfigContent);
+				} catch (Exception ignored) {
+				}
+			}
+			Path sharedDir = resolveSharedDir();
+			Map<String, String> defaultCerts = new LinkedHashMap<>();
+			defaultCerts.put("caCert", sharedDir.resolve("ca.crt").toAbsolutePath().normalize().toString());
+			defaultCerts.put("brokerCert", sharedDir.resolve("broker.crt").toAbsolutePath().normalize().toString());
+			defaultCerts.put("brokerKey", sharedDir.resolve("broker.key").toAbsolutePath().normalize().toString());
+			resp.put("confPath", "UI/forge-node/src/main/resources/static/mqtt-monitor/mqtt.conf");
+			resp.put("localConfigContent", localConfigContent);
+			resp.put("localConfigDetails", localConfigDetails);
+			resp.put("defaultCerts", defaultCerts);
+		}
 		return ResponseEntity.ok(resp);
 	}
 
@@ -1915,6 +1975,15 @@ public class MqttBridgeController {
 
 	@PostMapping(value = "/mqtt/local-apply", produces = MediaType.APPLICATION_JSON_VALUE)
 	public synchronized ResponseEntity<Map<String, Object>> applyLocalMqttConfig() {
+		if (!hasLocalMqttCertificates()) {
+			return ResponseEntity.badRequest().body(Map.of(
+					"ok", false,
+					"certsPresent", false,
+					"localConfigApplied", isLocalConfigApplied(),
+					"localMqttRunning", isMosquittoServiceActive(),
+					"error", missingSharedCertificatesMessage()
+			));
+		}
 		try {
 			applyLocalMosquittoSetupInternal();
 			mirrorToFullConfiguration();
@@ -1938,6 +2007,15 @@ public class MqttBridgeController {
 
 	@PostMapping(value = "/mqtt/local-start", produces = MediaType.APPLICATION_JSON_VALUE)
 	public synchronized ResponseEntity<Map<String, Object>> startLocalMqttServer() {
+		if (!hasLocalMqttCertificates()) {
+			return ResponseEntity.badRequest().body(Map.of(
+					"ok", false,
+					"certsPresent", false,
+					"localConfigApplied", isLocalConfigApplied(),
+					"localMqttRunning", isMosquittoServiceActive(),
+					"error", missingSharedCertificatesMessage()
+			));
+		}
 		if (!isLocalConfigApplied()) {
 			return ResponseEntity.badRequest().body(Map.of(
 					"ok", false,
@@ -2280,12 +2358,93 @@ public class MqttBridgeController {
 		return plainBackup;
 	}
 
+	public boolean areSharedCertificatesPresent() {
+		return hasFullCertSet(resolveSharedDir());
+	}
+
+	private boolean isExistingCertFile(String rawPath) {
+		if (rawPath == null || rawPath.isBlank()) {
+			return false;
+		}
+		try {
+			Path p = Paths.get(rawPath.trim());
+			if (!p.isAbsolute()) {
+				p = resolveProjectRoot().resolve(p).normalize();
+			}
+			return Files.isRegularFile(p);
+		} catch (Exception e) {
+			return false;
+		}
+	}
+
+	public boolean hasLocalMqttCertificates() {
+		if (areSharedCertificatesPresent()) {
+			return true;
+		}
+		Path localConfPath = resolveLocalMqttConfPath();
+		if (Files.isRegularFile(localConfPath)) {
+			try {
+				Map<String, String> details = parseLocalMqttConf(Files.readString(localConfPath, StandardCharsets.UTF_8));
+				return isExistingCertFile(details.get("ca.crt"))
+						&& isExistingCertFile(details.get("broker.crt"))
+						&& isExistingCertFile(details.get("broker.key"));
+			} catch (Exception ignored) {
+			}
+		}
+		return false;
+	}
+
+	public boolean areClientCertificatesPresent() {
+		Path sharedDir = resolveSharedDir();
+		boolean hasCa = Files.isRegularFile(sharedDir.resolve("ca.crt"))
+				|| Files.isRegularFile(resolveProjectRoot().resolve("AAU/certs/ca.crt"))
+				|| Files.isRegularFile(resolveProjectRoot().resolve("AU/certs/ca.crt"));
+		boolean hasBroker = Files.isRegularFile(sharedDir.resolve("broker.crt"))
+				|| Files.isRegularFile(resolveProjectRoot().resolve("AAU/certs/broker.crt"))
+				|| Files.isRegularFile(resolveProjectRoot().resolve("AU/certs/broker.crt"));
+		if (hasCa && hasBroker) {
+			return true;
+		}
+		Path confPath = resolveMonitorDir().resolve("mqtt.conf");
+		if (Files.isRegularFile(confPath)) {
+			Map<String, Object> cfg = loadMqttConfFile(confPath);
+			hasCa = hasCa || isExistingCertFile(String.valueOf(cfg.getOrDefault("ca_cert_path", "")));
+			hasBroker = hasBroker || isExistingCertFile(String.valueOf(cfg.getOrDefault("broker_cert_path", "")));
+		}
+		return hasCa && hasBroker;
+	}
+
+	public String missingClientCertificatesMessage() {
+		return "Certificates are not present (missing ca.crt or broker.crt in SHARED/ or configured certificate paths). Forge Node cannot run without certificates — please create, restore, or upload certificates first.";
+	}
+
+	public String missingSharedCertificatesMessage() {
+		Path sharedDir = resolveSharedDir();
+		List<String> missing = new ArrayList<>();
+		if (!Files.isRegularFile(sharedDir.resolve("ca.crt"))) {
+			missing.add("ca.crt");
+		}
+		if (!Files.isRegularFile(sharedDir.resolve("broker.crt"))) {
+			missing.add("broker.crt");
+		}
+		if (!Files.isRegularFile(sharedDir.resolve("broker.key"))) {
+			missing.add("broker.key");
+		}
+		if (missing.isEmpty()) {
+			return "";
+		}
+		return "Certificates are not present in SHARED/ (missing "
+				+ String.join(", ", missing)
+				+ "). Forge Node cannot run without certificates — please create, restore, or upload certificates first.";
+	}
+
 	private Map<String, Object> buildCertsStatusMap() {
 		Path sharedDir = resolveSharedDir();
 		boolean hasCaCrt = Files.isRegularFile(sharedDir.resolve("ca.crt"));
 		boolean hasBrokerCrt = Files.isRegularFile(sharedDir.resolve("broker.crt"));
 		boolean hasBrokerKey = Files.isRegularFile(sharedDir.resolve("broker.key"));
 		boolean present = hasCaCrt && hasBrokerCrt && hasBrokerKey;
+		boolean clientCertsPresent = areClientCertificatesPresent();
 
 		Path backupCandidate = resolveRestoreBackupDir();
 		boolean backupPresent = hasFullCertSet(backupCandidate);
@@ -2293,11 +2452,13 @@ public class MqttBridgeController {
 		Map<String, Object> status = new LinkedHashMap<>();
 		status.put("ok", true);
 		status.put("present", present);
+		status.put("clientCertsPresent", clientCertsPresent);
 		status.put("caCrt", hasCaCrt);
 		status.put("brokerCrt", hasBrokerCrt);
 		status.put("brokerKey", hasBrokerKey);
 		status.put("backupPresent", backupPresent);
 		status.put("backupDir", backupPresent ? ("SHARED/" + backupCandidate.getFileName().toString()) : "");
+		status.put("missingMessage", present ? "" : missingSharedCertificatesMessage());
 		return status;
 	}
 
@@ -2790,6 +2951,21 @@ public class MqttBridgeController {
 
 	@PostMapping(value = "/connect", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<String> connect(@RequestBody(required = false) String rawBody) {
+		boolean hasInlineCerts = rawBody != null
+				&& rawBody.contains("caCertContent")
+				&& rawBody.contains("brokerCertContent");
+		if (!areClientCertificatesPresent() && !hasInlineCerts) {
+			try {
+				String errJson = objectMapper.writeValueAsString(Map.of(
+						"ok", false,
+						"certsPresent", false,
+						"error", missingClientCertificatesMessage()
+				));
+				return ResponseEntity.badRequest().body(errJson);
+			} catch (Exception e) {
+				return ResponseEntity.badRequest().body("{\"ok\":false,\"certsPresent\":false,\"error\":\"Certificates are not present.\"}");
+			}
+		}
 		return proxyPost("/api/connect", rawBody);
 	}
 
@@ -3142,6 +3318,9 @@ public class MqttBridgeController {
 	}
 
 	void restoreAndStartLocalMqtt(String localDefaultName, Map<String, String> localDetails) throws Exception {
+		if (!hasLocalMqttCertificates()) {
+			throw new IllegalStateException(missingSharedCertificatesMessage());
+		}
 		String cleanDef = sanitizeConfFileName(localDefaultName);
 		if (cleanDef == null) {
 			cleanDef = sanitizeConfFileName(readDefaultLocalMqttConfigName());

@@ -84,8 +84,12 @@ public class NetworkTrafficTracker {
 	private static final class RatePoint {
 		long rxBytes;
 		long txBytes;
+		long rxRateBps;
+		long txRateBps;
 		long timestampMs;
 	}
+
+	private static final long RATE_WINDOW_MIN_MS = 1000L;
 
 	private final ConcurrentHashMap<String, PartCounters> parts = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<String, RatePoint> ratePoints = new ConcurrentHashMap<>();
@@ -97,6 +101,8 @@ public class NetworkTrafficTracker {
 	private volatile boolean aiActive = false;
 	private volatile long prevTotalRx = 0L;
 	private volatile long prevTotalTx = 0L;
+	private volatile long cachedTotalRxRate = 0L;
+	private volatile long cachedTotalTxRate = 0L;
 	private volatile long prevSampleMs = 0L;
 
 	public NetworkTrafficTracker() {
@@ -300,7 +306,7 @@ public class NetworkTrafficTracker {
 				|| p.startsWith("/vendor/vega")) {
 			return PART_TELEMETRY;
 		}
-		if (p.equals("/api/au/command")) {
+		if (p.equals("/api/au/command") || p.startsWith("/broadcast/")) {
 			return internal ? PART_API_BRIDGE_INTERNAL : PART_API_BRIDGE_EXTERNAL;
 		}
 		if (p.startsWith("/api/streamer/channel") || (p.startsWith("/api/streamer/") && !p.equals("/api/streamer/status") && !p.equals("/api/streamer/connect") && !p.equals("/api/streamer/disconnect") && !p.equals("/api/streamer/sync"))) {
@@ -357,8 +363,13 @@ public class NetworkTrafficTracker {
 	}
 
 	public synchronized Map<String, Object> snapshot() {
+		return snapshot(true);
+	}
+
+	public synchronized Map<String, Object> snapshot(boolean includeParts) {
 		long now = System.currentTimeMillis();
-		long elapsedMs = prevSampleMs > 0 ? Math.max(250L, now - prevSampleMs) : 1000L;
+		long elapsedMs = prevSampleMs > 0 ? (now - prevSampleMs) : 0L;
+		boolean advanceWindow = prevSampleMs <= 0 || elapsedMs >= RATE_WINDOW_MIN_MS;
 
 		long totalRx = 0L;
 		long totalTx = 0L;
@@ -383,15 +394,25 @@ public class NetworkTrafficTracker {
 		}
 		long totalAll = totalRx + totalTx;
 
-		long rxRate = prevSampleMs > 0 ? Math.max(0L, Math.round(((totalRx - prevTotalRx) * 1000.0) / elapsedMs)) : 0L;
-		long txRate = prevSampleMs > 0 ? Math.max(0L, Math.round(((totalTx - prevTotalTx) * 1000.0) / elapsedMs)) : 0L;
+		if (advanceWindow) {
+			if (prevSampleMs > 0 && elapsedMs > 0) {
+				cachedTotalRxRate = Math.max(0L, Math.round(((totalRx - prevTotalRx) * 1000.0) / elapsedMs));
+				cachedTotalTxRate = Math.max(0L, Math.round(((totalTx - prevTotalTx) * 1000.0) / elapsedMs));
+			}
+			prevTotalRx = totalRx;
+			prevTotalTx = totalTx;
+			prevSampleMs = now;
+		}
+		long rxRate = cachedTotalRxRate;
+		long txRate = cachedTotalTxRate;
 		int extMqttPeers = countExternalMqttPeers();
 
-		List<Map<String, Object>> partRows = new ArrayList<>();
-		for (Map.Entry<String, String> entry : PART_LABELS.entrySet()) {
-			String id = entry.getKey();
-			PartCounters pc = parts.get(id);
-			long irx = pc != null ? pc.internalRxBytes.sum() : 0L;
+		List<Map<String, Object>> partRows = includeParts ? new ArrayList<>() : null;
+		if (includeParts) {
+			for (Map.Entry<String, String> entry : PART_LABELS.entrySet()) {
+				String id = entry.getKey();
+				PartCounters pc = parts.get(id);
+				long irx = pc != null ? pc.internalRxBytes.sum() : 0L;
 			long itx = pc != null ? pc.internalTxBytes.sum() : 0L;
 			long erx = pc != null ? pc.externalRxBytes.sum() : 0L;
 			long etx = pc != null ? pc.externalTxBytes.sum() : 0L;
@@ -467,12 +488,16 @@ public class NetworkTrafficTracker {
 				init.timestampMs = now;
 				return init;
 			});
-			long partElapsed = rp.timestampMs > 0 && now > rp.timestampMs ? Math.max(250L, now - rp.timestampMs) : elapsedMs;
-			long pRxRate = (now > rp.timestampMs) ? Math.max(0L, Math.round(((rx - rp.rxBytes) * 1000.0) / partElapsed)) : 0L;
-			long pTxRate = (now > rp.timestampMs) ? Math.max(0L, Math.round(((tx - rp.txBytes) * 1000.0) / partElapsed)) : 0L;
-			rp.rxBytes = rx;
-			rp.txBytes = tx;
-			rp.timestampMs = now;
+			long partElapsed = rp.timestampMs > 0 && now > rp.timestampMs ? (now - rp.timestampMs) : 0L;
+			if (advanceWindow && partElapsed >= RATE_WINDOW_MIN_MS) {
+				rp.rxRateBps = Math.max(0L, Math.round(((rx - rp.rxBytes) * 1000.0) / partElapsed));
+				rp.txRateBps = Math.max(0L, Math.round(((tx - rp.txBytes) * 1000.0) / partElapsed));
+				rp.rxBytes = rx;
+				rp.txBytes = tx;
+				rp.timestampMs = now;
+			}
+			long pRxRate = rp.rxRateBps;
+			long pTxRate = rp.txRateBps;
 
 			double share = totalAll > 0 ? Math.round((tot * 1000.0) / totalAll) / 10.0 : 0.0;
 			Map<String, Object> row = new LinkedHashMap<>();
@@ -496,15 +521,12 @@ public class NetworkTrafficTracker {
 			row.put("rxBytes", rx);
 			row.put("txBytes", tx);
 			row.put("totalBytes", tot);
-			row.put("sharePercent", share);
-			row.put("requests", reqs);
-			partRows.add(row);
+				row.put("sharePercent", share);
+				row.put("requests", reqs);
+				partRows.add(row);
+			}
+			partRows.sort(Comparator.comparingLong((Map<String, Object> m) -> ((Number) m.get("totalBytes")).longValue()).reversed());
 		}
-		partRows.sort(Comparator.comparingLong((Map<String, Object> m) -> ((Number) m.get("totalBytes")).longValue()).reversed());
-
-		prevTotalRx = totalRx;
-		prevTotalTx = totalTx;
-		prevSampleMs = now;
 
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("totalRxBytes", totalRx);
@@ -527,7 +549,9 @@ public class NetworkTrafficTracker {
 				SERVICE_AI, deactivatedServices.contains(SERVICE_AI)
 		));
 		out.put("sparkOnly", true);
-		out.put("parts", partRows);
+		if (partRows != null) {
+			out.put("parts", partRows);
+		}
 		return out;
 	}
 

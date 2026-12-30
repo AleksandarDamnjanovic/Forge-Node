@@ -33,6 +33,8 @@ public class InstanceConfigController {
 	private final boolean runOnPreconfigured;
 	private final Object fullConfigWriteLock = new Object();
 	private volatile boolean startupInProgress = false;
+	private volatile boolean startupBlockedByMissingCerts = false;
+	private volatile String startupCertError = "";
 
 	public InstanceConfigController(
 			MqttBridgeController mqttBridgeController,
@@ -123,6 +125,10 @@ public class InstanceConfigController {
 		resp.put("bridgePort", parseInt(saved.get("bridge.port"), mqttBridgeController.getActiveBridgePort(), 1000, 65535));
 		resp.put("auExposed", parseBool(saved.getOrDefault("au.exposed", saved.get("aau.exposeAu")), auConfigController.isExposeAu()));
 		resp.put("auPort", parseInt(saved.getOrDefault("au.port", saved.get("aau.auPort")), auConfigController.getAuPort(), 1000, 65535));
+		boolean certsPresent = mqttBridgeController.areSharedCertificatesPresent();
+		resp.put("certsPresent", certsPresent);
+		resp.put("startupBlockedByMissingCerts", !certsPresent && startupBlockedByMissingCerts);
+		resp.put("startupCertError", certsPresent ? "" : (startupCertError.isEmpty() ? mqttBridgeController.missingSharedCertificatesMessage() : startupCertError));
 		return ResponseEntity.ok(resp);
 	}
 
@@ -300,6 +306,18 @@ public class InstanceConfigController {
 		if (!runOnPreconfigured) {
 			return;
 		}
+		if (!mqttBridgeController.areSharedCertificatesPresent() && !mqttBridgeController.areClientCertificatesPresent()) {
+			String msg = mqttBridgeController.missingSharedCertificatesMessage();
+			if (msg == null || msg.isBlank()) {
+				msg = "Certificates are not present in SHARED/ (ca.crt, broker.crt, broker.key). Forge Node cannot run without certificates — please create, restore, or upload certificates first.";
+			}
+			this.startupBlockedByMissingCerts = true;
+			this.startupCertError = msg;
+			LOG.severe("[Forge Node Startup] " + msg);
+			return;
+		}
+		this.startupBlockedByMissingCerts = false;
+		this.startupCertError = "";
 		LOG.info("[Forge Node Startup] FN_RUN_ON_PRECONFIGURED=true — applying preconfigured instance settings.");
 
 		// Apply general appearance & MQTT monitor defaults from full configuration if present

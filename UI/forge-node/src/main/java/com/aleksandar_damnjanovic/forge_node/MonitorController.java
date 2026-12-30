@@ -1,12 +1,14 @@
 package com.aleksandar_damnjanovic.forge_node;
 
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -95,8 +97,12 @@ public class MonitorController {
 
 	@GetMapping(value = "/analytics", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<Map<String, Object>> getAnalytics(
+			@RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch,
 			@RequestParam(value = "window", required = false, defaultValue = "24h") String window,
 			@RequestParam(value = "bucket", required = false, defaultValue = "auto") String bucket,
+			@RequestParam(value = "scope", required = false) String scope,
+			@RequestParam(value = "agg", required = false) String agg,
+			@RequestParam(value = "sinceId", required = false, defaultValue = "0") long sinceId,
 			@RequestParam(value = "category", required = false) String category,
 			@RequestParam(value = "typeName", required = false) String typeName,
 			@RequestParam(value = "subject", required = false) String subject,
@@ -108,6 +114,10 @@ public class MonitorController {
 			Map<String, Object> filters = new LinkedHashMap<>();
 			filters.put("window", window);
 			filters.put("bucket", bucket);
+			if (scope != null && !scope.isBlank()) filters.put("scope", scope.trim());
+			if (agg != null && !agg.isBlank()) filters.put("agg", agg.trim());
+			if (sinceId > 0) filters.put("sinceId", sinceId);
+			if (ifNoneMatch != null && !ifNoneMatch.isBlank()) filters.put("ifNoneMatch", ifNoneMatch.trim());
 			if (category != null && !category.isBlank()) filters.put("category", category.trim());
 			if (typeName != null && !typeName.isBlank()) filters.put("typeName", typeName.trim());
 			if (subject != null && !subject.isBlank()) filters.put("subject", subject.trim());
@@ -128,7 +138,16 @@ public class MonitorController {
 				if (mergedElems.size() == 1) filters.put("elementFilter", mergedElems.get(0));
 			}
 			if (targetFilter != null && !targetFilter.isBlank()) filters.put("targetFilter", targetFilter.trim());
-			return ResponseEntity.ok(monitorService.getAnalytics(filters));
+			Map<String, Object> res = monitorService.getAnalytics(filters);
+			String etag = res.get("etag") != null ? String.valueOf(res.remove("etag")) : "";
+			if (Boolean.TRUE.equals(res.get("notModified")) && !etag.isEmpty()) {
+				return ResponseEntity.status(HttpStatus.NOT_MODIFIED)
+						.header(org.springframework.http.HttpHeaders.ETAG, etag)
+						.build();
+			}
+			ResponseEntity.BodyBuilder builder = ResponseEntity.ok();
+			if (!etag.isEmpty()) builder.header(org.springframework.http.HttpHeaders.ETAG, etag);
+			return builder.body(res);
 		} catch (Exception e) {
 			return ResponseEntity.status(500).body(Map.of(
 					"ok", false,

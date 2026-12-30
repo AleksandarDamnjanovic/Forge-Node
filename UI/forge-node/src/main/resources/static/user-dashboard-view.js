@@ -35,32 +35,37 @@
   if (isAndroidMode) {
     document.body.classList.add("ud-android");
   }
-  const bridgeToken =
-    window.FnDelegateAndroid && typeof window.FnDelegateAndroid.getToken === "function"
-      ? String(window.FnDelegateAndroid.getToken() || "")
-      : "";
-  if (bridgeToken) {
-    localStorage.setItem(TOKEN_KEY, bridgeToken);
+  const hasAndroidBridge = Boolean(window.FnDelegateAndroid && typeof window.FnDelegateAndroid.getToken === "function");
+  const bridgeToken = hasAndroidBridge ? String(window.FnDelegateAndroid.getToken() || "") : "";
+  if (hasAndroidBridge) {
+    if (bridgeToken) {
+      localStorage.setItem(TOKEN_KEY, bridgeToken);
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+    }
   }
 
   const runtime = {
     slug,
-    token: bridgeToken || localStorage.getItem(TOKEN_KEY) || "",
+    token: hasAndroidBridge ? bridgeToken : (localStorage.getItem(TOKEN_KEY) || ""),
     config: null,
     refValues: new Map(), // "$1$f1" -> string
     varValues: new Map(), // "1:$f1" -> string
     refListeners: [],     // { matchFn, renderFn }
+    resourceListeners: [],
     vizControllers: [],
     mapControllers: [],
     analyticsTimers: [],
     chartRedraws: [],
     clockTimers: [],
     sse: null,
+    needResourceParts: false,
   };
 
   const focusState = {
     open: false,
     refListeners: [],
+    resourceListeners: [],
     vizControllers: [],
     mapControllers: [],
     analyticsTimers: [],
@@ -237,6 +242,7 @@
 
   function cleanupControllerPool(pool) {
     pool.refListeners = [];
+    pool.resourceListeners = [];
     pool.vizControllers = [];
     pool.mapControllers.forEach((c) => {
       try { c.destroy(); } catch (_) {}
@@ -317,20 +323,44 @@
     notifyValueListeners();
   }
 
-  function openLiveStream() {
-    const hasLive = (runtime.config?.widgets || []).some((w) => w.type === "delegate" || w.type === "viz2d" || w.type === "single_element");
+  function closeLiveStream() {
+    if (runtime.sse) {
+      try { runtime.sse.close(); } catch (_) {}
+      runtime.sse = null;
+    }
+  }
+
+  function openLiveStream(forceReopen = false) {
+    if (typeof document !== "undefined" && document.hidden) {
+      return;
+    }
+    const widgets = runtime.config?.widgets || [];
+    const hasLive = widgets.some((w) => w.type === "delegate" || w.type === "viz2d" || w.type === "single_element");
+    const hasRes = widgets.some((w) => w.type === "system_resources");
     const dot = document.getElementById("udStatusDot");
     const lbl = document.getElementById("udStatusLabel");
-    if (!hasLive) {
+    if (!hasLive && !hasRes) {
       if (dot) dot.classList.remove("connecting");
       if (lbl) lbl.textContent = "System Online";
       return;
     }
-    const q = runtime.token ? `?token=${encodeURIComponent(runtime.token)}` : "";
+    if (runtime.sse && !forceReopen) {
+      return;
+    }
+    closeLiveStream();
+    const params = [];
+    if (runtime.token) params.push(`token=${encodeURIComponent(runtime.token)}`);
+    if (hasRes) params.push(`includeParts=${runtime.needResourceParts ? "1" : "0"}`);
+    const q = params.length ? `?${params.join("&")}` : "";
     const es = new EventSource(`/api/u/${encodeURIComponent(runtime.slug)}/stream${q}`);
     runtime.sse = es;
 
     const setStatus = (conn) => {
+      if (!hasLive) {
+        if (dot) dot.classList.remove("connecting");
+        if (lbl) lbl.textContent = "System Online";
+        return;
+      }
       if (dot) dot.classList.toggle("connecting", !conn);
       if (lbl) lbl.textContent = conn ? "System Online" : "Connecting…";
     };
@@ -354,7 +384,30 @@
         applyTelemetryMaps(d.refValues, d.varValues, d.nodeIndex, d.varName, d.value);
       } catch (_) {}
     });
+    es.addEventListener("resources", (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        for (const lst of runtime.resourceListeners) {
+          try { lst(d); } catch (_) {}
+        }
+        for (const lst of focusState.resourceListeners) {
+          try { lst(d); } catch (_) {}
+        }
+      } catch (_) {}
+    });
     es.onerror = () => setStatus(false);
+  }
+
+  window.__udSyncStreamParts = () => openLiveStream(true);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        closeLiveStream();
+      } else if (runtime.config) {
+        openLiveStream(false);
+      }
+    });
+    window.addEventListener("beforeunload", closeLiveStream);
   }
 
   async function sendScopedWrite(payload) {
@@ -944,7 +997,153 @@
       slot.appendChild(hostDiv);
       wrap.appendChild(slot);
 
-      const loadAndRender = async () => {
+      const ANA_CACHE_PREFIX = `forge_ud_ana_v1:${runtime.slug}:`;
+      const baseP = new URLSearchParams({
+        window: pCfg.window || "24h",
+        bucket: pCfg.bucket || "auto",
+        category: pCfg.category || "",
+        subject: pCfg.subject || "",
+        ipAddress: pCfg.isAdminFilter ? (pCfg.ipAddress || "") : "",
+        targetFilter: pCfg.targetFilter || "",
+      });
+      const baseGrp = String(pCfg.plotGroupBy || "auto").toLowerCase();
+      const baseMode = String(pCfg.trackMode || "").toLowerCase();
+      const baseMetric = String(pCfg.plotMetric || "count").toLowerCase();
+      const baseMark = String(pCfg.chartType || "bar").toLowerCase();
+      let baseScope = "";
+      if ((baseMode === "element" || baseMode === "calculated") && ["auto", "element", "state", "time"].includes(baseGrp)) {
+        baseScope = "element";
+      } else if (baseMode && baseMode !== "element" && baseMode !== "calculated") {
+        baseScope = "events";
+      }
+      let baseAgg = "";
+      if (baseScope === "element" && baseMode === "element" && ["count", "avg_value", "min_value", "max_value"].includes(baseMetric)) {
+        if ((baseMark === "bar" && ["auto", "element"].includes(baseGrp))
+            || ((baseMark === "donut" || baseMark === "pie") && baseGrp === "element")) {
+          baseAgg = "element_summary";
+        } else if (baseMark === "line" || baseMark === "area") {
+          baseAgg = "line_bucket";
+        }
+      }
+      if (baseScope) baseP.set("scope", baseScope);
+      if (baseAgg) baseP.set("agg", baseAgg);
+      const baseElList = Array.isArray(pCfg.elementFilters)
+        ? pCfg.elementFilters.filter(Boolean)
+        : (pCfg.elementFilter ? [pCfg.elementFilter] : []);
+      for (const ef of baseElList) baseP.append("elementFilter", ef);
+      const anaCacheKey = ANA_CACHE_PREFIX + baseP.toString();
+
+      let lastEtag = "";
+      let lastData = null;
+      let lastLatestId = 0;
+
+      const clearSlugAnalyticsCache = () => {
+        try {
+          const toDel = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith(ANA_CACHE_PREFIX)) toDel.push(k);
+          }
+          toDel.forEach((k) => localStorage.removeItem(k));
+        } catch (_) {}
+      };
+
+      const saveAnalyticsCache = () => {
+        if (!lastData || !lastData.ok) return;
+        const payload = {
+          etag: lastEtag,
+          latestElementId: lastLatestId,
+          savedAt: Date.now(),
+          data: lastData,
+        };
+        try {
+          localStorage.setItem(anaCacheKey, JSON.stringify(payload));
+        } catch (_) {
+          try {
+            let oldestKey = null;
+            let oldestTs = Infinity;
+            for (let i = 0; i < localStorage.length; i++) {
+              const k = localStorage.key(i);
+              if (!k || !k.startsWith("forge_ud_ana_v1:")) continue;
+              const entry = readLocalJsonCache(k);
+              const ts = Number(entry?.savedAt) || 0;
+              if (ts < oldestTs) {
+                oldestTs = ts;
+                oldestKey = k;
+              }
+            }
+            if (oldestKey) {
+              localStorage.removeItem(oldestKey);
+              localStorage.setItem(anaCacheKey, JSON.stringify(payload));
+            }
+          } catch (_) {}
+        }
+      };
+
+      const renderPlotData = async (data) => {
+        if ((plotDiv.clientWidth || hostDiv.clientWidth || bodyEl.clientWidth) === 0) {
+          await new Promise((r) => requestAnimationFrame(() => r()));
+        }
+        const { spec, emptyMessage } = window.ForgeAnalyticsCharts.buildAnalyticsSpec(data, pCfg);
+        const compactMobile = window.innerWidth <= 820;
+        const isStackedMulti = layoutMode === "stack" && plots.length > 1;
+        const measuredContainerW = Math.floor(
+          plotDiv.clientWidth || hostDiv.clientWidth || bodyEl.clientWidth || (window.innerWidth - 36)
+        );
+        let h;
+        let explicitW;
+        if (opts.isCompactPreview) {
+          explicitW = Math.max(180, measuredContainerW - 6);
+          h = isStackedMulti ? 125 : 175;
+        } else if (opts.isFocus) {
+          explicitW = Math.max(220, measuredContainerW - 8);
+          const availH = Math.max(240, window.innerHeight - 160);
+          h = isStackedMulti
+            ? Math.max(165, Math.min(240, Math.floor((availH - (plots.length - 1) * 24) / plots.length)))
+            : availH;
+        } else if (Number(widget.heightPx) > 180) {
+          const avail = Math.min(Number(widget.heightPx) - 70, compactMobile ? 250 : 900);
+          h = isStackedMulti
+            ? Math.max(155, Math.floor((avail - (plots.length - 1) * 28) / plots.length))
+            : avail;
+        } else {
+          h = isStackedMulti ? 175 : (compactMobile ? 210 : 250);
+        }
+        await window.ForgeAnalyticsCharts.renderVegaPlot(plotDiv, spec, {
+          theme: pCfg.theme || "ggplot2",
+          dashboardStyle: runtime.activeStyle || "light",
+          width: explicitW,
+          height: h,
+          compact: Boolean(opts.isCompactPreview),
+          compactStacked: Boolean(opts.isCompactPreview && isStackedMulti),
+          actions: isAndroidMode ? false : undefined,
+          emptyMessage,
+        });
+      };
+
+      const cachedAna = readLocalJsonCache(anaCacheKey);
+      if (cachedAna && cachedAna.data?.ok && (Date.now() - (Number(cachedAna.savedAt) || 0)) < 12 * 3600 * 1000) {
+        lastEtag = cachedAna.etag || "";
+        lastLatestId = Number(cachedAna.latestElementId) || 0;
+        lastData = cachedAna.data;
+        renderPlotData(lastData).catch(() => {});
+      }
+
+      const loadAndRender = async (isTimerTick = false) => {
+        if (isTimerTick && document.hidden) {
+          return;
+        }
+        if (isTimerTick && opts.isCompactPreview && focusState.open) {
+          return;
+        }
+        const tMode = String(pCfg.trackMode || "").toLowerCase();
+        const grp = String(pCfg.plotGroupBy || "auto").toLowerCase();
+        let anaScope = "";
+        if ((tMode === "element" || tMode === "calculated") && ["auto", "element", "state", "time"].includes(grp)) {
+          anaScope = "element";
+        } else if (tMode && tMode !== "element" && tMode !== "calculated") {
+          anaScope = "events";
+        }
         const p = new URLSearchParams({
           window: pCfg.window || "24h",
           bucket: pCfg.bucket || "auto",
@@ -953,70 +1152,146 @@
           ipAddress: pCfg.isAdminFilter ? (pCfg.ipAddress || "") : "",
           targetFilter: pCfg.targetFilter || "",
         });
+        if (anaScope) p.set("scope", anaScope);
+        if (baseAgg && (baseAgg === "element_summary" || !lastData || lastLatestId <= 0)) {
+          p.set("agg", baseAgg);
+        }
+        if (anaScope === "element" && baseAgg !== "element_summary" && lastData && lastLatestId > 0) {
+          p.set("sinceId", String(lastLatestId));
+        }
         const elList = Array.isArray(pCfg.elementFilters)
           ? pCfg.elementFilters.filter(Boolean)
           : (pCfg.elementFilter ? [pCfg.elementFilter] : []);
         for (const ef of elList) {
           p.append("elementFilter", ef);
         }
+        const reqUrl = `/api/u/${encodeURIComponent(runtime.slug)}/analytics?${p.toString()}`;
         try {
-          const res = await fetch(`/api/u/${encodeURIComponent(runtime.slug)}/analytics?${p.toString()}`, {
-            headers: authHeaders(),
-            cache: "no-store",
-          });
-          const data = await res.json();
-          if (!res.ok || !data.ok) {
-            plotDiv.innerHTML = `<div style="color:var(--text-muted);font-size:12px;padding:12px;">${esc(data.error || "Analytics unavailable")}</div>`;
+          if (!runtime.inflightAnalytics) runtime.inflightAnalytics = new Map();
+          const cacheKey = `${reqUrl}|${lastEtag}`;
+          let fetchPromise = runtime.inflightAnalytics.get(cacheKey);
+          if (!fetchPromise) {
+            const headers = Object.assign({}, authHeaders());
+            if (lastEtag) {
+              headers["If-None-Match"] = lastEtag;
+            }
+            fetchPromise = fetch(reqUrl, { headers, cache: "no-store" })
+              .then(async (res) => {
+                const etag = res.headers?.get?.("ETag") || "";
+                if (res.status === 304) {
+                  return { status: 304, ok: true, notModified: true, etag: etag || lastEtag, data: null };
+                }
+                const json = await res.json().catch(() => null);
+                return { status: res.status, ok: res.ok, notModified: false, etag, data: json };
+              })
+              .finally(() => {
+                runtime.inflightAnalytics.delete(cacheKey);
+              });
+            runtime.inflightAnalytics.set(cacheKey, fetchPromise);
+          }
+
+          const resp = await fetchPromise;
+          if (resp.status === 401) {
+            clearSlugAnalyticsCache();
+            try { window.FnDelegateAndroid?.onAuthExpired?.(); } catch (_) {}
+            plotDiv.innerHTML = `<div style="color:var(--text-muted);font-size:12px;padding:12px;">Session expired — re-authenticating…</div>`;
             return;
           }
-          const { spec, emptyMessage } = window.ForgeAnalyticsCharts.buildAnalyticsSpec(data, pCfg);
-          const compactMobile = window.innerWidth <= 820;
-          const isStackedMulti = layoutMode === "stack" && plots.length > 1;
-          let h;
-          let explicitW;
-          if (opts.isCompactPreview) {
-            const boxW = Math.max(150, Math.floor((plotDiv.clientWidth || bodyEl.clientWidth || 300) - 4));
-            explicitW = boxW;
-            const bodyH = Math.max(100, bodyEl.clientHeight || Math.round((bodyEl.clientWidth || 320) * 9 / 16) - 34);
-            const titleReserve = isStackedMulti
-              ? plots.reduce((acc, pl) => acc + (pl.title ? 14 : 0), 0)
-              : (pCfg.title ? 14 : 0);
-            const slots = layoutMode === "stack" ? plots.length : Math.max(1, Math.ceil(plots.length / 2));
-            const perSlotH = Math.floor((bodyH - Math.max(0, slots - 1) * 4 - titleReserve) / Math.max(1, slots));
-            h = isStackedMulti
-              ? Math.max(44, Math.min(perSlotH - 4, 86))
-              : Math.max(76, Math.min(perSlotH - 6, 138));
-          } else if (opts.isFocus) {
-            const availH = Math.max(220, window.innerHeight - 135);
-            h = isStackedMulti
-              ? Math.max(135, Math.min(220, Math.floor((availH - (plots.length - 1) * 24) / plots.length)))
-              : availH;
-          } else if (Number(widget.heightPx) > 180) {
-            const avail = Math.min(Number(widget.heightPx) - 70, compactMobile ? 250 : 900);
-            h = isStackedMulti
-              ? Math.max(155, Math.floor((avail - (plots.length - 1) * 28) / plots.length))
-              : avail;
+
+          let data;
+          if (resp.notModified && lastData) {
+            if (tMode !== "calculated") {
+              return;
+            }
+            data = Object.assign({}, lastData, {
+              summary: Object.assign({}, lastData.summary || {}, { windowEnd: new Date().toISOString() }),
+            });
           } else {
-            h = isStackedMulti ? 175 : (compactMobile ? 210 : 250);
+            data = resp.data;
+            if (!resp.ok || !data || !data.ok) {
+              if (!lastData) {
+                plotDiv.innerHTML = `<div style="color:var(--text-muted);font-size:12px;padding:12px;">${esc(data?.error || "Analytics unavailable")}</div>`;
+              }
+              return;
+            }
+            if (resp.etag) lastEtag = resp.etag;
+            if (data.delta === true && lastData) {
+              const existing = Array.isArray(lastData.elementTransitions) ? lastData.elementTransitions.slice() : [];
+              const seenIds = new Set();
+              for (const t of existing) {
+                if (t && t.id != null) seenIds.add(t.id);
+              }
+              let addedCount = 0;
+              const incoming = Array.isArray(data.elementTransitions) ? data.elementTransitions : [];
+              for (const t of incoming) {
+                if (!t) continue;
+                if (t.id != null && seenIds.has(t.id)) continue;
+                if (t.id != null) seenIds.add(t.id);
+                existing.push(t);
+                addedCount++;
+              }
+              if (!lastData.priorElementStates || typeof lastData.priorElementStates !== "object") {
+                lastData.priorElementStates = {};
+              }
+              let prunedCount = 0;
+              const wsRaw = data.summary?.windowStart || "";
+              const wsMs = wsRaw ? Date.parse(wsRaw) : NaN;
+              if (!Number.isNaN(wsMs)) {
+                while (existing.length > 0) {
+                  const headMs = Date.parse(existing[0]?.time || "");
+                  if (!Number.isNaN(headMs) && headMs < wsMs) {
+                    const dropped = existing.shift();
+                    prunedCount++;
+                    if (dropped && dropped.element) {
+                      lastData.priorElementStates[dropped.element] = {
+                        value: dropped.newValue,
+                        numericValue: dropped.numericValue,
+                        time: dropped.time,
+                      };
+                    }
+                  } else {
+                    break;
+                  }
+                }
+              }
+              while (existing.length > 2000) {
+                const dropped = existing.shift();
+                prunedCount++;
+                if (dropped && dropped.element) {
+                  lastData.priorElementStates[dropped.element] = {
+                    value: dropped.newValue,
+                    numericValue: dropped.numericValue,
+                    time: dropped.time,
+                  };
+                }
+              }
+              lastData.elementTransitions = existing;
+              lastData.summary = Object.assign({}, lastData.summary || {}, data.summary || {});
+              if (Number(data.latestElementId) > 0) {
+                lastLatestId = Number(data.latestElementId);
+              }
+              saveAnalyticsCache();
+              if (addedCount === 0 && prunedCount === 0 && tMode !== "calculated") {
+                return;
+              }
+              data = lastData;
+            } else {
+              if (Number(data.latestElementId) > 0) {
+                lastLatestId = Number(data.latestElementId);
+              }
+              lastData = data;
+              saveAnalyticsCache();
+            }
           }
-          await window.ForgeAnalyticsCharts.renderVegaPlot(plotDiv, spec, {
-            theme: pCfg.theme || "ggplot2",
-            dashboardStyle: runtime.activeStyle || "light",
-            width: explicitW,
-            height: h,
-            compact: Boolean(opts.isCompactPreview),
-            compactStacked: Boolean(opts.isCompactPreview && isStackedMulti),
-            actions: isAndroidMode ? false : undefined,
-            emptyMessage,
-          });
+          await renderPlotData(data);
         } catch (e) {
           plotDiv.innerHTML = `<div style="color:var(--danger);font-size:12px;padding:12px;">Failed to load analytics: ${esc(e.message)}</div>`;
         }
       };
       pool.chartRedraws.push(loadAndRender);
-      loadAndRender();
+      loadAndRender(false);
       if (cfg.autoRefresh !== false) {
-        pool.analyticsTimers.push(setInterval(loadAndRender, 5000));
+        pool.analyticsTimers.push(setInterval(() => loadAndRender(true), 5000));
       }
     };
 
@@ -1225,7 +1500,13 @@
       `;
     };
 
-    const loadTable = async () => {
+    const loadTable = async (isTimerTick = false) => {
+      if (isTimerTick && document.hidden) {
+        return;
+      }
+      if (isTimerTick && opts.isCompactPreview && focusState.open) {
+        return;
+      }
       const mergedSearch = [cfg.search || "", userSearchTerm].filter(Boolean).join(" ").trim();
       const lim = opts.isCompactPreview
         ? Math.min(6, Number(cfg.rowLimit) || 25)
@@ -1248,6 +1529,11 @@
           headers: authHeaders(),
           cache: "no-store",
         });
+        if (res.status === 401) {
+          try { window.FnDelegateAndroid?.onAuthExpired?.(); } catch (_) {}
+          scrollBox.innerHTML = `<div style="padding:16px;color:var(--text-muted);font-size:12px;">Session expired — re-authenticating…</div>`;
+          return;
+        }
         const data = await res.json();
         if (!res.ok || !data.ok) {
           scrollBox.innerHTML = `<div style="padding:16px;color:var(--text-muted);font-size:12px;">${esc(data.error || "Analytic table unavailable")}</div>`;
@@ -1259,19 +1545,19 @@
       }
     };
 
-    refreshBtn.addEventListener("click", loadTable);
+    refreshBtn.addEventListener("click", () => loadTable(false));
     if (searchInp) {
       let deb = null;
       searchInp.addEventListener("input", () => {
         userSearchTerm = searchInp.value.trim();
         clearTimeout(deb);
-        deb = setTimeout(loadTable, 220);
+        deb = setTimeout(() => loadTable(false), 220);
       });
     }
 
-    loadTable();
+    loadTable(false);
     if (cfg.autoRefresh !== false) {
-      pool.analyticsTimers.push(setInterval(loadTable, 5000));
+      pool.analyticsTimers.push(setInterval(() => loadTable(true), 5000));
     }
   }
 
@@ -1417,6 +1703,16 @@
           if (alwaysShowTable) return;
           breakdownOpen = !breakdownOpen;
           syncUdBreakdownUi();
+          runtime.needResourceParts = Boolean(breakdownBox) && (alwaysShowTable || breakdownOpen);
+          if (breakdownOpen) {
+            loadResources(false);
+            if (breakdownBox) {
+              requestAnimationFrame(() => {
+                try { breakdownBox.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (_) {}
+              });
+            }
+          }
+          if (window.__udSyncStreamParts) window.__udSyncStreamParts();
         });
         alwaysChk.addEventListener("change", (ev) => {
           ev.stopPropagation();
@@ -1424,6 +1720,11 @@
           breakdownOpen = alwaysShowTable;
           try { localStorage.setItem(alwaysStorageKey, alwaysShowTable ? "1" : "0"); } catch (_) {}
           syncUdBreakdownUi();
+          runtime.needResourceParts = Boolean(breakdownBox) && (alwaysShowTable || breakdownOpen);
+          if (alwaysShowTable) {
+            loadResources(false);
+          }
+          if (window.__udSyncStreamParts) window.__udSyncStreamParts();
         });
         wrap.appendChild(expandRow);
       }
@@ -1458,94 +1759,127 @@
       `;
     };
 
-    const loadResources = async () => {
-      try {
-        const res = await fetch(`/api/u/${encodeURIComponent(runtime.slug)}/system-resources`, {
-          headers: authHeaders(),
-          cache: "no-store",
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!data || !data.ok) return;
+    let lastFullUdResources = null;
 
-        uptimeSpan.textContent = `Uptime: ${formatUptimeHuman(data.uptimeMillis)}`;
-        const cpu = data.cpu || {};
-        const mem = data.memory || {};
-        const disk = data.disk || {};
-        const net = data.network || {};
-
-        const tiles = [];
-        if (showCpu) {
-          const sparkCpu = Number(cpu.sparkPercent) || 0;
-          const cores = Number(cpu.cores) || 1;
-          const subLeft = "Local Spark process";
-          const subRight = showSparkDetails && cpu.sparkThreads
-            ? `${cores} core(s) · ${cpu.sparkThreads} threads`
-            : `${cores} core(s)`;
-          tiles.push(buildTileHtml("⚙️", "Spark CPU Utilization", sparkCpu, subLeft, subRight));
+    const mergeCompactUdResources = (prev, incoming) => {
+      if (!incoming || !incoming.ok) return incoming;
+      if (!incoming.compact) {
+        lastFullUdResources = incoming;
+        return incoming;
+      }
+      const base = prev || {};
+      const merged = {
+        ok: true,
+        uptimeMillis: incoming.uptimeMillis ?? base.uptimeMillis,
+        cpu: Object.assign({}, base.cpu || {}, incoming.cpu || {}),
+        memory: Object.assign({}, base.memory || {}, incoming.memory || {}),
+        disk: incoming.disk ? incoming.disk : (base.disk || {}),
+        network: Object.assign({}, base.network || {}, incoming.network || {}),
+      };
+      if (Array.isArray(incoming.network?.parts)) {
+        const prevParts = Array.isArray(base.network?.parts) ? base.network.parts : [];
+        const byId = new Map(prevParts.map((p) => [p.id, p]));
+        const seen = new Set();
+        const outParts = [];
+        for (const cp of incoming.network.parts) {
+          if (!cp || !cp.id) continue;
+          seen.add(cp.id);
+          outParts.push(Object.assign({}, byId.get(cp.id) || {}, cp));
         }
-        if (showRam) {
-          const ramPct = Number(mem.sparkHeapPercent ?? mem.usedPercent) || 0;
-          const usedStr = `Heap: ${formatBytesHuman(mem.sparkHeapUsedBytes)} / ${formatBytesHuman(mem.sparkHeapMaxBytes)}`;
-          const rssBytes = Number(mem.sparkRssBytes) || 0;
-          const sparkStr = showSparkDetails
-            ? (rssBytes > 0 ? `RSS: ${formatBytesHuman(rssBytes)}` : `Non-Heap: ${formatBytesHuman(mem.sparkNonHeapUsedBytes)}`)
-            : `Allocated: ${formatBytesHuman(mem.sparkProcessBytes)}`;
-          tiles.push(buildTileHtml("🧠", "Spark RAM Memory", ramPct, usedStr, sparkStr));
-        }
-        if (showDisk) {
-          const sparkDiskBytes = Math.max(0, Number(disk.sparkUsedBytes ?? disk.usedBytes) || 0);
-          const bd = disk.sparkBreakdown || {};
-          const sharedBytes = Math.max(0, Number(bd.sharedBytes) || 0);
-          const runtimeBytes = Math.max(0, (Number(bd.aauBytes) || 0) + (Number(bd.auBytes) || 0) + (Number(bd.helpersBytes) || 0));
-          const uiBytes = Math.max(0, Number(bd.uiBytes) || 0);
-          const ratioPct = sparkDiskBytes > 0 ? Math.min(100, ((sharedBytes + runtimeBytes) * 100) / sparkDiskBytes) : 0;
-          tiles.push(`
-            <div class="ud-res-tile">
-              <div class="ud-res-tile-top">
-                <span class="ud-res-label">💾 Spark Hard Drive</span>
-                <span class="ud-res-pct">${esc(formatBytesHuman(sparkDiskBytes))}</span>
-              </div>
-              <div class="ud-res-bar-track">
-                <div class="ud-res-bar-fill lvl-ok" style="width:${ratioPct.toFixed(1)}%"></div>
-              </div>
-              <div class="ud-res-sub">
-                <span>SHARED + AAU: ${esc(formatBytesHuman(sharedBytes + runtimeBytes))}</span>
-                <span>UI / App: ${esc(formatBytesHuman(uiBytes))}</span>
-              </div>
-            </div>
-          `);
-        }
-        if (showNetwork) {
-          tiles.push(`
-            <div class="ud-res-tile">
-              <div class="ud-res-tile-top">
-                <span class="ud-res-label">🌐 Spark Network</span>
-                <span class="ud-res-pct">${esc(formatBytesHuman(net.totalBytes))}</span>
-              </div>
-              <div class="ud-net-io-row">
-                <span class="ud-net-rx">↓ ${esc(formatBytesHuman(net.totalRxBytes))}</span>
-                <span class="ud-net-tx">↑ ${esc(formatBytesHuman(net.totalTxBytes))}</span>
-              </div>
-              <div class="ud-res-sub">
-                <span>RX: ${esc(formatBytesHuman(net.rxRateBps))}/s</span>
-                <span>TX: ${esc(formatBytesHuman(net.txRateBps))}/s</span>
-              </div>
-            </div>
-          `);
-        }
-
-        grid.innerHTML = tiles.length
-          ? tiles.join("")
-          : `<div style="padding:18px;text-align:center;color:var(--text-muted);">No resource metrics enabled in widget config.</div>`;
-
-        if (breakdownBox) {
-          if (ifacesSpan) {
-            const peers = Number(net.externalMqttPeers) || 0;
-            const peerTxt = peers > 0 ? ` · Ext MQTT Nodes: ${peers}` : "";
-            ifacesSpan.textContent = `Internal (Docker): ${formatBytesHuman(net.internalBytes)} · External: ${formatBytesHuman(net.externalBytes)}${peerTxt}`;
+        for (const pp of prevParts) {
+          if (pp && pp.id && !seen.has(pp.id)) {
+            outParts.push(pp);
           }
-          const netParts = Array.isArray(net.parts) ? net.parts : [];
+        }
+        outParts.sort((a, b) => (Number(b.totalBytes) || 0) - (Number(a.totalBytes) || 0));
+        merged.network.parts = outParts;
+      }
+      lastFullUdResources = merged;
+      return merged;
+    };
+
+    const renderResourcesData = (rawData) => {
+      const data = mergeCompactUdResources(lastFullUdResources, rawData);
+      if (!data || !data.ok) return;
+      uptimeSpan.textContent = `Uptime: ${formatUptimeHuman(data.uptimeMillis)}`;
+      const cpu = data.cpu || {};
+      const mem = data.memory || {};
+      const disk = data.disk || {};
+      const net = data.network || {};
+
+      const tiles = [];
+      if (showCpu) {
+        const sparkCpu = Number(cpu.sparkPercent) || 0;
+        const cores = Number(cpu.cores) || 1;
+        const subLeft = "Local Spark process";
+        const subRight = showSparkDetails && cpu.sparkThreads
+          ? `${cores} core(s) · ${cpu.sparkThreads} threads`
+          : `${cores} core(s)`;
+        tiles.push(buildTileHtml("⚙️", "Spark CPU Utilization", sparkCpu, subLeft, subRight));
+      }
+      if (showRam) {
+        const ramPct = Number(mem.sparkHeapPercent ?? mem.usedPercent) || 0;
+        const usedStr = `Heap: ${formatBytesHuman(mem.sparkHeapUsedBytes)} / ${formatBytesHuman(mem.sparkHeapMaxBytes)}`;
+        const rssBytes = Number(mem.sparkRssBytes) || 0;
+        const sparkStr = showSparkDetails
+          ? (rssBytes > 0 ? `RSS: ${formatBytesHuman(rssBytes)}` : `Non-Heap: ${formatBytesHuman(mem.sparkNonHeapUsedBytes)}`)
+          : `Allocated: ${formatBytesHuman(mem.sparkProcessBytes)}`;
+        tiles.push(buildTileHtml("🧠", "Spark RAM Memory", ramPct, usedStr, sparkStr));
+      }
+      if (showDisk) {
+        const sparkDiskBytes = Math.max(0, Number(disk.sparkUsedBytes ?? disk.usedBytes) || 0);
+        const bd = disk.sparkBreakdown || {};
+        const sharedBytes = Math.max(0, Number(bd.sharedBytes) || 0);
+        const runtimeBytes = Math.max(0, (Number(bd.aauBytes) || 0) + (Number(bd.auBytes) || 0) + (Number(bd.helpersBytes) || 0));
+        const uiBytes = Math.max(0, Number(bd.uiBytes) || 0);
+        const ratioPct = sparkDiskBytes > 0 ? Math.min(100, ((sharedBytes + runtimeBytes) * 100) / sparkDiskBytes) : 0;
+        tiles.push(`
+          <div class="ud-res-tile">
+            <div class="ud-res-tile-top">
+              <span class="ud-res-label">💾 Spark Hard Drive</span>
+              <span class="ud-res-pct">${esc(formatBytesHuman(sparkDiskBytes))}</span>
+            </div>
+            <div class="ud-res-bar-track">
+              <div class="ud-res-bar-fill lvl-ok" style="width:${ratioPct.toFixed(1)}%"></div>
+            </div>
+            <div class="ud-res-sub">
+              <span>SHARED + AAU: ${esc(formatBytesHuman(sharedBytes + runtimeBytes))}</span>
+              <span>UI / App: ${esc(formatBytesHuman(uiBytes))}</span>
+            </div>
+          </div>
+        `);
+      }
+      if (showNetwork) {
+        tiles.push(`
+          <div class="ud-res-tile">
+            <div class="ud-res-tile-top">
+              <span class="ud-res-label">🌐 Spark Network</span>
+              <span class="ud-res-pct">${esc(formatBytesHuman(net.totalBytes))}</span>
+            </div>
+            <div class="ud-net-io-row">
+              <span class="ud-net-rx">↓ ${esc(formatBytesHuman(net.totalRxBytes))}</span>
+              <span class="ud-net-tx">↑ ${esc(formatBytesHuman(net.totalTxBytes))}</span>
+            </div>
+            <div class="ud-res-sub">
+              <span>RX: ${esc(formatBytesHuman(net.rxRateBps))}/s</span>
+              <span>TX: ${esc(formatBytesHuman(net.txRateBps))}/s</span>
+            </div>
+          </div>
+        `);
+      }
+
+      grid.innerHTML = tiles.length
+        ? tiles.join("")
+        : `<div style="padding:18px;text-align:center;color:var(--text-muted);">No resource metrics enabled in widget config.</div>`;
+
+      if (breakdownBox) {
+        if (ifacesSpan) {
+          const peers = Number(net.externalMqttPeers) || 0;
+          const peerTxt = peers > 0 ? ` · Ext MQTT Nodes: ${peers}` : "";
+          ifacesSpan.textContent = `Internal (Docker): ${formatBytesHuman(net.internalBytes)} · External: ${formatBytesHuman(net.externalBytes)}${peerTxt}`;
+        }
+        const netParts = Array.isArray(net.parts) ? net.parts : [];
+        if (netParts.length > 0 || !(alwaysShowTable || breakdownOpen)) {
           breakdownBox.innerHTML = `
             ${opts.isCompactPreview ? "" : `
               <div class="ud-net-cum-bar">
@@ -1612,12 +1946,47 @@
             </table>
           `;
         }
-      } catch (_) {}
+      }
     };
 
-    loadResources();
-    if (cfg.autoRefresh !== false) {
-      pool.analyticsTimers.push(setInterval(loadResources, refreshSec * 1000));
+    const loadResources = async (isTimerTick = false) => {
+      if (isTimerTick && document.hidden) {
+        return;
+      }
+      if (isTimerTick && opts.isCompactPreview && focusState.open) {
+        return;
+      }
+      const needParts = Boolean(breakdownBox) && (alwaysShowTable || breakdownOpen);
+      try {
+        const res = await fetch(`/api/u/${encodeURIComponent(runtime.slug)}/system-resources?includeParts=${needParts ? "1" : "0"}`, {
+          headers: authHeaders(),
+          cache: "no-store",
+        });
+        if (res.status === 401) {
+          try { window.FnDelegateAndroid?.onAuthExpired?.(); } catch (_) {}
+          grid.innerHTML = `<div style="padding:14px;text-align:center;color:var(--text-muted);font-size:12px;">Session expired — re-authenticating…</div>`;
+          return;
+        }
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || !data.ok) {
+          grid.innerHTML = `<div style="padding:14px;text-align:center;color:var(--text-muted);font-size:12px;">${esc(data?.error || `System resources unavailable (HTTP ${res.status})`)}</div>`;
+          return;
+        }
+        renderResourcesData(data);
+      } catch (e) {
+        grid.innerHTML = `<div style="padding:14px;text-align:center;color:var(--danger);font-size:12px;">Failed to load system resources: ${esc(e?.message || "network error")}</div>`;
+      }
+    };
+
+    runtime.needResourceParts = Boolean(breakdownBox) && (alwaysShowTable || breakdownOpen);
+    pool.resourceListeners.push(renderResourcesData);
+    if (typeof EventSource !== "function") {
+      loadResources(false);
+      if (cfg.autoRefresh !== false) {
+        pool.analyticsTimers.push(setInterval(() => loadResources(true), refreshSec * 1000));
+      }
+    } else if (!runtime.sse) {
+      loadResources(false);
     }
   }
 
@@ -2310,6 +2679,12 @@
       }
       if (w.type === "viz2d") {
         card.classList.add("ud-card-viz2d");
+      } else if (w.type === "analytics") {
+        card.classList.add("ud-card-analytics");
+      } else if (w.type === "analytics_table") {
+        card.classList.add("ud-card-analytics-table");
+      } else if (w.type === "system_resources") {
+        card.classList.add("ud-card-system-res");
       } else if (isAndroidMode) {
         const rowStart = wi - (wi % 2);
         const rowPartner = widgets[rowStart] === w ? widgets[rowStart + 1] : widgets[rowStart];
@@ -2585,6 +2960,16 @@
   document.getElementById("btnUdFocusClose")?.addEventListener("click", closeAndroidCardFocus);
 
   let resizeTimer = null;
+  window.__udOnAppResume = () => {
+    if (document.hidden) return;
+    const pool = focusState.open ? focusState : runtime;
+    for (const redrawChart of pool.chartRedraws) {
+      try { redrawChart(false); } catch (_) {}
+    }
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) window.__udOnAppResume();
+  });
   window.__udRefitLayouts = () => {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {

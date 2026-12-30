@@ -52,8 +52,13 @@ public class DelegateApiClient {
         public final long updatedAt;
         public final String mode;
         public final String extension;
+        public final String etag;
 
         public StreamFetchResult(int statusCode, boolean pending, byte[] bytes, String contentType, long updatedAt, String mode, String extension) {
+            this(statusCode, pending, bytes, contentType, updatedAt, mode, extension, "");
+        }
+
+        public StreamFetchResult(int statusCode, boolean pending, byte[] bytes, String contentType, long updatedAt, String mode, String extension, String etag) {
             this.statusCode = statusCode;
             this.pending = pending;
             this.bytes = bytes;
@@ -61,6 +66,7 @@ public class DelegateApiClient {
             this.updatedAt = updatedAt;
             this.mode = mode;
             this.extension = extension;
+            this.etag = etag == null ? "" : etag;
         }
     }
 
@@ -490,6 +496,18 @@ public class DelegateApiClient {
             String delegatePass,
             Long sinceUpdatedAt
     ) throws Exception {
+        return fetchStreamOnce(streamerUrl, topic, varName, delegateUser, delegatePass, sinceUpdatedAt, null);
+    }
+
+    public StreamFetchResult fetchStreamOnce(
+            String streamerUrl,
+            String topic,
+            String varName,
+            String delegateUser,
+            String delegatePass,
+            Long sinceUpdatedAt,
+            String knownEtag
+    ) throws Exception {
         String base = normalizeStreamerUrl(streamerUrl);
         String cleanTopic = URLEncoder.encode(topic == null ? "" : topic.trim(), "UTF-8").replace("+", "%20");
         String cleanVar = URLEncoder.encode(varName == null ? "" : varName.trim().replaceFirst("^\\$", ""), "UTF-8").replace("+", "%20");
@@ -503,10 +521,19 @@ public class DelegateApiClient {
         conn.setReadTimeout(15000);
         conn.setRequestProperty("X-Delegate-User", delegateUser == null ? "" : delegateUser);
         conn.setRequestProperty("X-Delegate-Pass", delegatePass == null ? "" : delegatePass);
+        if (knownEtag != null && !knownEtag.trim().isEmpty()) {
+            conn.setRequestProperty("If-None-Match", knownEtag.trim());
+        }
         try {
             int code = conn.getResponseCode();
+            if (code == 304) {
+                String respEtag = conn.getHeaderField("ETag");
+                return new StreamFetchResult(304, true, null, "application/json",
+                        sinceUpdatedAt != null ? sinceUpdatedAt : 0L, "", "",
+                        respEtag != null ? respEtag : knownEtag);
+            }
             if (code == 202) {
-                return new StreamFetchResult(code, true, null, "application/json", sinceUpdatedAt != null ? sinceUpdatedAt : 0L, "", "");
+                return new StreamFetchResult(code, true, null, "application/json", sinceUpdatedAt != null ? sinceUpdatedAt : 0L, "", "", "");
             }
             if (code >= 200 && code < 300) {
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -524,6 +551,7 @@ public class DelegateApiClient {
                 }
                 String mode = conn.getHeaderField("X-Stream-Mode");
                 String ext = conn.getHeaderField("X-Stream-Extension");
+                String etag = conn.getHeaderField("ETag");
                 return new StreamFetchResult(
                         code,
                         false,
@@ -531,7 +559,8 @@ public class DelegateApiClient {
                         conn.getContentType(),
                         updatedAt,
                         mode == null ? "" : mode,
-                        ext == null ? "" : ext
+                        ext == null ? "" : ext,
+                        etag == null ? "" : etag
                 );
             }
             InputStream errStream = conn.getErrorStream();
@@ -563,9 +592,21 @@ public class DelegateApiClient {
             String delegatePass,
             StreamFeedListener listener
     ) {
+        return connectStreamFeed(streamerUrl, topic, varName, delegateUser, delegatePass, null, listener);
+    }
+
+    public StreamFeedHandle connectStreamFeed(
+            String streamerUrl,
+            String topic,
+            String varName,
+            String delegateUser,
+            String delegatePass,
+            Integer maxFps,
+            StreamFeedListener listener
+    ) {
         final StreamFeedHandle handle = new StreamFeedHandle();
         Thread t = new Thread(() -> runStreamFeedLoop(
-                handle, streamerUrl, topic, varName, delegateUser, delegatePass, listener
+                handle, streamerUrl, topic, varName, delegateUser, delegatePass, maxFps, listener
         ), "fn-stream-feed");
         t.setDaemon(true);
         t.start();
@@ -579,6 +620,7 @@ public class DelegateApiClient {
             String varName,
             String delegateUser,
             String delegatePass,
+            Integer maxFps,
             StreamFeedListener listener
     ) {
         Socket socket = null;
@@ -606,6 +648,9 @@ public class DelegateApiClient {
             String qUser = URLEncoder.encode(delegateUser == null ? "" : delegateUser, "UTF-8");
             String qPass = URLEncoder.encode(delegatePass == null ? "" : delegatePass, "UTF-8");
             String fullPath = basePath + "/ws/feed/" + cleanTopic + "/" + cleanVar + "?user=" + qUser + "&pass=" + qPass;
+            if (maxFps != null && maxFps > 0) {
+                fullPath += "&maxFps=" + maxFps;
+            }
 
             Socket rawSocket = new Socket();
             rawSocket.connect(new InetSocketAddress(host, port), 8000);

@@ -1639,10 +1639,10 @@
 
   syncThemeFromServer();
 
-  // Load Spark AI Assistant drawer on all authenticated web pages (skipped on login or inside AdminAndroid WebViews)
+  // Load Spark AI Assistant drawer on all authenticated web pages (skipped on login or when disabled)
   try {
     const p = String(window.location.pathname || "").toLowerCase();
-    if (p !== "/login" && !p.endsWith("/login.html") && !window.__fnDisableWebAi && !window.__fnAndroidFetchPatched) {
+    if (p !== "/login" && !p.endsWith("/login.html") && !window.__fnDisableWebAi) {
       const s = document.createElement("script");
       s.src = "/ai-assistant.js?v=2";
       s.defer = true;

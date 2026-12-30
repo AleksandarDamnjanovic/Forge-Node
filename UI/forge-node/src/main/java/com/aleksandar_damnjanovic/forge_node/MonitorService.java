@@ -45,7 +45,7 @@ public class MonitorService {
 			"(?m)^\\s*([0-9]+)\\s*\\(\\s*\"([^\"]*)\"\\s*,\\s*\"([^\"]*)\"\\s*,\\s*\\[(MASTER|SLAVE|SHUNT|BRIDGE|DELEGATE|STREAM)\\]\\s*\\)\\s*\\{");
 
 	private static final String PYTHON_WORKER_SCRIPT = """
-import json, re, sqlite3, sys
+import hashlib, json, re, sqlite3, sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -62,7 +62,7 @@ except Exception:
     pass
 
 DEFAULT_TYPES = [
-    ("Admin Logged In", "AUTH", "INFO", "Administrator authenticated via Web UI or AdminAndroid"),
+    ("Admin Logged In", "AUTH", "INFO", "Administrator authenticated via Web UI"),
     ("Admin Logged Out", "AUTH", "INFO", "Administrator explicitly logged out"),
     ("Admin Login Failed", "SECURITY", "WARNING", "Failed administrator login attempt"),
     ("User Access Delegate", "AUTH", "INFO", "User authenticated to a DELEGATE node or 2D Visual widget"),
@@ -239,6 +239,12 @@ def get_types_list():
     ]
 
 def _append_window_filter(where, params, window):
+    if window == "today":
+        local_midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+        window_start = local_midnight.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        where.append('r."Time" >= ?')
+        params.append(window_start)
+        return window_start
     delta_map = {
         "1h": timedelta(hours=1),
         "6h": timedelta(hours=6),
@@ -673,10 +679,16 @@ def handle_cmd(req):
     elif action == "get_analytics":
         window = str(req.get("window") or "24h").strip().lower()
         bucket = str(req.get("bucket") or "auto").strip().lower()
+        scope = str(req.get("scope") or "").strip().lower()
+        if scope not in ("element", "events"):
+            scope = "full"
+        agg_mode = str(req.get("agg") or "none").strip().lower()
+        if agg_mode not in ("none", "line_bucket", "element_summary"):
+            agg_mode = "none"
         if bucket not in ("minute", "hour", "day"):
             if window in ("1h", "6h"):
                 bucket = "minute"
-            elif window == "24h":
+            elif window in ("24h", "today"):
                 bucket = "hour"
             else:
                 bucket = "day"
@@ -712,6 +724,7 @@ def handle_cmd(req):
         summary_row = conn.execute(
             f'''
             SELECT COUNT(*) AS total,
+                   COALESCE(MAX(r."ID"), 0) AS max_id,
                    COUNT(DISTINCT CASE WHEN COALESCE(r."Subject", '') != '' THEN r."Subject" END) AS subjects,
                    COUNT(DISTINCT CASE WHEN COALESCE(r."IPAddress", '') != '' THEN r."IPAddress" END) AS ips,
                    COUNT(DISTINCT t."ID") AS types
@@ -722,122 +735,415 @@ def handle_cmd(req):
             params,
         ).fetchone()
 
-        timeline_rows = conn.execute(
-            f'''
-            SELECT {bucket_expr} AS bucket_time, t."Category", t."Name" AS type_name, COUNT(*) AS cnt
-            FROM "Record" r
-            JOIN "Type" t ON r."Type" = t."ID"
-            {where_sql}
-            GROUP BY bucket_time, t."Category", t."Name"
-            ORDER BY bucket_time ASC
-            LIMIT 2500
-            ''',
-            params,
-        ).fetchall()
+        elem_meta_row = None
+        if scope != "events":
+            elem_where = list(where)
+            elem_where.append('''t."Name" = 'Element State Changed' ''')
+            elem_where_sql = "WHERE " + " AND ".join(elem_where)
+            elem_meta_row = conn.execute(
+                f'''
+                SELECT COUNT(*) AS cnt, COALESCE(MAX(r."ID"), 0) AS max_id
+                FROM "Record" r
+                JOIN "Type" t ON r."Type" = t."ID"
+                {elem_where_sql}
+                ''',
+                params,
+            ).fetchone()
 
-        type_rows = conn.execute(
-            f'''
-            SELECT t."Name" AS type_name, t."Category", t."Severity", COUNT(*) AS cnt
-            FROM "Record" r
-            JOIN "Type" t ON r."Type" = t."ID"
-            {where_sql}
-            GROUP BY t."ID", t."Name", t."Category", t."Severity"
-            ORDER BY cnt DESC, t."Name" ASC
-            LIMIT 50
-            ''',
-            params,
-        ).fetchall()
+        prior_max_id = 0
+        if window_start and scope != "events":
+            target_ef = sorted({
+                str(x or "").strip()
+                for x in (list(req.get("elementFilters") or []) + [req.get("elementFilter")])
+                if str(x or "").strip()
+            })
+            if target_ef:
+                ph = ", ".join(["?"] * len(target_ef))
+                pm_row = conn.execute(
+                    f'''
+                    SELECT COALESCE(MAX(r."ID"), 0) AS max_id
+                    FROM "Record" r
+                    JOIN "Type" t ON r."Type" = t."ID"
+                    WHERE t."Name" = 'Element State Changed'
+                      AND r."Time" < ?
+                      AND r."Subject" IN ({ph})
+                    ''',
+                    [window_start] + target_ef,
+                ).fetchone()
+                prior_max_id = pm_row["max_id"] if pm_row else 0
 
-        cat_rows = conn.execute(
-            f'''
-            SELECT t."Category", COUNT(*) AS cnt
-            FROM "Record" r
-            JOIN "Type" t ON r."Type" = t."ID"
-            {where_sql}
-            GROUP BY t."Category"
-            ORDER BY cnt DESC
-            ''',
-            params,
-        ).fetchall()
+        ws_bucket_sig = window_start[:16] if window in ("1h", "6h", "24h", "today") else window_start[:10]
+        latest_elem_id = int(elem_meta_row["max_id"] or 0) if elem_meta_row else 0
+        try:
+            since_id = int(req.get("sinceId") or 0)
+        except Exception:
+            since_id = 0
+        etag_parts = [
+            scope,
+            agg_mode,
+            window,
+            bucket,
+            ws_bucket_sig,
+        ]
+        if scope != "element":
+            etag_parts.append(str(summary_row["total"]))
+            etag_parts.append(str(summary_row["max_id"]))
+        etag_parts.extend([
+            str(elem_meta_row["cnt"] if elem_meta_row else 0),
+            str(latest_elem_id),
+            str(prior_max_id),
+            str(req.get("category") or ""),
+            str(req.get("typeName") or ""),
+            str(req.get("subject") or ""),
+            str(req.get("ipAddress") or ""),
+            str(req.get("targetFilter") or ""),
+            ",".join(sorted(str(x or "").strip() for x in (list(req.get("elementFilters") or []) + [req.get("elementFilter")]) if str(x or "").strip())),
+        ])
+        etag_src = "|".join(etag_parts)
+        computed_etag = hashlib.sha256(etag_src.encode("utf-8")).hexdigest()[:16]
+        weak_etag = f'W/"{computed_etag}"'
+        client_inm = str(req.get("ifNoneMatch") or "").strip()
+        if client_inm.startswith("W/"):
+            client_inm = client_inm[2:].strip()
+        client_inm = client_inm.strip('"')
+        if client_inm and client_inm == computed_etag:
+            return {"ok": True, "notModified": True, "etag": weak_etag}
 
-        sev_rows = conn.execute(
-            f'''
-            SELECT t."Severity", COUNT(*) AS cnt
-            FROM "Record" r
-            JOIN "Type" t ON r."Type" = t."ID"
-            {where_sql}
-            GROUP BY t."Severity"
-            ORDER BY cnt DESC
-            ''',
-            params,
-        ).fetchall()
+        if scope == "element" and since_id > 0 and elem_meta_row is not None and latest_elem_id >= since_id:
+            delta_where = list(where)
+            delta_where.append('''t."Name" = 'Element State Changed' ''')
+            delta_where.append('r."ID" > ?')
+            delta_where_sql = "WHERE " + " AND ".join(delta_where)
+            delta_rows = conn.execute(
+                f'''
+                SELECT r."ID", r."Subject", r."Value", r."Time"
+                FROM "Record" r
+                JOIN "Type" t ON r."Type" = t."ID"
+                {delta_where_sql}
+                ORDER BY r."ID" ASC
+                LIMIT 501
+                ''',
+                params + [since_id],
+            ).fetchall()
+            if len(delta_rows) <= 500:
+                delta_transitions = []
+                for er in delta_rows:
+                    raw_val = str(er["Value"] or "")
+                    old_v, new_v = ("", raw_val)
+                    if " -> " in raw_val:
+                        old_v, new_v = raw_val.split(" -> ", 1)
+                    num_val = None
+                    try:
+                        head_tok = new_v.strip().split(" ", 1)[0]
+                        num_val = float(head_tok)
+                    except Exception:
+                        num_val = None
+                    delta_transitions.append({
+                        "id": er["ID"],
+                        "element": er["Subject"] or "",
+                        "oldValue": old_v.strip(),
+                        "newValue": new_v.strip(),
+                        "numericValue": num_val,
+                        "time": er["Time"],
+                    })
+                return {
+                    "ok": True,
+                    "delta": True,
+                    "etag": weak_etag,
+                    "latestElementId": latest_elem_id,
+                    "summary": {
+                        "window": window,
+                        "bucket": bucket,
+                        "windowStart": window_start,
+                        "windowEnd": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    },
+                    "elementTransitions": delta_transitions,
+                }
 
-        actor_rows = conn.execute(
-            f'''
-            SELECT COALESCE(NULLIF(r."Subject", ''), '(none)') AS subj,
-                   COALESCE(NULLIF(r."IPAddress", ''), '(local/internal)') AS ip,
-                   COALESCE(NULLIF(r."Source", ''), 'SYSTEM') AS src,
-                   t."Name" AS type_name,
-                   COUNT(*) AS cnt
-            FROM "Record" r
-            JOIN "Type" t ON r."Type" = t."ID"
-            {where_sql}
-            GROUP BY subj, ip, src, t."Name"
-            ORDER BY cnt DESC
-            LIMIT 100
-            ''',
-            params,
-        ).fetchall()
+        timeline_rows = []
+        type_rows = []
+        cat_rows = []
+        sev_rows = []
+        actor_rows = []
+        subj_opts = []
+        ip_opts = []
+        if scope != "element":
+            timeline_rows = conn.execute(
+                f'''
+                SELECT {bucket_expr} AS bucket_time, t."Category", t."Name" AS type_name, COUNT(*) AS cnt
+                FROM "Record" r
+                JOIN "Type" t ON r."Type" = t."ID"
+                {where_sql}
+                GROUP BY bucket_time, t."Category", t."Name"
+                ORDER BY bucket_time ASC
+                LIMIT 2500
+                ''',
+                params,
+            ).fetchall()
 
-        elem_where = list(where)
-        elem_where.append('''t."Name" = 'Element State Changed' ''')
-        elem_where_sql = "WHERE " + " AND ".join(elem_where)
-        elem_rows = conn.execute(
-            f'''
-            SELECT r."ID", r."Subject", r."Value", r."Time"
-            FROM "Record" r
-            JOIN "Type" t ON r."Type" = t."ID"
-            {elem_where_sql}
-            ORDER BY r."ID" DESC
-            LIMIT 400
-            ''',
-            params,
-        ).fetchall()
+            type_rows = conn.execute(
+                f'''
+                SELECT t."Name" AS type_name, t."Category", t."Severity", COUNT(*) AS cnt
+                FROM "Record" r
+                JOIN "Type" t ON r."Type" = t."ID"
+                {where_sql}
+                GROUP BY t."ID", t."Name", t."Category", t."Severity"
+                ORDER BY cnt DESC, t."Name" ASC
+                LIMIT 50
+                ''',
+                params,
+            ).fetchall()
+
+            cat_rows = conn.execute(
+                f'''
+                SELECT t."Category", COUNT(*) AS cnt
+                FROM "Record" r
+                JOIN "Type" t ON r."Type" = t."ID"
+                {where_sql}
+                GROUP BY t."Category"
+                ORDER BY cnt DESC
+                ''',
+                params,
+            ).fetchall()
+
+            sev_rows = conn.execute(
+                f'''
+                SELECT t."Severity", COUNT(*) AS cnt
+                FROM "Record" r
+                JOIN "Type" t ON r."Type" = t."ID"
+                {where_sql}
+                GROUP BY t."Severity"
+                ORDER BY cnt DESC
+                ''',
+                params,
+            ).fetchall()
+
+            actor_rows = conn.execute(
+                f'''
+                SELECT COALESCE(NULLIF(r."Subject", ''), '(none)') AS subj,
+                       COALESCE(NULLIF(r."IPAddress", ''), '(local/internal)') AS ip,
+                       COALESCE(NULLIF(r."Source", ''), 'SYSTEM') AS src,
+                       t."Name" AS type_name,
+                       COUNT(*) AS cnt
+                FROM "Record" r
+                JOIN "Type" t ON r."Type" = t."ID"
+                {where_sql}
+                GROUP BY subj, ip, src, t."Name"
+                ORDER BY cnt DESC
+                LIMIT 100
+                ''',
+                params,
+            ).fetchall()
+
+            subj_opts = [
+                r[0] for r in conn.execute(
+                    '''SELECT DISTINCT r."Subject" FROM "Record" r WHERE COALESCE(r."Subject", '') != '' ORDER BY r."Subject" ASC LIMIT 200'''
+                ).fetchall()
+            ]
+            ip_opts = [
+                r[0] for r in conn.execute(
+                    '''SELECT DISTINCT r."IPAddress" FROM "Record" r WHERE COALESCE(r."IPAddress", '') != '' ORDER BY r."IPAddress" ASC LIMIT 200'''
+                ).fetchall()
+            ]
 
         element_transitions = []
-        for er in reversed(elem_rows):
-            raw_val = str(er["Value"] or "")
-            old_v, new_v = ("", raw_val)
-            if " -> " in raw_val:
-                old_v, new_v = raw_val.split(" -> ", 1)
-            num_val = None
-            try:
-                head_tok = new_v.strip().split(" ", 1)[0]
-                num_val = float(head_tok)
-            except Exception:
-                num_val = None
-            element_transitions.append({
-                "id": er["ID"],
-                "element": er["Subject"] or "",
-                "oldValue": old_v.strip(),
-                "newValue": new_v.strip(),
-                "numericValue": num_val,
-                "time": er["Time"],
-            })
+        element_summary = []
+        prior_element_states = {}
+        if scope != "events":
+            elem_where = list(where)
+            elem_where.append('''t."Name" = 'Element State Changed' ''')
+            elem_where_sql = "WHERE " + " AND ".join(elem_where)
+            if agg_mode == "element_summary":
+                sum_rows = conn.execute(
+                    f'''
+                    SELECT r."Subject", r."Value"
+                    FROM "Record" r
+                    JOIN "Type" t ON r."Type" = t."ID"
+                    {elem_where_sql}
+                    ORDER BY r."ID" DESC
+                    LIMIT 10000
+                    ''',
+                    params,
+                ).fetchall()
+                agg_by_subj = {}
+                for er in sum_rows:
+                    subj = str(er["Subject"] or "")
+                    if not subj:
+                        continue
+                    entry = agg_by_subj.get(subj)
+                    if entry is None:
+                        entry = {"element": subj, "count": 0, "sum": 0.0, "numCount": 0, "minValue": None, "maxValue": None}
+                        agg_by_subj[subj] = entry
+                    entry["count"] += 1
+                    raw_val = str(er["Value"] or "")
+                    new_v = raw_val.split(" -> ", 1)[1] if " -> " in raw_val else raw_val
+                    try:
+                        nv = float(new_v.strip().split(" ", 1)[0])
+                        entry["sum"] += nv
+                        entry["numCount"] += 1
+                        if entry["minValue"] is None or nv < entry["minValue"]:
+                            entry["minValue"] = nv
+                        if entry["maxValue"] is None or nv > entry["maxValue"]:
+                            entry["maxValue"] = nv
+                    except Exception:
+                        pass
+                for entry in agg_by_subj.values():
+                    nc = entry.pop("numCount")
+                    s_val = entry.pop("sum")
+                    entry["avgValue"] = round(s_val / nc, 3) if nc > 0 else None
+                    element_summary.append(entry)
+                element_summary.sort(key=lambda x: x["count"], reverse=True)
+            else:
+                elem_rows = conn.execute(
+                    f'''
+                    SELECT r."ID", r."Subject", r."Value", r."Time"
+                    FROM "Record" r
+                    JOIN "Type" t ON r."Type" = t."ID"
+                    {elem_where_sql}
+                    ORDER BY r."ID" DESC
+                    LIMIT 2000
+                    ''',
+                    params,
+                ).fetchall()
 
-        subj_opts = [
-            r[0] for r in conn.execute(
-                '''SELECT DISTINCT r."Subject" FROM "Record" r WHERE COALESCE(r."Subject", '') != '' ORDER BY r."Subject" ASC LIMIT 200'''
-            ).fetchall()
-        ]
-        ip_opts = [
-            r[0] for r in conn.execute(
-                '''SELECT DISTINCT r."IPAddress" FROM "Record" r WHERE COALESCE(r."IPAddress", '') != '' ORDER BY r."IPAddress" ASC LIMIT 200'''
-            ).fetchall()
-        ]
+                if agg_mode == "line_bucket" and len(elem_rows) > 300:
+                    bucket_map = {}
+                    latest_by_subj = {}
+                    for er in reversed(elem_rows):
+                        subj = str(er["Subject"] or "")
+                        ts_str = str(er["Time"] or "")
+                        raw_val = str(er["Value"] or "")
+                        old_v, new_v = ("", raw_val)
+                        if " -> " in raw_val:
+                            old_v, new_v = raw_val.split(" -> ", 1)
+                        num_val = None
+                        try:
+                            num_val = float(new_v.strip().split(" ", 1)[0])
+                        except Exception:
+                            num_val = None
+                        row_obj = {
+                            "id": er["ID"],
+                            "element": subj,
+                            "oldValue": old_v.strip(),
+                            "newValue": new_v.strip(),
+                            "numericValue": num_val,
+                            "time": ts_str,
+                        }
+                        latest_by_subj[subj] = row_obj
+                        if window in ("1h", "6h"):
+                            b_key = ts_str[:16] + ":00Z" if len(ts_str) >= 16 else ts_str
+                        elif window in ("24h", "today"):
+                            b_key = ts_str[:15] + "0:00Z" if len(ts_str) >= 16 else ts_str
+                        else:
+                            b_key = ts_str[:13] + ":00:00Z" if len(ts_str) >= 13 else ts_str
+                        k = (b_key, subj)
+                        acc = bucket_map.get(k)
+                        if acc is None:
+                            bucket_map[k] = {
+                                "id": er["ID"],
+                                "element": subj,
+                                "oldValue": old_v.strip(),
+                                "newValue": new_v.strip(),
+                                "sum": num_val if num_val is not None else 0.0,
+                                "cnt": 1 if num_val is not None else 0,
+                                "totalCnt": 1,
+                                "time": b_key,
+                            }
+                        else:
+                            acc["id"] = er["ID"]
+                            acc["newValue"] = new_v.strip()
+                            acc["totalCnt"] += 1
+                            if num_val is not None:
+                                acc["sum"] += num_val
+                                acc["cnt"] += 1
+                    for acc in bucket_map.values():
+                        avg_num = round(acc["sum"] / acc["cnt"], 2) if acc["cnt"] > 0 else None
+                        element_transitions.append({
+                            "id": acc["id"],
+                            "element": acc["element"],
+                            "oldValue": acc["oldValue"],
+                            "newValue": acc["newValue"],
+                            "numericValue": avg_num,
+                            "time": acc["time"],
+                        })
+                    seen_ids = {t["id"] for t in element_transitions}
+                    for subj, latest_obj in latest_by_subj.items():
+                        if latest_obj["id"] not in seen_ids:
+                            element_transitions.append(latest_obj)
+                    element_transitions.sort(key=lambda t: (t["time"], t["id"]))
+                else:
+                    for er in reversed(elem_rows):
+                        raw_val = str(er["Value"] or "")
+                        old_v, new_v = ("", raw_val)
+                        if " -> " in raw_val:
+                            old_v, new_v = raw_val.split(" -> ", 1)
+                        num_val = None
+                        try:
+                            head_tok = new_v.strip().split(" ", 1)[0]
+                            num_val = float(head_tok)
+                        except Exception:
+                            num_val = None
+                        element_transitions.append({
+                            "id": er["ID"],
+                            "element": er["Subject"] or "",
+                            "oldValue": old_v.strip(),
+                            "newValue": new_v.strip(),
+                            "numericValue": num_val,
+                            "time": er["Time"],
+                        })
+
+            if window_start and agg_mode == "none":
+                target_subjects = set()
+                raw_ef_list = req.get("elementFilters")
+                if isinstance(raw_ef_list, list):
+                    for item in raw_ef_list:
+                        s = str(item or "").strip()
+                        if s:
+                            target_subjects.add(s)
+                single_ef = str(req.get("elementFilter") or "").strip()
+                if single_ef:
+                    target_subjects.add(single_ef)
+                for er in elem_rows:
+                    if er["Subject"]:
+                        target_subjects.add(str(er["Subject"]))
+
+                if target_subjects:
+                    subj_list = sorted(target_subjects)
+                    ph = ", ".join(["?"] * len(subj_list))
+                    prior_rows = conn.execute(
+                        f'''
+                        SELECT r."Subject", r."Value", r."Time"
+                        FROM "Record" r
+                        WHERE r."ID" IN (
+                            SELECT MAX(r2."ID")
+                            FROM "Record" r2
+                            JOIN "Type" t2 ON r2."Type" = t2."ID"
+                            WHERE t2."Name" = 'Element State Changed'
+                              AND r2."Time" < ?
+                              AND r2."Subject" IN ({ph})
+                            GROUP BY r2."Subject"
+                        )
+                        ''',
+                        [window_start] + subj_list,
+                    ).fetchall()
+                    for pr in prior_rows:
+                        raw_val = str(pr["Value"] or "")
+                        new_v = raw_val.split(" -> ", 1)[1].strip() if " -> " in raw_val else raw_val.strip()
+                        num_val = None
+                        try:
+                            num_val = float(new_v.split(" ", 1)[0])
+                        except Exception:
+                            num_val = None
+                        prior_element_states[str(pr["Subject"])] = {
+                            "value": new_v,
+                            "numericValue": num_val,
+                            "time": pr["Time"],
+                        }
 
         return {
             "ok": True,
+            "etag": weak_etag,
+            "latestElementId": latest_elem_id,
             "summary": {
                 "totalMatching": summary_row["total"],
                 "uniqueSubjects": summary_row["subjects"],
@@ -846,6 +1152,7 @@ def handle_cmd(req):
                 "window": window,
                 "bucket": bucket,
                 "windowStart": window_start,
+                "windowEnd": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             },
             "timeline": [
                 {"time": r["bucket_time"], "category": r["Category"], "typeName": r["type_name"], "count": r["cnt"]}
@@ -862,6 +1169,8 @@ def handle_cmd(req):
                 for r in actor_rows
             ],
             "elementTransitions": element_transitions,
+            "elementSummary": element_summary,
+            "priorElementStates": prior_element_states,
             "filterOptions": {
                 "subjects": subj_opts,
                 "ipAddresses": ip_opts,
@@ -1162,13 +1471,6 @@ for line in sys.stdin:
 		if (appHeader != null && !appHeader.isBlank()) {
 			return appHeader.trim();
 		}
-		String ua = request.getHeader("User-Agent");
-		if (ua != null) {
-			String lower = ua.toLowerCase(Locale.ROOT);
-			if (lower.contains("okhttp") || lower.contains("dalvik") || lower.contains("android")) {
-				return "ADMIN_ANDROID";
-			}
-		}
 		return "WEB_UI";
 	}
 
@@ -1213,6 +1515,13 @@ for line in sys.stdin:
 	}
 
 	public void recordEvent(String typeName, String subject, String value, String source, String ipAddress) {
+		recordEvent(typeName, subject, value, source, ipAddress, null);
+	}
+
+	/**
+	 * Records a telemetry event using an explicit UTC ISO timestamp (defaults to now when blank).
+	 */
+	public void recordEvent(String typeName, String subject, String value, String source, String ipAddress, String timeIso) {
 		if (typeName == null || typeName.isBlank()) {
 			return;
 		}
@@ -1223,7 +1532,9 @@ for line in sys.stdin:
 		if (Boolean.FALSE.equals(cachedEnabled)) {
 			return;
 		}
-		final String ts = DateTimeFormatter.ISO_INSTANT.format(Instant.now());
+		final String ts = (timeIso != null && !timeIso.isBlank())
+				? timeIso.trim()
+				: DateTimeFormatter.ISO_INSTANT.format(Instant.now());
 		final String cleanIp = trackIpCache ? (ipAddress == null ? "" : ipAddress) : "";
 		final Map<String, Object> cmd = new LinkedHashMap<>();
 		cmd.put("action", "record");

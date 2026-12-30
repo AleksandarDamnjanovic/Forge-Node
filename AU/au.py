@@ -90,6 +90,17 @@ if __name__=="__main__":
         client = mqttClient.Client()
         client.on_connect= on_connect
         client.on_message= on_message
+        missing_certs = [
+            f"{label} ({path})"
+            for label, path in (
+                ("ca.crt", accessories.support.certificate),
+                ("broker.key", accessories.support.serverKey),
+                ("broker.crt", accessories.support.serverCertificate),
+            )
+            if not path or not os.path.isfile(path)
+        ]
+        if missing_certs:
+            raise Exception("Certificates are not present (" + ", ".join(missing_certs) + "). AU cannot run without certificates.")
         context = ssl._create_unverified_context()
         context.load_verify_locations(cafile=accessories.support.certificate)
         client.tls_set_context(context)

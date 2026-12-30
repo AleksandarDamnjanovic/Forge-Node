@@ -52,11 +52,18 @@ public class StreamWebSocketHandler extends AbstractWebSocketHandler {
 				return;
 			}
 			StreamerStateService.ChannelState cs = state.getChannel(tv[0], tv[1]);
-			cs.ingestSessions.add(session);
+			boolean wantsViewerEvents = "1".equals(query.get("viewerEvents")) || "true".equalsIgnoreCase(query.get("viewerEvents"));
 			session.getAttributes().put("role", "ingest");
 			session.getAttributes().put("topic", tv[0]);
 			session.getAttributes().put("varName", tv[1]);
-			log.info("WS ingest connected: {}/{} (session={})", tv[0], tv[1], session.getId());
+			if (wantsViewerEvents) {
+				session.getAttributes().put(StreamerStateService.ATTR_VIEWER_EVENTS, Boolean.TRUE);
+			}
+			cs.ingestSessions.add(session);
+			if (wantsViewerEvents) {
+				state.sendViewerStateToSession(cs, session);
+			}
+			log.info("WS ingest connected: {}/{} (session={}, viewerEvents={})", tv[0], tv[1], session.getId(), wantsViewerEvents);
 		} else if (path.startsWith("/ws/feed/")) {
 			String[] tv = splitTopicVar(path.substring("/ws/feed/".length()));
 			if (tv == null || !state.authenticateDelegate(tv[0], tv[1], user, pass)) {
@@ -70,11 +77,30 @@ public class StreamWebSocketHandler extends AbstractWebSocketHandler {
 				session.close(new CloseStatus(1013, "Stream channel is closed"));
 				return;
 			}
+			long minIntervalMs = 0L;
+			String rawMaxFps = query.get("maxFps");
+			if (rawMaxFps != null && !rawMaxFps.isBlank()) {
+				try {
+					double fps = Double.parseDouble(rawMaxFps.trim());
+					if (fps > 0 && fps <= 60) {
+						minIntervalMs = Math.max(16L, Math.round(1000.0 / fps));
+					}
+				} catch (NumberFormatException ignored) {
+				}
+			}
+			if (minIntervalMs > 0L) {
+				session.getAttributes().put(StreamerStateService.ATTR_MIN_INTERVAL_MS, minIntervalMs);
+				session.getAttributes().put(StreamerStateService.ATTR_LAST_SENT_AT_MS, new java.util.concurrent.atomic.AtomicLong(0L));
+			}
+			boolean wasEmpty = cs.feedSessions.isEmpty();
 			cs.feedSessions.add(session);
 			session.getAttributes().put("role", "feed");
 			session.getAttributes().put("topic", tv[0]);
 			session.getAttributes().put("varName", tv[1]);
-			log.info("WS feed connected: {}/{} (session={})", tv[0], tv[1], session.getId());
+			if (wasEmpty) {
+				state.notifyIngestViewerState(cs);
+			}
+			log.info("WS feed connected: {}/{} (session={}, maxFps={})", tv[0], tv[1], session.getId(), rawMaxFps == null ? "full" : rawMaxFps);
 		} else {
 			log.warn("Rejecting WS unknown path {}", path);
 			session.close(CloseStatus.BAD_DATA);
@@ -122,7 +148,10 @@ public class StreamWebSocketHandler extends AbstractWebSocketHandler {
 			StreamerStateService.ChannelState cs = state.getChannel(topic, varName);
 			if (cs != null) {
 				cs.ingestSessions.remove(session);
-				cs.feedSessions.remove(session);
+				boolean removedFeed = cs.feedSessions.remove(session);
+				if (removedFeed && cs.feedSessions.isEmpty()) {
+					state.notifyIngestViewerState(cs);
+				}
 			}
 		}
 	}

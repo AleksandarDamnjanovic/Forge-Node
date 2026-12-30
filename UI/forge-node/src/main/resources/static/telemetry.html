@@ -11,7 +11,7 @@
   <script src="/vendor/vega/vega-lite.min.js"></script>
   <script src="/vendor/vega/vega-embed.min.js"></script>
   <script src="/vendor/vega/vega-themes.min.js"></script>
-  <script src="/analytics-charts.js?v=2"></script>
+  <script src="/analytics-charts.js?v=11"></script>
   <style>
     body {
       height: auto;
@@ -1721,6 +1721,27 @@
         return Boolean(opt && opt.dataset.admin === "1");
       }
 
+      let telemetryAnalyticsEtag = "";
+      let telemetryAnalyticsQueryKey = "";
+
+      function readTeleAnaCache(qKey) {
+        try {
+          const raw = localStorage.getItem("forge_tele_ana_v1:" + qKey);
+          const parsed = raw ? JSON.parse(raw) : null;
+          if (parsed && parsed.data?.ok && (Date.now() - (Number(parsed.savedAt) || 0)) < 12 * 3600 * 1000) {
+            return parsed;
+          }
+        } catch (_) {}
+        return null;
+      }
+
+      function writeTeleAnaCache(qKey, etag, data) {
+        if (!data || !data.ok) return;
+        try {
+          localStorage.setItem("forge_tele_ana_v1:" + qKey, JSON.stringify({ etag, savedAt: Date.now(), data }));
+        } catch (_) {}
+      }
+
       async function loadAnalytics() {
         try {
           const isAdminSel = selectedAnalyticsUserIsAdmin();
@@ -1735,9 +1756,30 @@
           if (selAnalyticsSubject.value) params.set("subject", selAnalyticsSubject.value);
           if (isAdminSel && selAnalyticsIp.value) params.set("ipAddress", selAnalyticsIp.value);
 
-          const res = await fetch("/api/monitor/analytics?" + params.toString(), { cache: "no-store" });
+          const qStr = params.toString();
+          let renderedFromCache = false;
+          if (qStr !== telemetryAnalyticsQueryKey) {
+            telemetryAnalyticsQueryKey = qStr;
+            const cached = readTeleAnaCache(qStr);
+            if (cached) {
+              telemetryAnalyticsEtag = cached.etag || "";
+              latestAnalyticsData = cached.data;
+              renderAllAnalyticsCharts();
+              renderedFromCache = true;
+            } else {
+              telemetryAnalyticsEtag = "";
+            }
+          }
+          const reqHeaders = telemetryAnalyticsEtag ? { "If-None-Match": telemetryAnalyticsEtag } : {};
+          const res = await fetch("/api/monitor/analytics?" + qStr, { headers: reqHeaders, cache: "no-store" });
+          if (res.status === 304 && latestAnalyticsData) {
+            if (!renderedFromCache) return;
+            return;
+          }
           const data = await res.json();
           if (!res.ok || !data.ok) throw new Error(data.error || "Failed to load analytics");
+          telemetryAnalyticsEtag = res.headers?.get?.("ETag") || telemetryAnalyticsEtag;
+          writeTeleAnaCache(qStr, telemetryAnalyticsEtag, data);
 
           latestAnalyticsData = data;
           const s = data.summary || {};
@@ -1791,6 +1833,7 @@
       function setupAutoRefresh() {
         if (autoRefreshTimer) clearInterval(autoRefreshTimer);
         autoRefreshTimer = setInterval(() => {
+          if (document.hidden) return;
           loadStatus();
           if (chkAutoRefreshRecords.checked && !panelRecords.classList.contains("hidden")) {
             loadRecords();

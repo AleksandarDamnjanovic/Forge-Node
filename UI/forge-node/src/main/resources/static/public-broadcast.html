@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Forge Node — AU Public Broadcast</title>
+  <link rel="icon" type="image/png" href="/Forge Node Studio Icon.png" />
+  <link rel="stylesheet" href="/script-editor/styles.css?v=8" />
+  <script src="/theme.js?v=2"></script>
+  <style>
+    body { margin: 0; height: auto; min-height: 100vh; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; }
+    .pb-main {
+      width: 100%;
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 20px 22px 48px;
+      display: grid;
+      grid-template-columns: minmax(320px, 410px) minmax(0, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 960px) {
+      .pb-main { grid-template-columns: 1fr; }
+    }
+    .pb-card {
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      border-radius: 12px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .pb-card h2 {
+      margin: 0;
+      font-size: 15px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .pb-url-preview {
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px dashed var(--border-strong);
+      background: var(--bg-panel);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      word-break: break-all;
+      color: var(--primary);
+    }
+    .pb-banner {
+      grid-column: 1 / -1;
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(210, 153, 34, 0.5);
+      background: rgba(210, 153, 34, 0.12);
+      color: var(--warning);
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pb-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .pb-item {
+      border: 1px solid var(--border);
+      background: var(--bg-panel);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .pb-item-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pb-item-title {
+      font-size: 14px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .pb-badge {
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+    }
+    .pb-badge.anon { color: #16a34a; border-color: rgba(22, 163, 74, 0.4); background: rgba(22, 163, 74, 0.12); }
+    .pb-badge.keyed { color: #d97706; border-color: rgba(217, 119, 6, 0.45); background: rgba(217, 119, 6, 0.12); }
+    .pb-badge.off { color: var(--text-muted); opacity: 0.75; }
+    .pb-meta-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .pb-code {
+      font-family: var(--font-mono);
+      padding: 3px 7px;
+      border-radius: 6px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      font-size: 11.5px;
+      word-break: break-all;
+    }
+    .pb-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding-top: 4px;
+      border-top: 1px dashed var(--border);
+    }
+    .pb-test-out {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 6px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/Forge Node Studio Icon.png" alt="Forge Node" class="brand-logo-img" />
+      <div>
+        <h1 class="brand-title">AU Public Broadcast</h1>
+        <span class="brand-subtitle">Expose Selected AU Variables, Sensors &amp; Signals as Direct Plain-Text URLs</span>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <div class="aau-status-pill" id="pbAuStatusPill">
+        <span class="aau-dot" id="pbAuStatusDot"></span>
+        <span id="pbAuStatusText">Checking AU…</span>
+      </div>
+      <a href="/index.html" class="btn btn-secondary btn-sm" style="text-decoration:none;">← Hub</a>
+    </div>
+  </header>
+
+  <main class="pb-main">
+    <div id="pbAuWarningBanner" class="pb-banner hidden">
+      <span id="pbAuWarningText">⚠️ Enable <strong>Expose AU</strong> and start the <strong>AU Server</strong> on the Hub so external broadcast requests can read live values.</span>
+      <a href="/index.html" class="btn btn-xs btn-secondary" style="text-decoration:none;">Go to AU Settings</a>
+    </div>
+
+    <section class="pb-card">
+      <h2>
+        <span id="pbFormTitle">＋ Create Public Broadcast</span>
+        <button type="button" id="btnResetPbForm" class="btn btn-xs btn-secondary hidden">New</button>
+      </h2>
+
+      <div class="form-row">
+        <label for="pbName">Broadcast Label (optional)</label>
+        <input type="text" id="pbName" class="input" placeholder="e.g. Living Room Temperature" maxlength="120" />
+      </div>
+
+      <div class="form-row">
+        <label for="pbPath">Sub-Path (end of public URL)</label>
+        <input type="text" id="pbPath" class="input input-mono" placeholder="e.g. temp" maxlength="100" />
+        <div class="pb-url-preview" id="pbUrlPreview">https://…/broadcast/temp</div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div class="form-row">
+          <label for="pbNodeSelect">Node (from script)</label>
+          <select id="pbNodeSelect" class="select"></select>
+        </div>
+        <div class="form-row">
+          <label for="pbNodeIndex">Node Index</label>
+          <input type="number" id="pbNodeIndex" class="input input-mono" min="1" max="10000" value="2" />
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div class="form-row">
+          <label for="pbSourceType">Target Kind</label>
+          <select id="pbSourceType" class="select">
+            <option value="variable">Variable (read-var)</option>
+            <option value="sensor">Sensor Reading</option>
+            <option value="signal">Signal Reading</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label for="pbTargetSelect">Pick from Node</label>
+          <select id="pbTargetSelect" class="select"></select>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <label for="pbTarget">Variable / Sensor / Signal Name</label>
+        <input type="text" id="pbTarget" class="input input-mono" placeholder="e.g. RES or $RES" maxlength="80" />
+      </div>
+
+      <div class="form-row">
+        <label for="pbAuthMode">Access Control</label>
+        <select id="pbAuthMode" class="select">
+          <option value="anonymous">🌐 Anonymous (No API Key Required)</option>
+          <option value="api_key">🔑 API Key Protected</option>
+        </select>
+      </div>
+
+      <div id="pbApiKeyWrap" class="form-row hidden">
+        <label for="pbApiKey">Broadcast API Key (auto-generated if blank)</label>
+        <div style="display:flex;gap:6px;">
+          <input type="text" id="pbApiKey" class="input input-mono" placeholder="Leave empty to auto-generate fnpb_..." maxlength="128" style="flex:1;" />
+          <button type="button" id="btnGenInlineKey" class="btn btn-sm btn-secondary" title="Generate Random Key">🔄</button>
+        </div>
+        <span style="font-size:11px;color:var(--text-muted);">Clients can pass <code>?key=…</code> in the URL or send header <code>X-API-Key: …</code> / <code>Authorization: Bearer …</code>.</span>
+      </div>
+
+      <label class="checkbox-label">
+        <input type="checkbox" id="pbEnabled" checked />
+        <span>Enabled (actively respond to <code>/broadcast/&lt;path&gt;</code>)</span>
+      </label>
+
+      <div style="display:flex;gap:8px;justify-content:flex-end;padding-top:4px;">
+        <button type="button" id="btnSavePb" class="btn btn-primary">💾 Save Broadcast</button>
+      </div>
+    </section>
+
+    <section class="pb-card">
+      <h2>
+        <span>📡 Configured Broadcasts (<span id="pbCount">0</span>)</span>
+        <button type="button" id="btnRefreshPb" class="btn btn-xs btn-secondary">↻ Refresh</button>
+      </h2>
+      <p style="margin:0;font-size:12px;color:var(--text-muted);line-height:1.45;">
+        External clients send a plain HTTP/HTTPS <code>GET</code> request to your Spark address + sub-path and receive the live plain-text reading via AU.
+      </p>
+      <div id="pbListHost" class="pb-list">
+        <div style="padding:24px;text-align:center;color:var(--text-muted);font-size:13px;">Loading broadcasts…</div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script>
+    (() => {
+      let editingId = "";
+      let broadcasts = [];
+      let catalogNodes = [];
+
+      const pbFormTitle = document.getElementById("pbFormTitle");
+      const btnResetPbForm = document.getElementById("btnResetPbForm");
+      const pbName = document.getElementById("pbName");
+      const pbPath = document.getElementById("pbPath");
+      const pbUrlPreview = document.getElementById("pbUrlPreview");
+      const pbNodeSelect = document.getElementById("pbNodeSelect");
+      const pbNodeIndex = document.getElementById("pbNodeIndex");
+      const pbSourceType = document.getElementById("pbSourceType");
+      const pbTargetSelect = document.getElementById("pbTargetSelect");
+      const pbTarget = document.getElementById("pbTarget");
+      const pbAuthMode = document.getElementById("pbAuthMode");
+      const pbApiKeyWrap = document.getElementById("pbApiKeyWrap");
+      const pbApiKey = document.getElementById("pbApiKey");
+      const pbEnabled = document.getElementById("pbEnabled");
+      const btnSavePb = document.getElementById("btnSavePb");
+      const btnGenInlineKey = document.getElementById("btnGenInlineKey");
+      const btnRefreshPb = document.getElementById("btnRefreshPb");
+      const pbListHost = document.getElementById("pbListHost");
+      const pbCount = document.getElementById("pbCount");
+      const pbAuStatusDot = document.getElementById("pbAuStatusDot");
+      const pbAuStatusText = document.getElementById("pbAuStatusText");
+      const pbAuWarningBanner = document.getElementById("pbAuWarningBanner");
+      const pbAuWarningText = document.getElementById("pbAuWarningText");
+
+      function esc(s) {
+        return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      }
+
+      function showToast(msg, isError = false) {
+        const container = document.getElementById("toastContainer");
+        const t = document.createElement("div");
+        t.className = isError ? "toast toast-error" : "toast";
+        t.textContent = msg;
+        container.appendChild(t);
+        setTimeout(() => t.remove(), isError ? 5200 : 2600);
+      }
+
+      function normalizeClientPath(raw) {
+        return String(raw || "").trim().toLowerCase().replace(/\\+/g, "/").replace(/^\/+|\/+$/g, "").replace(/^broadcast\//, "");
+      }
+
+      function updateUrlPreview() {
+        const clean = normalizeClientPath(pbPath.value) || "<subpath>";
+        const keySuffix = (pbAuthMode.value === "api_key" && pbApiKey.value.trim())
+          ? `?key=${pbApiKey.value.trim()}`
+          : (pbAuthMode.value === "api_key" ? "?key=<api-key>" : "");
+        pbUrlPreview.textContent = `${window.location.origin}/broadcast/${clean}${keySuffix}`;
+      }
+
+      function updateAuthVisibility() {
+        const isKeyed = pbAuthMode.value === "api_key";
+        pbApiKeyWrap.classList.toggle("hidden", !isKeyed);
+        updateUrlPreview();
+      }
+
+      function populateNodeSelect() {
+        const opts = [`<option value="">Custom Node Index</option>`].concat(
+          catalogNodes.map((n) => `<option value="${n.nodeIndex}">Node #${n.nodeIndex} — ${esc(n.nodeName)}</option>`)
+        );
+        pbNodeSelect.innerHTML = opts.join("");
+        const curIdx = Number(pbNodeIndex.value);
+        if (catalogNodes.some((n) => Number(n.nodeIndex) === curIdx)) {
+          pbNodeSelect.value = String(curIdx);
+        }
+        populateTargetSelect();
+      }
+
+      function populateTargetSelect() {
+        const nIdx = Number(pbNodeIndex.value);
+        const node = catalogNodes.find((n) => Number(n.nodeIndex) === nIdx);
+        const kind = pbSourceType.value || "variable";
+        let choices = [];
+        if (node) {
+          if (kind === "variable") {
+            choices = (node.variables || []).map((v) => ({
+              value: v.name,
+              label: `${v.name} (${v.type})`,
+            }));
+          } else if (kind === "sensor") {
+            choices = (node.sensors || []).map((s) => ({ value: s, label: s }));
+          } else {
+            choices = (node.signals || []).map((s) => ({ value: s, label: s }));
+          }
+        }
+        pbTargetSelect.innerHTML = [`<option value="">— Custom / Manual —</option>`]
+          .concat(choices.map((c) => `<option value="${esc(c.value)}">${esc(c.label)}</option>`))
+          .join("");
+        const curTarget = pbTarget.value.trim();
+        if (curTarget && choices.some((c) => c.value === curTarget || c.value === ("$" + curTarget))) {
+          const match = choices.find((c) => c.value === curTarget || c.value === ("$" + curTarget));
+          if (match) pbTargetSelect.value = match.value;
+        }
+      }
+
+      function resetForm() {
+        editingId = "";
+        pbFormTitle.textContent = "＋ Create Public Broadcast";
+        btnResetPbForm.classList.add("hidden");
+        pbName.value = "";
+        pbPath.value = "";
+        pbNodeIndex.value = catalogNodes[0]?.nodeIndex || 2;
+        pbSourceType.value = "variable";
+        pbTarget.value = "";
+        pbAuthMode.value = "anonymous";
+        pbApiKey.value = "";
+        pbEnabled.checked = true;
+        populateNodeSelect();
+        updateAuthVisibility();
+      }
+
+      function loadIntoForm(item) {
+        editingId = item.id;
+        pbFormTitle.textContent = `✏️ Edit: /broadcast/${item.path}`;
+        btnResetPbForm.classList.remove("hidden");
+        pbName.value = item.name || "";
+        pbPath.value = item.path || "";
+        pbNodeIndex.value = item.nodeIndex || 1;
+        pbSourceType.value = item.sourceType || "variable";
+        pbTarget.value = item.target || "";
+        pbAuthMode.value = item.authMode || "anonymous";
+        pbApiKey.value = item.apiKey || "";
+        pbEnabled.checked = item.enabled !== false;
+        populateNodeSelect();
+        updateAuthVisibility();
+      }
+
+      function renderBroadcasts() {
+        pbCount.textContent = String(broadcasts.length);
+        if (broadcasts.length === 0) {
+          pbListHost.innerHTML = `<div style="padding:26px;text-align:center;color:var(--text-muted);font-size:13px;border:1px dashed var(--border);border-radius:8px;">No public broadcasts configured yet. Create one on the left (for example, bind Node 2 <code>RES</code> to <code>temp</code>).</div>`;
+          return;
+        }
+        pbListHost.innerHTML = broadcasts.map((item) => {
+          const fullUrl = `${window.location.origin}/broadcast/${item.path}`;
+          const keyed = item.authMode === "api_key";
+          const urlWithKey = keyed && item.apiKey ? `${fullUrl}?key=${item.apiKey}` : fullUrl;
+          return `
+            <div class="pb-item" data-id="${esc(item.id)}">
+              <div class="pb-item-head">
+                <div class="pb-item-title">
+                  <span>${esc(item.name || item.path)}</span>
+                  <span class="pb-badge ${keyed ? "keyed" : "anon"}">${keyed ? "🔑 API Key Protected" : "🌐 Anonymous"}</span>
+                  ${item.enabled ? "" : `<span class="pb-badge off">Disabled</span>`}
+                </div>
+                <label class="checkbox-label" style="margin:0;font-size:12px;">
+                  <input type="checkbox" class="chk-pb-toggle" data-id="${esc(item.id)}" ${item.enabled ? "checked" : ""} />
+                  <span>Enabled</span>
+                </label>
+              </div>
+              <div class="pb-meta-row">
+                <span><strong>URL:</strong> <code class="pb-code">${esc(fullUrl)}</code></span>
+                <span><strong>Source:</strong> Node #${esc(item.nodeIndex)} · ${esc(item.sourceType)} <code class="pb-code">${esc(item.target)}</code></span>
+              </div>
+              ${keyed ? `
+                <div class="pb-meta-row">
+                  <span><strong>API Key:</strong> <code class="pb-code">${esc(item.apiKey || "(pending)")}</code></span>
+                </div>` : ""}
+              <div class="pb-test-out hidden" id="pbTestOut_${esc(item.id)}"></div>
+              <div class="pb-actions">
+                <button type="button" class="btn btn-xs btn-primary btn-pb-test" data-id="${esc(item.id)}">▶ Test Read</button>
+                <button type="button" class="btn btn-xs btn-secondary btn-pb-copy" data-url="${esc(urlWithKey)}">📋 Copy URL</button>
+                ${keyed ? `<button type="button" class="btn btn-xs btn-secondary btn-pb-regen" data-id="${esc(item.id)}">🔄 New Key</button>` : ""}
+                <button type="button" class="btn btn-xs btn-secondary btn-pb-edit" data-id="${esc(item.id)}">✏️ Edit</button>
+                <button type="button" class="btn btn-xs btn-danger btn-pb-del" data-id="${esc(item.id)}">🗑️ Delete</button>
+              </div>
+            </div>`;
+        }).join("");
+
+        pbListHost.querySelectorAll(".btn-pb-copy").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            try {
+              await navigator.clipboard.writeText(btn.dataset.url || "");
+              showToast("Broadcast URL copied");
+            } catch (_) {
+              showToast("Copy failed", true);
+            }
+          });
+        });
+        pbListHost.querySelectorAll(".btn-pb-edit").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const it = broadcasts.find((x) => x.id === btn.dataset.id);
+            if (it) loadIntoForm(it);
+          });
+        });
+        pbListHost.querySelectorAll(".btn-pb-del").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const res = await fetch(`/api/au/public-broadcasts/${encodeURIComponent(btn.dataset.id)}`, { method: "DELETE" });
+            if (res.ok) {
+              if (editingId === btn.dataset.id) resetForm();
+              showToast("Broadcast deleted");
+              await loadAll();
+            } else {
+              const d = await res.json().catch(() => ({}));
+              showToast(d.error || "Delete failed", true);
+            }
+          });
+        });
+        pbListHost.querySelectorAll(".btn-pb-regen").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const res = await fetch(`/api/au/public-broadcasts/${encodeURIComponent(btn.dataset.id)}/regenerate-key`, { method: "POST" });
+            const d = await res.json().catch(() => ({}));
+            if (res.ok && d.ok) {
+              showToast("New API key generated");
+              if (editingId === btn.dataset.id) pbApiKey.value = d.apiKey || "";
+              await loadAll();
+            } else {
+              showToast(d.error || "Failed to generate key", true);
+            }
+          });
+        });
+        pbListHost.querySelectorAll(".chk-pb-toggle").forEach((chk) => {
+          chk.addEventListener("change", async () => {
+            const it = broadcasts.find((x) => x.id === chk.dataset.id);
+            if (!it) return;
+            const payload = Object.assign({}, it, { enabled: chk.checked });
+            const res = await fetch("/api/au/public-broadcasts", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+            const d = await res.json().catch(() => ({}));
+            if (res.ok && d.ok) {
+              showToast(chk.checked ? "Broadcast enabled" : "Broadcast disabled");
+              await loadAll();
+            } else {
+              chk.checked = !chk.checked;
+              showToast(d.error || "Update failed", true);
+            }
+          });
+        });
+        pbListHost.querySelectorAll(".btn-pb-test").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const id = btn.dataset.id;
+            const outEl = document.getElementById(`pbTestOut_${id}`);
+            if (outEl) {
+              outEl.classList.remove("hidden");
+              outEl.style.color = "var(--text-muted)";
+              outEl.textContent = "Reading via AU…";
+            }
+            const res = await fetch(`/api/au/public-broadcasts/${encodeURIComponent(id)}/test`, { method: "POST" });
+            const d = await res.json().catch(() => ({}));
+            if (outEl) {
+              if (res.ok && d.ok) {
+                outEl.style.color = "var(--success, #16a34a)";
+                outEl.textContent = `200 OK (${d.latencyMs}ms): ${d.value === "" ? "(empty)" : d.value}`;
+              } else {
+                outEl.style.color = "var(--danger, #dc2626)";
+                outEl.textContent = `HTTP ${d.status || res.status}: ${d.error || "Failed"}`;
+              }
+            }
+          });
+        });
+      }
+
+      async function loadAll() {
+        try {
+          const res = await fetch("/api/au/public-broadcasts", { cache: "no-store" });
+          const d = await res.json();
+          if (!res.ok || !d.ok) throw new Error(d.error || "Failed to load");
+          broadcasts = Array.isArray(d.broadcasts) ? d.broadcasts : [];
+          catalogNodes = Array.isArray(d.nodes) ? d.nodes : [];
+
+          const exposed = Boolean(d.auExposed);
+          const running = Boolean(d.auRunning);
+          pbAuStatusDot.classList.toggle("running", exposed && running);
+          pbAuStatusText.textContent = !exposed
+            ? "Expose AU: Disabled"
+            : (running ? `AU Serving (${d.auPort})` : "AU: Stopped");
+          pbAuWarningBanner.classList.toggle("hidden", exposed && running);
+          if (!exposed) {
+            pbAuWarningText.innerHTML = `⚠️ <strong>Expose AU</strong> is currently disabled on the Hub. Enable it and start the AU Server before external clients query <code>/broadcast/…</code>.`;
+          } else if (!running) {
+            pbAuWarningText.innerHTML = `⚠️ <strong>AU Server</strong> is stopped. Start AU on the Hub before external clients query <code>/broadcast/…</code>.`;
+          }
+
+          populateNodeSelect();
+          renderBroadcasts();
+        } catch (err) {
+          showToast(err.message || "Failed to load public broadcasts", true);
+        }
+      }
+
+      pbPath.addEventListener("input", updateUrlPreview);
+      pbApiKey.addEventListener("input", updateUrlPreview);
+      pbAuthMode.addEventListener("change", updateAuthVisibility);
+      pbNodeSelect.addEventListener("change", () => {
+        if (pbNodeSelect.value) pbNodeIndex.value = pbNodeSelect.value;
+        populateTargetSelect();
+      });
+      pbNodeIndex.addEventListener("input", () => {
+        const v = pbNodeIndex.value;
+        pbNodeSelect.value = catalogNodes.some((n) => String(n.nodeIndex) === String(v)) ? String(v) : "";
+        populateTargetSelect();
+      });
+      pbSourceType.addEventListener("change", populateTargetSelect);
+      pbTargetSelect.addEventListener("change", () => {
+        if (pbTargetSelect.value) pbTarget.value = pbTargetSelect.value;
+      });
+      btnResetPbForm.addEventListener("click", resetForm);
+      btnRefreshPb.addEventListener("click", loadAll);
+      btnGenInlineKey.addEventListener("click", () => {
+        const bytes = new Uint8Array(20);
+        window.crypto.getRandomValues(bytes);
+        pbApiKey.value = "fnpb_" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+        updateUrlPreview();
+      });
+
+      btnSavePb.addEventListener("click", async () => {
+        const payload = {
+          id: editingId,
+          name: pbName.value.trim(),
+          path: pbPath.value.trim(),
+          nodeIndex: parseInt(pbNodeIndex.value, 10) || 0,
+          sourceType: pbSourceType.value,
+          target: pbTarget.value.trim(),
+          authMode: pbAuthMode.value,
+          apiKey: pbApiKey.value.trim(),
+          enabled: pbEnabled.checked,
+        };
+        const res = await fetch("/api/au/public-broadcasts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok || !d.ok) {
+          showToast(d.error || "Failed to save broadcast", true);
+          return;
+        }
+        showToast("Public broadcast saved");
+        resetForm();
+        await loadAll();
+      });
+
+      loadAll();
+    })();
+  </script>
+</body>
+</html>

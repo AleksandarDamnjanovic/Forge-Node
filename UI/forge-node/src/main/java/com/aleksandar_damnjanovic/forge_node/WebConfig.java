@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
+import java.util.concurrent.TimeUnit;
 import java.nio.file.attribute.BasicFileAttributes;
 
 @Configuration
@@ -108,6 +109,7 @@ public class WebConfig implements WebMvcConfigurer {
 	public void addViewControllers(ViewControllerRegistry registry) {
 		registry.addViewController("/").setViewName("forward:/index.html");
 		registry.addViewController("/login").setViewName("forward:/login.html");
+		registry.addViewController("/public-broadcast").setViewName("forward:/public-broadcast.html");
 		registry.addViewController("/aau-setup").setViewName("forward:/aau-setup.html");
 		registry.addViewController("/telemetry").setViewName("forward:/telemetry.html");
 		registry.addViewController("/script-editor").setViewName("forward:/script-editor/index.html");
@@ -123,6 +125,16 @@ public class WebConfig implements WebMvcConfigurer {
 		if (!staticRootUri.endsWith("/")) {
 			staticRootUri = staticRootUri + "/";
 		}
+		registry.addResourceHandler("/vendor/**", "/icons/**")
+				.addResourceLocations(staticRootUri + "vendor/", "classpath:/static/vendor/",
+						staticRootUri + "icons/", "classpath:/static/icons/")
+				.setCacheControl(CacheControl.maxAge(30, TimeUnit.DAYS).cachePublic());
+		registry.addResourceHandler("/{file:user-dashboard-view\\.js|analytics-charts\\.js}")
+				.addResourceLocations(staticRootUri, "classpath:/static/")
+				.setCacheControl(CacheControl.maxAge(30, TimeUnit.DAYS).cachePublic());
+		registry.addResourceHandler("/script-editor/{file:node-map-core\\.js|parser\\.js}")
+				.addResourceLocations(staticRootUri + "script-editor/", "classpath:/static/script-editor/")
+				.setCacheControl(CacheControl.maxAge(30, TimeUnit.DAYS).cachePublic());
 		registry.addResourceHandler("/**")
 				.addResourceLocations(staticRootUri, "classpath:/static/")
 				.setCacheControl(CacheControl.noCache());

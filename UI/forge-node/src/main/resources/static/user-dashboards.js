@@ -66,6 +66,9 @@
       elementFilter: "",
       elementFilters: [],
       elementLabels: {},
+      elementRates: {},
+      calcMode: "cumulative_total",
+      calcUnit: "kWh",
       xAxisTitle: "",
       yAxisTitle: "",
       targetFilter: "",
@@ -599,13 +602,16 @@
       let scopeDesc = "System";
       if (mode === "user") {
         scopeDesc = p0.subject ? `User: ${p0.subject}` : "All Users";
-      } else if (mode === "element") {
+      } else if (mode === "element" || mode === "calculated") {
         const elList = Array.isArray(p0.elementFilters) && p0.elementFilters.length > 0
           ? p0.elementFilters
           : (p0.elementFilter ? [p0.elementFilter] : []);
+        const prefix = mode === "calculated"
+          ? `Calc${p0.calcUnit ? ` (${p0.calcUnit})` : ""}`
+          : "Element";
         scopeDesc = elList.length === 1
-          ? `Element: ${elList[0]}`
-          : (elList.length > 1 ? `${elList.length} Elements` : "All Elements");
+          ? `${prefix}: ${elList[0]}`
+          : (elList.length > 1 ? `${prefix}: ${elList.length} Elements` : `${prefix}: All Elements`);
       } else if (mode === "target") {
         const tgt = (state.analyticsCatalog?.targets || []).find((t) => t.value === p0.targetFilter);
         scopeDesc = tgt ? tgt.label : (p0.targetFilter || "Select target");
@@ -649,6 +655,43 @@
     return "";
   }
 
+  function computeGridRows(widgets) {
+    const rows = [];
+    let cur = { rowIndex: 0, usedCols: 0, items: [] };
+    (widgets || []).forEach((w, idx) => {
+      const span = Math.max(1, Math.min(12, Number(w?.colSpan) || 6));
+      const startsNew = cur.items.length > 0 && (Boolean(w?.newRow) || cur.usedCols + span > 12);
+      if (startsNew) {
+        rows.push(cur);
+        cur = { rowIndex: rows.length, usedCols: 0, items: [] };
+      }
+      cur.items.push({ idx, span, startCol: cur.usedCols + 1 });
+      cur.usedCols += span;
+    });
+    if (cur.items.length > 0) rows.push(cur);
+    return rows;
+  }
+
+  function canPlaceWidgetInRow(widgets, row, fromIdx) {
+    if (!Array.isArray(widgets) || !row || !row.items?.length) return false;
+    if (fromIdx < 0 || fromIdx >= widgets.length) return false;
+    const fromSpan = Math.max(1, Math.min(12, Number(widgets[fromIdx]?.colSpan) || 6));
+    const alreadyInRow = row.items.some((it) => it.idx === fromIdx);
+    const isLastInRow = row.items[row.items.length - 1]?.idx === fromIdx;
+    const effectiveUsed = alreadyInRow ? (row.usedCols - fromSpan) : row.usedCols;
+    return !isLastInRow && (effectiveUsed + fromSpan <= 12);
+  }
+
+  function moveWidgetToIndex(widgets, fromIdx, insertIdx) {
+    if (!Array.isArray(widgets) || fromIdx < 0 || fromIdx >= widgets.length) return false;
+    let targetIdx = Math.max(0, Math.min(widgets.length, insertIdx));
+    const [moved] = widgets.splice(fromIdx, 1);
+    if (fromIdx < targetIdx) targetIdx -= 1;
+    moved.newRow = false;
+    widgets.splice(targetIdx, 0, moved);
+    return true;
+  }
+
   function renderLayoutPreview() {
     const d = state.draft;
     const host = document.getElementById("layoutGridPreview");
@@ -666,13 +709,18 @@
       host.style.background = t.bgColor || "#eef3fb";
     }
 
+    host.classList.remove("is-dragging-widget");
     const widgets = d.widgets || [];
     if (widgets.length === 0) {
+      host._udGridRows = [];
       host.innerHTML = `<div style="grid-column:1 / -1;text-align:center;color:var(--text-muted);padding:34px 12px;font-size:13px;">No widgets added yet. Use the ＋ buttons above to add Delegate panels, 2D Visuals, Node Map, Analytics plots, or Analytic Tables.</div>`;
       return;
     }
 
-    host.innerHTML = widgets
+    const rows = computeGridRows(widgets);
+    host._udGridRows = rows;
+
+    const tilesHtml = widgets
       .map((w, idx) => {
         const meta = WIDGET_META[w.type] || { icon: "📦", label: w.type };
         const span = Math.max(1, Math.min(12, Number(w.colSpan) || 6));
@@ -688,7 +736,7 @@
           <div class="ud-widget-tile${isSingleElem ? " is-single-elem" : ""}" draggable="true" data-idx="${idx}" style="grid-column:${gridCol};border-radius:${Number(t.cardRadius) || 12}px;">
             <div class="ud-tile-top">
               <div class="ud-tile-title-row">
-                <span class="ud-drag-handle" title="Drag card to swap position">⋮⋮</span>
+                <span class="ud-drag-handle" title="Drag card to swap or move to free row space">⋮⋮</span>
                 <span>${meta.icon}</span>
                 <strong style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(tileTitle)}</strong>
               </div>
@@ -713,6 +761,84 @@
       })
       .join("");
 
+    const freeSlotsHtml = rows
+      .filter((r) => r.usedCols < 12 && r.items.length > 0)
+      .map((r) => {
+        const freeCols = 12 - r.usedCols;
+        const insertIdx = r.items[r.items.length - 1].idx + 1;
+        return `
+          <div class="ud-grid-free-slot" data-row-idx="${r.rowIndex}" data-insert-idx="${insertIdx}" data-free-cols="${freeCols}" style="grid-column:${r.usedCols + 1} / span ${freeCols};grid-row:${r.rowIndex + 1};border-radius:${Number(t.cardRadius) || 12}px;">
+            ＋ Drop here · Row ${r.rowIndex + 1} (${freeCols}/12 free)
+          </div>
+        `;
+      })
+      .join("");
+
+    host.innerHTML = tilesHtml + freeSlotsHtml;
+
+    const clearDragVisuals = () => {
+      state.dragWidgetIdx = -1;
+      host.classList.remove("is-dragging-widget");
+      host.querySelectorAll(".ud-widget-tile").forEach((el) => {
+        el.classList.remove("is-dragging", "is-drag-over");
+      });
+      host.querySelectorAll(".ud-grid-free-slot").forEach((el) => {
+        el.classList.remove("is-compatible", "is-drag-over");
+      });
+    };
+
+    const findCompatibleRowForY = (clientY, fromIdx) => {
+      const curWidgets = state.draft?.widgets;
+      const curRows = host._udGridRows || [];
+      for (const r of curRows) {
+        if (!canPlaceWidgetInRow(curWidgets, r, fromIdx)) continue;
+        let top = Infinity;
+        let bottom = -Infinity;
+        for (const it of r.items) {
+          const tileEl = host.querySelector(`.ud-widget-tile[data-idx="${it.idx}"]`);
+          if (!tileEl) continue;
+          const rect = tileEl.getBoundingClientRect();
+          if (rect.top < top) top = rect.top;
+          if (rect.bottom > bottom) bottom = rect.bottom;
+        }
+        if (clientY >= top - 6 && clientY <= bottom + 6) {
+          return r;
+        }
+      }
+      return null;
+    };
+
+    if (!host.dataset.gridDnDBound) {
+      host.dataset.gridDnDBound = "1";
+      host.addEventListener("dragover", (e) => {
+        if (e.target !== host) return;
+        const fromIdx = state.dragWidgetIdx;
+        const row = findCompatibleRowForY(e.clientY, fromIdx);
+        host.querySelectorAll(".ud-grid-free-slot").forEach((el) => {
+          el.classList.toggle("is-drag-over", Boolean(row) && Number(el.dataset.rowIdx) === row.rowIndex);
+        });
+        if (!row) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      });
+      host.addEventListener("drop", (e) => {
+        if (e.target !== host) return;
+        const fromIdx = state.dragWidgetIdx >= 0
+          ? state.dragWidgetIdx
+          : Number(e.dataTransfer?.getData("text/plain") ?? -1);
+        const row = findCompatibleRowForY(e.clientY, fromIdx);
+        if (!row) {
+          clearDragVisuals();
+          return;
+        }
+        e.preventDefault();
+        const insertIdx = row.items[row.items.length - 1].idx + 1;
+        const moved = moveWidgetToIndex(state.draft?.widgets, fromIdx, insertIdx);
+        clearDragVisuals();
+        if (moved) renderLayoutPreview();
+      });
+    }
+
     host.querySelectorAll(".ud-span-pill").forEach((b) => {
       b.addEventListener("click", () => {
         const i = Number(b.dataset.idx);
@@ -736,6 +862,37 @@
       b.addEventListener("click", () => openWidgetConfigModal(Number(b.dataset.idx)));
     });
 
+    host.querySelectorAll(".ud-grid-free-slot").forEach((slot) => {
+      const rIdx = Number(slot.dataset.rowIdx);
+      const insertIdx = Number(slot.dataset.insertIdx);
+      slot.addEventListener("dragover", (e) => {
+        if (!slot.classList.contains("is-compatible")) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+        slot.classList.add("is-drag-over");
+      });
+      slot.addEventListener("dragleave", () => {
+        slot.classList.remove("is-drag-over");
+      });
+      slot.addEventListener("drop", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        slot.classList.remove("is-drag-over");
+        const fromIdx = state.dragWidgetIdx >= 0
+          ? state.dragWidgetIdx
+          : Number(e.dataTransfer?.getData("text/plain") ?? -1);
+        const arr = state.draft?.widgets;
+        const row = (host._udGridRows || [])[rIdx];
+        if (!canPlaceWidgetInRow(arr, row, fromIdx)) {
+          clearDragVisuals();
+          return;
+        }
+        const moved = moveWidgetToIndex(arr, fromIdx, insertIdx);
+        clearDragVisuals();
+        if (moved) renderLayoutPreview();
+      });
+    });
+
     host.querySelectorAll(".ud-widget-tile").forEach((tile) => {
       const idx = Number(tile.dataset.idx);
       tile.addEventListener("dragstart", (e) => {
@@ -749,6 +906,15 @@
           e.dataTransfer.effectAllowed = "move";
           e.dataTransfer.setData("text/plain", String(idx));
         }
+        requestAnimationFrame(() => {
+          if (state.dragWidgetIdx !== idx) return;
+          host.classList.add("is-dragging-widget");
+          const curWidgets = state.draft?.widgets;
+          host.querySelectorAll(".ud-grid-free-slot").forEach((slot) => {
+            const r = rows[Number(slot.dataset.rowIdx)];
+            slot.classList.toggle("is-compatible", canPlaceWidgetInRow(curWidgets, r, idx));
+          });
+        });
       });
       tile.addEventListener("dragover", (e) => {
         if (state.dragWidgetIdx < 0 || state.dragWidgetIdx === idx) return;
@@ -763,24 +929,22 @@
       });
       tile.addEventListener("drop", (e) => {
         e.preventDefault();
+        e.stopPropagation();
         tile.classList.remove("is-drag-over");
         const fromIdx = state.dragWidgetIdx >= 0
           ? state.dragWidgetIdx
           : Number(e.dataTransfer?.getData("text/plain") ?? -1);
         const arr = state.draft?.widgets;
         if (!Array.isArray(arr) || fromIdx < 0 || fromIdx >= arr.length || fromIdx === idx) {
-          state.dragWidgetIdx = -1;
+          clearDragVisuals();
           return;
         }
         [arr[fromIdx], arr[idx]] = [arr[idx], arr[fromIdx]];
-        state.dragWidgetIdx = -1;
+        clearDragVisuals();
         renderLayoutPreview();
       });
       tile.addEventListener("dragend", () => {
-        state.dragWidgetIdx = -1;
-        host.querySelectorAll(".ud-widget-tile").forEach((el) => {
-          el.classList.remove("is-dragging", "is-drag-over");
-        });
+        clearDragVisuals();
       });
     });
   }
@@ -840,6 +1004,9 @@
             elementFilter: cfg.elementFilter || "",
             elementFilters: Array.isArray(cfg.elementFilters) ? cfg.elementFilters.slice() : (cfg.elementFilter ? [cfg.elementFilter] : []),
             elementLabels: (cfg.elementLabels && typeof cfg.elementLabels === "object") ? Object.assign({}, cfg.elementLabels) : {},
+            elementRates: (cfg.elementRates && typeof cfg.elementRates === "object") ? Object.assign({}, cfg.elementRates) : {},
+            calcMode: cfg.calcMode || "cumulative_total",
+            calcUnit: cfg.calcUnit !== undefined ? String(cfg.calcUnit) : "kWh",
             xAxisTitle: cfg.xAxisTitle || "",
             yAxisTitle: cfg.yAxisTitle || "",
             targetFilter: cfg.targetFilter || "",
@@ -1117,8 +1284,8 @@
           p.window = box.querySelector(".wc-p-window")?.value || "24h";
           p.bucket = box.querySelector(".wc-p-bucket")?.value || "auto";
           p.category = box.querySelector(".wc-p-cat")?.value || "";
-          p.plotGroupBy = box.querySelector(".wc-p-groupby")?.value || "auto";
-          p.plotMetric = box.querySelector(".wc-p-metric")?.value || "count";
+          p.plotGroupBy = box.querySelector(".wc-p-groupby")?.value || p.plotGroupBy || "auto";
+          p.plotMetric = box.querySelector(".wc-p-metric")?.value || p.plotMetric || "count";
           p.showPoints = box.querySelector(".wc-p-pts")?.checked !== false;
           p.curveStyle = box.querySelector(".wc-p-curve")?.value || "auto";
           p.strokeWidth = parseFloat(box.querySelector(".wc-p-stroke")?.value || "2.2") || 2.2;
@@ -1134,7 +1301,7 @@
             p.ipAddress = p.isAdminFilter ? (box.querySelector(".wc-p-ip")?.value.trim() || "") : "";
             p.elementFilter = "";
             p.targetFilter = "";
-          } else if (p.trackMode === "element") {
+          } else if (p.trackMode === "element" || p.trackMode === "calculated") {
             p.subject = "";
             p.isAdminFilter = false;
             p.ipAddress = "";
@@ -1148,6 +1315,21 @@
               if (k && v) lblMap[k] = v;
             });
             p.elementLabels = lblMap;
+            if (p.trackMode === "calculated") {
+              p.calcMode = box.querySelector(".wc-p-calcmode")?.value || p.calcMode || "cumulative_total";
+              const unitEl = box.querySelector(".wc-p-calcunit");
+              if (unitEl) p.calcUnit = unitEl.value.trim();
+              const rateMap = {};
+              box.querySelectorAll(".wc-p-elem-rate").forEach((inp) => {
+                const k = inp.dataset.elem;
+                const raw = inp.value.trim();
+                const num = parseFloat(raw);
+                if (k && raw !== "" && Number.isFinite(num)) {
+                  rateMap[k] = num;
+                }
+              });
+              p.elementRates = rateMap;
+            }
             p.targetFilter = "";
           } else if (p.trackMode === "target") {
             p.subject = "";
@@ -1190,29 +1372,68 @@
                   <input type="text" class="input wc-p-ip" value="${esc(p.ipAddress || "")}" placeholder="e.g. 192.168.1.10" />
                 </div>
               </div>`;
-          } else if (m === "element") {
+          } else if (m === "element" || m === "calculated") {
+            const isCalc = m === "calculated";
             const elems = catalog.elements || [];
             const selectedArr = Array.isArray(p.elementFilters) && p.elementFilters.length > 0
               ? p.elementFilters
               : (p.elementFilter ? [p.elementFilter] : []);
             const selectedSet = new Set(selectedArr);
             const labelsMap = (p.elementLabels && typeof p.elementLabels === "object") ? p.elementLabels : {};
+            const ratesMap = (p.elementRates && typeof p.elementRates === "object") ? p.elementRates : {};
             const cntLabel = selectedSet.size === 0 ? "All Monitored Elements" : `${selectedSet.size} selected`;
+            const calcSettingsHtml = isCalc ? `
+              <div class="ud-form-grid" style="margin-bottom:4px;">
+                <div class="form-row">
+                  <label>Calculation Type</label>
+                  <select class="select wc-p-calcmode">
+                    <option value="cumulative_total" ${(p.calcMode || "cumulative_total") === "cumulative_total" ? "selected" : ""}>Cumulative Total (Combined Sum of Elements)</option>
+                    <option value="cumulative_by_element" ${p.calcMode === "cumulative_by_element" ? "selected" : ""}>Cumulative Consumption per Element</option>
+                    <option value="bucket_total" ${p.calcMode === "bucket_total" ? "selected" : ""}>Consumption per Time Bucket (Combined)</option>
+                    <option value="bucket_by_element" ${p.calcMode === "bucket_by_element" ? "selected" : ""}>Consumption per Time Bucket (Per Element)</option>
+                    <option value="summary_by_element" ${p.calcMode === "summary_by_element" ? "selected" : ""}>Total Consumption per Element (Summary)</option>
+                    <option value="instant_total" ${p.calcMode === "instant_total" ? "selected" : ""}>Combined Live Rate / Power (Sum)</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <label>Consumption / Output Unit</label>
+                  <input type="text" class="input input-sm wc-p-calcunit" list="dlCalcUnits" value="${esc(p.calcUnit !== undefined ? p.calcUnit : "kWh")}" placeholder="e.g. kWh, Wh, kW, W, L, $" maxlength="24" />
+                  <datalist id="dlCalcUnits">
+                    <option value="kWh"></option>
+                    <option value="Wh"></option>
+                    <option value="kW"></option>
+                    <option value="W"></option>
+                    <option value="L"></option>
+                    <option value="m³"></option>
+                    <option value="$"></option>
+                  </datalist>
+                </div>
+              </div>` : "";
             const elChecksHtml = elems.length > 0
-              ? elems.map((el) => `
+              ? elems.map((el) => {
+                  const rateVal = ratesMap[el.value] !== undefined ? ratesMap[el.value] : "1";
+                  const rateInputHtml = isCalc
+                    ? `<input type="number" step="any" class="input input-sm wc-p-elem-rate" data-elem="${esc(el.value)}" value="${esc(rateVal)}" placeholder="Rate/h" title="Consumption or rate per hour (e.g. 0.1 for 100W in kW, 0.5 for 0.5kW)" style="width:92px;flex-shrink:0;" />`
+                    : "";
+                  return `
                   <div class="wc-p-elem-item" data-search="${esc(String(el.label || el.value).toLowerCase())}" style="display:flex;align-items:center;gap:8px;padding:3px 2px;">
                     <label class="checkbox-label" style="flex:1;min-width:0;margin:0;font-size:12px;">
                       <input type="checkbox" class="wc-p-elem-chk" value="${esc(el.value)}" ${selectedSet.has(el.value) ? "checked" : ""} />
                       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(el.label)}">${esc(el.label)}</span>
                     </label>
-                    <input type="text" class="input input-sm wc-p-elem-alias" data-elem="${esc(el.value)}" value="${esc(labelsMap[el.value] || "")}" placeholder="Custom legend name…" maxlength="80" style="width:175px;flex-shrink:0;" />
-                  </div>
-                `).join("")
+                    ${rateInputHtml}
+                    <input type="text" class="input input-sm wc-p-elem-alias" data-elem="${esc(el.value)}" value="${esc(labelsMap[el.value] || "")}" placeholder="Custom legend name…" maxlength="80" style="width:${isCalc ? "140px" : "175px"};flex-shrink:0;" />
+                  </div>`;
+                }).join("")
               : `<div style="font-size:12px;color:var(--text-muted);padding:4px;">No monitored elements configured in Telemetry yet.</div>`;
+            const elHintText = isCalc
+              ? "Check one or more elements and set each element's consumption/rate per hour (e.g. 0.1 for a 100W bulb in kW, 0.5 for 500W, or 100 in W/Wh)."
+              : "Check elements to include and optionally type a custom legend name beside each (blank keeps the script name).";
             dynHtml = `
+              ${calcSettingsHtml}
               <div class="form-row" style="gap:6px;">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                  <label style="margin:0;">Select Elements (<span class="wc-p-elem-cnt">${cntLabel}</span>)</label>
+                  <label style="margin:0;">Select Elements${isCalc ? " &amp; Rate / Hour" : ""} (<span class="wc-p-elem-cnt">${cntLabel}</span>)</label>
                   <div style="display:flex;gap:6px;">
                     <button type="button" class="btn btn-xs btn-secondary wc-p-elem-all">All</button>
                     <button type="button" class="btn btn-xs btn-secondary wc-p-elem-none">Clear (All)</button>
@@ -1222,7 +1443,7 @@
                 <div class="wc-p-elem-list" style="max-height:185px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:6px 8px;display:flex;flex-direction:column;gap:3px;background:var(--bg-input);">
                   ${elChecksHtml}
                 </div>
-                <div style="font-size:11px;color:var(--text-muted);">Check elements to include and optionally type a custom legend name beside each (blank keeps the script name).</div>
+                <div style="font-size:11px;color:var(--text-muted);">${elHintText}</div>
               </div>`;
           } else if (m === "target") {
             const targets = catalog.targets || [];
@@ -1254,6 +1475,7 @@
                   <select class="select wc-p-mode">
                     <option value="user" ${m === "user" ? "selected" : ""}>User Activity</option>
                     <option value="element" ${m === "element" ? "selected" : ""}>Element Changes</option>
+                    <option value="calculated" ${m === "calculated" ? "selected" : ""}>Calculated Values &amp; Consumption (Rate / Cumulative)</option>
                     <option value="target" ${m === "target" ? "selected" : ""}>Delegate / Visual / Dashboard / Numpad</option>
                     <option value="system" ${m === "system" ? "selected" : ""}>Overall System Events</option>
                   </select>
@@ -1286,6 +1508,7 @@
                   <select class="select wc-p-window">
                     <option value="1h" ${p.window === "1h" ? "selected" : ""}>Last 1 Hour</option>
                     <option value="6h" ${p.window === "6h" ? "selected" : ""}>Last 6 Hours</option>
+                    <option value="today" ${p.window === "today" ? "selected" : ""}>Today (Since 00:00)</option>
                     <option value="24h" ${(p.window || "24h") === "24h" ? "selected" : ""}>Last 24 Hours</option>
                     <option value="7d" ${p.window === "7d" ? "selected" : ""}>Last 7 Days</option>
                     <option value="30d" ${p.window === "30d" ? "selected" : ""}>Last 30 Days</option>
@@ -1310,7 +1533,7 @@
                   <input type="text" class="input input-sm wc-p-ylabel" value="${esc(p.yAxisTitle || "")}" placeholder="Auto (e.g. Temperature °C)" maxlength="80" />
                 </div>
               </div>
-              <div style="border-top:1px dashed var(--border);padding-top:8px;display:flex;flex-direction:column;gap:8px;">
+              <div class="${m === "calculated" ? "hidden" : ""}" style="border-top:1px dashed var(--border);padding-top:8px;display:flex;flex-direction:column;gap:8px;">
                 <span style="font-size:11.5px;font-weight:700;color:var(--text-muted);">Category, Grouping &amp; Aggregation</span>
                 <div class="ud-form-grid">
                   <div class="form-row">
@@ -1410,8 +1633,20 @@
             syncDomIntoPlotsDraft();
             const p = state.editingPlotsDraft[pi];
             if (p.trackMode === "element" && p.chartType === "bar") p.chartType = "step";
-            else if (p.trackMode !== "element" && (p.chartType === "step" || p.chartType === "point")) p.chartType = "bar";
+            else if (p.trackMode === "calculated") {
+              p.chartType = "area";
+              if (p.window === "24h" && !p._winPicked) p.window = "today";
+            } else if (!["element", "calculated"].includes(p.trackMode) && (p.chartType === "step" || p.chartType === "point")) p.chartType = "bar";
             renderPlotsEditor();
+          });
+          box.querySelector(".wc-p-window")?.addEventListener("change", () => {
+            const p = state.editingPlotsDraft[pi];
+            if (p) p._winPicked = true;
+          });
+          box.querySelectorAll(".wc-p-elem-rate").forEach((inp) => {
+            inp.addEventListener("input", () => {
+              syncDomIntoPlotsDraft();
+            });
           });
           uSel?.addEventListener("change", () => {
             const opt = uSel.options[uSel.selectedIndex];
@@ -1694,15 +1929,26 @@
           const uSel = box.querySelector(".wc-p-user");
           const uOpt = uSel ? uSel.options[uSel.selectedIndex] : null;
           const isAdm = m === "user" && Boolean(uOpt && uOpt.dataset.admin === "1");
-          const pickedElems = m === "element"
+          const pickedElems = (m === "element" || m === "calculated")
             ? Array.from(box.querySelectorAll(".wc-p-elem-chk:checked")).map((cb) => cb.value)
             : [];
           const pickedLabels = {};
-          if (m === "element") {
+          const pickedRates = {};
+          if (m === "element" || m === "calculated") {
             box.querySelectorAll(".wc-p-elem-alias").forEach((inp) => {
               const k = inp.dataset.elem;
               const v = inp.value.trim();
               if (k && v) pickedLabels[k] = v;
+            });
+          }
+          if (m === "calculated") {
+            box.querySelectorAll(".wc-p-elem-rate").forEach((inp) => {
+              const k = inp.dataset.elem;
+              const raw = inp.value.trim();
+              const num = parseFloat(raw);
+              if (k && raw !== "" && Number.isFinite(num)) {
+                pickedRates[k] = num;
+              }
             });
           }
           plotsOut.push({
@@ -1725,13 +1971,16 @@
             barMode: box.querySelector(".wc-p-barmode")?.value || "stacked",
             showValues: Boolean(box.querySelector(".wc-p-showvals")?.checked),
             legendPosition: box.querySelector(".wc-p-legend")?.value || "auto",
-            chartRole: m === "element" ? "elements" : (m === "user" ? "actorIp" : "timeline"),
+            chartRole: (m === "element" || m === "calculated") ? "elements" : (m === "user" ? "actorIp" : "timeline"),
             subject: m === "user" && uSel ? uSel.value : "",
             isAdminFilter: isAdm,
             ipAddress: isAdm ? (box.querySelector(".wc-p-ip")?.value.trim() || "") : "",
             elementFilter: pickedElems.length === 1 ? pickedElems[0] : "",
             elementFilters: pickedElems,
             elementLabels: pickedLabels,
+            elementRates: pickedRates,
+            calcMode: m === "calculated" ? (box.querySelector(".wc-p-calcmode")?.value || "cumulative_total") : "cumulative_total",
+            calcUnit: m === "calculated" ? (box.querySelector(".wc-p-calcunit")?.value.trim() ?? "kWh") : "kWh",
             targetFilter: m === "target" ? (box.querySelector(".wc-p-target")?.value || "") : "",
           });
         });
